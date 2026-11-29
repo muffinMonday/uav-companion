@@ -121,5 +121,93 @@ ok(/cannot be changed/.test(await bad(`update public.trip_fund_transactions set 
 ok(/already resolved|cannot be edited/.test(await bad(`update public.trip_fund_requests set amount_minor = 1 where id = '${r1.id}'`)) && /cannot be deleted|cannot be/.test(await bad(`delete from public.trip_fund_requests where id = '${r1.id}'`)), 'requests keep their terms and cannot be deleted');
 ok((await db.query(`select count(*)::int n from public.trip_fund_audit_events where action like 'request_%'`)).rows[0].n >= 10, 'every request step is in the audit log');
 
+// ================= Phase 3: expense engine, allocation math, reversals
+const split = async (amount, mode, items) => (await db.query('select * from public.tf_split($1, $2, $3::jsonb)', [amount, mode, JSON.stringify(items)])).rows.map((r) => [r.participant_id, Number(r.share_minor)]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+const splitErr = async (amount, mode, items) => { try { await split(amount, mode, items); return null; } catch (e) { return String(e.message); } };
+const ids = [3, 1, 2].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+const idItems = ids.map((id) => ({ participant_id: id }));
+ok(JSON.stringify(await split(10000, 'equal', idItems)) === JSON.stringify([[ids[1], 3334], [ids[2], 3333], [ids[0], 3333]].sort((a, b) => a[0] < b[0] ? -1 : 1)) && (await split(10000, 'equal', idItems)).find((x) => x[0] === ids[1])[1] === 3334, '100.00 over three people is 33.34 / 33.33 / 33.33, the extra cent going to the lowest participant id');
+ok(JSON.stringify(await split(10000, 'equal', idItems)) === JSON.stringify(await split(10000, 'equal', [...idItems].reverse())), 'the same request in another order gives the same split');
+ok(JSON.stringify(await split(5, 'equal', idItems)) === JSON.stringify([[ids[1], 2], [ids[2], 2], [ids[0], 1]].sort((a, b) => a[0] < b[0] ? -1 : 1)) && (await split(2, 'equal', idItems)).length === 2, '5 over three is 2/2/1; 2 over three gives two people one cent each and omits the third');
+ok(JSON.stringify(await split(100, 'manual', [{ participant_id: ids[0], amount_minor: 100 }, { participant_id: ids[1], amount_minor: 0 }])) === JSON.stringify([[ids[0], 100]]), 'manual amounts: zeros are allowed and not stored');
+for (const [what, items, re] of [
+  ['a total that does not match', [{ participant_id: ids[0], amount_minor: 60 }, { participant_id: ids[1], amount_minor: 30 }], /add up/],
+  ['a fractional amount', [{ participant_id: ids[0], amount_minor: 50.5 }, { participant_id: ids[1], amount_minor: 49.5 }], /whole number/],
+  ['a negative amount', [{ participant_id: ids[0], amount_minor: -10 }, { participant_id: ids[1], amount_minor: 110 }], /whole number/],
+  ['a string amount', [{ participant_id: ids[0], amount_minor: '100' }], /whole number/],
+  ['a repeated person', [{ participant_id: ids[0], amount_minor: 50 }, { participant_id: ids[0], amount_minor: 50 }], /twice/],
+  ['a bad person id', [{ participant_id: 'x', amount_minor: 100 }], /needs a person/],
+]) ok(re.test(await splitErr(100, 'manual', items) || ''), 'manual split with ' + what + ' is refused');
+ok(/between 1 and 10/.test(await splitErr(100, 'equal', [])) && /between 1 and 10/.test(await splitErr(100, 'equal', Array.from({ length: 11 }, (_, i) => ({ participant_id: `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}` })))) && /choose who/.test(await splitErr(100, 'equal', {})) && /unknown split/.test(await splitErr(100, 'percent', idItems)), 'an empty, oversized, malformed or unknown-mode split is refused');
+ok(/above zero/.test(await splitErr(0, 'equal', idItems)) && /above zero/.test(await splitErr(10000000001, 'equal', idItems)), 'the amount must be above zero and within the limit');
+const w = await split(10001, 'weights', [{ participant_id: ids[0], weight: 50 }, { participant_id: ids[1], weight: 30 }, { participant_id: ids[2], weight: 20 }]);
+ok(w.length === 3 && w.find((x) => x[0] === ids[0])[1] === 5001 && w.find((x) => x[0] === ids[1])[1] === 3000 && w.find((x) => x[0] === ids[2])[1] === 2000, 'weights 50/30/20 over 100.01: largest remainder gives 50.01 / 30.00 / 20.00');
+ok(JSON.stringify(await split(100, 'weights', [{ participant_id: ids[0], weight: 1 }, { participant_id: ids[1], weight: 0 }])) === JSON.stringify([[ids[0], 100]]), 'a zero weight is left out');
+ok(/at least one weight/.test(await splitErr(100, 'weights', [{ participant_id: ids[0], weight: 0 }])) && /whole number/.test(await splitErr(100, 'weights', [{ participant_id: ids[0], weight: 1.5 }])) && /whole number/.test(await splitErr(100, 'weights', [{ participant_id: ids[0], weight: 1000000 }])), 'all-zero, fractional and out-of-range weights are refused');
+{
+  // property check: whatever the amount, count and weights, the shares add up exactly, differ from the ideal by under one unit, and repeat identically
+  let bad = 0, seed = 12345; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (let k = 0; k < 300; k++) {
+    const n = 1 + rnd(10), amount = 1 + rnd(k % 3 === 0 ? 10000000000 : 100000), items = Array.from({ length: n }, (_, i) => ({ participant_id: `00000000-0000-4000-8000-0000000002${String(i).padStart(2, '0')}`, weight: 1 + rnd(999999) }));
+    for (const mode of ['equal', 'weights']) {
+      const r = await split(amount, mode, items), tot = r.reduce((a, x) => a + x[1], 0), wsum = items.reduce((a, x) => a + x.weight, 0);
+      if (tot !== amount || r.some((x) => x[1] <= 0 && true && mode === 'equal' && amount >= n)) bad++;
+      if (mode === 'weights') for (const [id, v] of r) { const ideal = (amount * items.find((x) => x.participant_id === id).weight) / wsum; if (Math.abs(v - ideal) >= 1 + 1e-6) bad++; }
+      if (JSON.stringify(r) !== JSON.stringify(await split(amount, mode, items))) bad++;
+    }
+  }
+  ok(bad === 0, '300 random splits (equal and weighted): exact sums, each share within one unit of ideal, repeatable');
+}
+
+const exp = (uid, amt, desc, mode, alloc, key = uuid(), date = null) => one(uid, 'public.record_trip_fund_expense($1, $2, $3, $4::date, $5, $6::jsonb, $7)', [TRIP, amt, desc, date, mode, JSON.stringify(alloc), key]);
+const expErr = (uid, amt, desc, mode, alloc, key = uuid(), date = null) => refusedFn(uid, 'public.record_trip_fund_expense($1, $2, $3, $4::date, $5, $6::jsonb, $7)', [TRIP, amt, desc, date, mode, JSON.stringify(alloc), key]);
+const all3 = [P.Alex, P.Bea, P.Eli].map((id) => ({ participant_id: id }));
+ok(/only the fund manager/.test(await expErr(B, 100, 'Taxi', 'equal', all3)) && /trip not found/.test(await expErr(C, 100, 'Taxi', 'equal', all3)) && /trip not found/.test(await expErr(F, 100, 'Taxi', 'equal', all3)), 'only the manager records an expense; strangers see "trip not found"');
+ok(/permission denied/.test(await expErr(null, 100, 'Taxi', 'equal', all3)), 'a visitor cannot');
+ok(/describe/.test(await expErr(A, 100, '  ', 'equal', all3)) && /describe/.test(await expErr(A, 100, 'x'.repeat(121), 'equal', all3)) && /above zero/.test(await expErr(A, 0, 'Taxi', 'equal', all3)) && /date is not valid/.test(await expErr(A, 100, 'Taxi', 'equal', all3, uuid(), '1990-01-01')) && /date is not valid/.test(await expErr(A, 100, 'Taxi', 'equal', all3, uuid(), '2999-01-01')), 'a blank or long description, a zero amount and an absurd date are refused');
+ok(/only current members/.test(await expErr(A, 100, 'Taxi', 'equal', [{ participant_id: uuid() }])), 'an unknown participant cannot share an expense');
+ok(/holds 10500 and cannot pay 10501/.test(await expErr(A, 10501, 'Too much', 'equal', all3)) && await cash() === 10500, 'an expense above the cash in the pool is refused');
+const kE = uuid();
+const e1 = await exp(A, 9999, 'Group dinner', 'equal', all3, kE, '2026-11-20');
+ok(e1.kind === 'expense' && e1.cash_delta_minor === -9999 && e1.occurred_on === '2026-11-20' && e1.allocations.length === 3 && e1.allocations.every((a) => a.delta_minor === -3333), 'an equal expense of 99.99 over three posts three shares of 33.33');
+ok(await cash() === 501 && (await bal('Alex')).net_minor === -833 && (await bal('Eli')).net_minor === -3333 && (await bal('Bea')).net_minor === 4667 && (await bal('Eli')).allocated_minor === 3333, 'cash falls to 5.01; members may go negative (Alex -8.33, Eli -33.33); the balances still add up to the cash');
+ok((await exp(A, 9999, 'Group dinner', 'equal', all3, kE)).id === e1.id && await cash() === 501, 'a retry with the same key returns the same entry and posts nothing');
+ok(/different entry/.test(await expErr(A, 9998, 'Group dinner', 'equal', all3, kE)), 'the key cannot be reused for a different expense');
+ok(/holds 501/.test(await expErr(A, 502, 'Over', 'manual', [{ participant_id: P.Alex, amount_minor: 502 }])), 'one cent more than the pool holds is refused');
+const e2 = await exp(A, 300, 'Snacks', 'manual', [{ participant_id: P.Alex, amount_minor: 0 }, { participant_id: P.Bea, amount_minor: 300 }]);
+ok(e2.allocations.length === 1 && await cash() === 201, 'a manual expense with a zero share posts one allocation');
+ok(/holds 201/.test(await expErr(A, 300, 'Snacks again', 'equal', all3)) && await cash() === 201, 'a second expense cannot spend what the first already took');
+const e3 = await exp(A, 201, 'Last of it', 'weights', [{ participant_id: P.Alex, weight: 1 }, { participant_id: P.Bea, weight: 1 }]);
+ok(await cash() === 0 && e3.allocations.map((a) => a.delta_minor).sort().join() === '-100,-101', 'a weighted expense spends the pool to exactly zero; the odd cent goes to the lower participant id');
+ok(/holds 0/.test(await expErr(A, 1, 'Nothing left', 'equal', all3)), 'nothing more can be spent at zero');
+{
+  const t = (await db.query(`select (select coalesce(sum(cash_delta_minor),0) from public.trip_fund_transactions)::bigint cash, (select coalesce(sum(balance_delta_minor),0) from public.trip_fund_allocations)::bigint bal,
+     (select count(*)::int from public.trip_fund_transactions t where t.cash_delta_minor <> (select coalesce(sum(a.balance_delta_minor),0) from public.trip_fund_allocations a where a.transaction_id = t.id)) mismatched`)).rows[0];
+  ok(Number(t.cash) === 0 && Number(t.bal) === 0 && t.mismatched === 0, 'reconciliation: member balances add up to the cash, and every entry\'s allocations add up to its cash change');
+}
+// reversals
+const before = (await db.query('select * from public.trip_fund_transactions where id = $1', [e1.id])).rows[0];
+ok(/only the fund manager/.test(await refusedFn(B, `public.reverse_trip_fund_transaction('${e1.id}', 'oops', '${uuid()}')`)) && /not found/.test(await refusedFn(C, `public.reverse_trip_fund_transaction('${e1.id}', 'oops', '${uuid()}')`)), 'only the manager reverses; a stranger sees "not found"');
+ok(/reason/.test(await refusedFn(A, `public.reverse_trip_fund_transaction('${e1.id}', '  ', '${uuid()}')`)), 'a reversal needs a reason');
+const kR = uuid();
+const rv = await one(A, 'public.reverse_trip_fund_transaction($1, $2, $3)', [e1.id, 'Booked twice', kR]);
+ok(rv.kind === 'reversal' && rv.original_kind === 'expense' && rv.reverses_transaction_id === e1.id && rv.cash_delta_minor === 9999 && rv.reason === 'Booked twice' && await cash() === 9999, 'reversing the dinner puts 99.99 back in the pool');
+ok((await bal('Eli')).net_minor === 0 && (await bal('Eli')).allocated_minor === 0 && (await sum(A)).fund.members.reduce((a, m) => a + m.net_minor, 0) === 9999, 'The dinner share of the dinner is gone and the balances add up to the cash again');
+ok(JSON.stringify((await db.query('select * from public.trip_fund_transactions where id = $1', [e1.id])).rows[0]) === JSON.stringify(before), 'the original entry is unchanged');
+ok((await one(A, 'public.reverse_trip_fund_transaction($1, $2, $3)', [e1.id, 'Booked twice', kR])).id === rv.id && /already reversed/.test(await refusedFn(A, `public.reverse_trip_fund_transaction('${e1.id}', 'again', '${uuid()}')`)) && /cannot be reversed/.test(await refusedFn(A, `public.reverse_trip_fund_transaction('${rv.id}', 'undo', '${uuid()}')`)), 'a retry returns the same reversal; a second reversal and a reversal of a reversal are refused');
+ok((await one(A, 'public.list_trip_fund_activity($1)', [TRIP])).transactions.find((t) => t.id === e1.id).reversed === true, 'the ledger marks the original as reversed');
+// reversing a contribution cannot take the pool below zero
+const spendAll = await exp(A, 9999, 'Spend all again', 'equal', all3);
+ok(await cash() === 0 && /below zero/.test(await refusedFn(A, `public.reverse_trip_fund_transaction('${ap.transaction.id}', 'wrong member', '${uuid()}')`)), 'a contribution cannot be reversed while that would leave the pool below zero');
+await one(A, 'public.reverse_trip_fund_transaction($1, $2, $3)', [spendAll.id, 'undo', uuid()]);
+const rc = await one(A, 'public.reverse_trip_fund_transaction($1, $2, $3)', [ap.transaction.id, 'Credited to the wrong member', uuid()]);
+ok(rc.original_kind === 'contribution' && rc.cash_delta_minor === -5000 && (await bal('Bea')).contributed_minor === 3000, 'with enough cash a contribution is reversed: the pool and Bea\'s contribution fall by 50.00');
+{
+  const t = (await db.query(`select (select coalesce(sum(cash_delta_minor),0) from public.trip_fund_transactions)::bigint cash, (select coalesce(sum(balance_delta_minor),0) from public.trip_fund_allocations)::bigint bal,
+     (select count(*)::int from public.trip_fund_transactions t where t.cash_delta_minor <> (select coalesce(sum(a.balance_delta_minor),0) from public.trip_fund_allocations a where a.transaction_id = t.id)) mismatched`)).rows[0];
+  const s2 = (await sum(A)).fund;
+  ok(Number(t.cash) === s2.cash_minor && Number(t.bal) === s2.cash_minor && t.mismatched === 0 && s2.members.reduce((a, m) => a + m.net_minor, 0) === s2.cash_minor && s2.cash_minor >= 0, 'after the reversals the balances still add up to the cash, which is never negative');
+}
+
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);
