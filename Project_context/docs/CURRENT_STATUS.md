@@ -1,6 +1,6 @@
-## Latest: notifications and Activity bell unread dot (2026-11-30; committed and pushed; migration NOT applied hosted)
+## Latest: notifications and Activity bell unread dot (2026-11-30; migration APPLIED to production, frontend deployed)
 - Owner approved a new notification backend (none existed) and the work. Migration `20261130120000_notifications.sql`, `src/notifications.js`, bell dot in `src/shell/nav.js`, inbox rows in `src/shell/activity.js`, Trip Funds hooks in the four request functions. Record and tests: Trip Funds backlog section 16. Unit 137/137; browser shell, friends, party, tripfunds pass.
-- Owner asked for a deploy afterwards; the migration is not applied hosted (earlier restriction, no explicit lift), so the frontend tolerates the missing functions. See the end-of-work note for what was deployed.
+- Frontend deployed (gh-pages `5acc08ad9ceb`, bundle `main-rL49nZXV.js`). Migration applied with `db push --remote --skip-vault --yes` on the owner's instruction after a dry run that listed only it; follow-up dry run up to date; anonymous calls refused (401). Live signed-in notification flow not yet confirmed.
 
 ## Latest: Trip Funds late-join synchronization fix (2026-11-29; migration APPLIED to production, verified)
 - 2026-11-29: owner instructed the patch. `npx supabase db push --remote --dry-run --skip-vault` listed only `20261130110000_trip_funds_member_sync.sql`; `db push --remote --skip-vault --yes` applied it; a follow-up dry run reports "Remote database is up to date" (project `tgptrtcuaryyyfzhrffm`, production). No frontend deploy was part of this step.
