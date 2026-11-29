@@ -16,6 +16,7 @@ import { createSocial } from './social.js';
 import { getPrivacy, setPrivacy, onPrivacyChange } from './privacy.js';
 import { createBackoff, canPoll } from './backoff.js';
 import { showModalQuiet } from './touch.js';
+import { fundsSection } from './tripfunds/party-section.js';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const WHO_KEY = 'uavzones.v1.sharedwho';
@@ -288,6 +289,9 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
       const b = el('button', 'btn small', 'Leave trip'); b.type = 'button'; b.addEventListener('click', () => leave(t));
       box.append(el('p', 'hint', 'You can edit this trip and its markers. Only the owner can delete it.'), b);
     }
+    // Trip Funds (only in a build made with VITE_TRIP_FUNDS=1; otherwise fundsSection is null and nothing is added)
+    const funds = signedIn() ? fundsSection({ client: handle.adapter.client, trip: t.id, owner, members: mem ?? [], onChange: refresh }) : null;
+    if (funds) box.append(funds);
     // earlier versions, loaded when opened
     const vbox = el('details', 'party-versions');
     vbox.append(el('summary', '', 'Earlier versions'));

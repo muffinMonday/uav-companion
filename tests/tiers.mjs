@@ -29,4 +29,6 @@ export const OWNERS = [
   ['src/preflight/', ['preflight-lab']],
   ['src/benchtest/', ['bench-lab', 'motor-diagnostics-ui']],
   ['src/privacy', ['priv', 'storage']],
+  ['src/tripfunds/', ['tripfunds', 'party']],
+  ['trip-funds/', ['tripfunds']],
 ];

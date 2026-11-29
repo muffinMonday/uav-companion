@@ -8,6 +8,10 @@ import { htmlComponents } from './scripts/html-components.js';
 // The same flag shows or hides the dashboard card, so it is the single kill switch.
 const benchInput = process.env.VITE_BENCH_PHASE3 === '1' ? { motorBenchLab: resolve(import.meta.dirname, 'tools/motor-bench-lab/index.html'), motorDiagnostics: resolve(import.meta.dirname, 'motor-diagnostics/index.html') } : {};
 
+// Trip Funds (the /trip-funds/ window and its Party Members section) exists in the build ONLY when VITE_TRIP_FUNDS=1. It is not one of the approved production
+// flags (scripts/deploy-config.js), so a production build never contains it until the owner approves the rollout (docs/backlogs/trip-funds/TRIP_FUNDS_BACKLOG.md).
+const fundsInput = process.env.VITE_TRIP_FUNDS === '1' ? { tripFunds: resolve(import.meta.dirname, 'trip-funds/index.html') } : {};
+
 export default defineConfig({
   base: './',
   plugins: [htmlComponents()],
@@ -17,6 +21,7 @@ export default defineConfig({
         main: resolve(import.meta.dirname, 'index.html'),
         preflightLab: resolve(import.meta.dirname, 'tools/preflight-spike/index.html'),
         ...benchInput,
+        ...fundsInput,
       },
     },
   },

@@ -1,0 +1,45 @@
+/* Trip Funds window. Only the app's own tokens (src/styles.css); no colour of its own. One column up to 760 px; rows stack at phone width. */
+.tf-page-body{margin:0;background:var(--bg);color:var(--fg);font:var(--fs-body)/var(--lh-body) var(--font)}
+#trip-funds [hidden],.tf-party [hidden]{display:none!important}
+#trip-funds{max-width:760px;margin:0 auto;padding:14px 16px 40px}
+.tf-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tf-title{font-size:var(--fs-head);margin:6px 0 0;font-weight:var(--fw-bold)}
+.tf-sub{margin:2px 0 0}
+.tf-notice{margin:8px 0 0;padding:8px 10px;border-radius:var(--radius-sm);background:var(--surface-2)}
+.tf-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 10px}
+.tf-tab{min-height:44px}
+.tf-tab[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.tf-card{border:1px solid var(--line);margin:12px 0}
+.tf-big{font-size:30px;font-weight:var(--fw-bold);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.tf-h{font-size:var(--fs-title);margin:16px 0 6px}
+.tf-list{border:1px solid var(--line);border-radius:var(--radius);padding:2px 12px;margin:6px 0 12px}
+.tf-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.tf-list>.tf-row:last-child,.tf-card .tf-row:last-child,.tf-list>.tf-entry:last-child .tf-row,.tf-list>.tf-req:last-child .tf-row{border-bottom:0}
+.tf-row-main{min-width:0;overflow-wrap:anywhere}
+.tf-row-main .hint{margin:2px 0 0}
+.tf-money{font-variant-numeric:tabular-nums;white-space:nowrap}
+.tf-money.pos,.tf-status-approved{color:var(--ok)}
+.tf-money.neg,.tf-field-error,.tf-alert{color:var(--danger)}
+.tf-status-rejected,.tf-status-cancelled{color:var(--muted)}
+.tf-entry,.tf-req{border-bottom:1px solid var(--line);padding-bottom:8px}
+.tf-list>.tf-entry:last-child,.tf-list>.tf-req:last-child{border-bottom:0}
+.tf-alloc-details{font-size:var(--fs-small);margin:2px 0 6px}
+.tf-alloc-details summary{cursor:pointer;color:var(--muted);min-height:32px;display:flex;align-items:center}
+.tf-alloc{display:grid;gap:8px;margin:8px 0}
+.tf-alloc-row{display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center}
+.tf-alloc-row input[type=checkbox]{width:22px;height:22px}
+.tf-alloc-row input[type=range]{grid-column:2/3;width:100%;accent-color:var(--accent)}
+.tf-alloc-row input[type=text]{grid-column:2/4}
+.tf-pct{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right;min-width:3.2em}
+.tf-confirm{margin:10px 0;padding:10px 12px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--surface-2)}
+.tf-confirm p{margin:0 0 6px}
+.tf-field-error{min-height:1.2em;margin:6px 0 0;font-size:var(--fs-small)}
+.tf-alert{margin:8px 0;padding:8px 10px;border:1px solid var(--danger);border-radius:var(--radius-sm)}
+.tf-gone{padding:12px;border:1px solid var(--line);border-radius:var(--radius)}
+.tf.is-busy .btn{opacity:var(--disabled-opacity);pointer-events:none}
+.tf select,.tf input[type=text],.tf input[type=date]{width:100%;box-sizing:border-box}
+/* the summary inside the Party Members section of a trip (src/party-ui.js) */
+.tf-party{margin:10px 0;padding:8px 10px;border:1px solid var(--line);border-radius:var(--radius-sm)}
+.tf-party .tf-row{padding:4px 0;border:0}
+@media(max-width:420px){#trip-funds{padding:10px 12px 32px}.tf-big{font-size:26px}.tf-tab{flex:1 1 40%}.tf-row{flex-direction:column;gap:2px}}
+@media(prefers-reduced-motion:reduce){.tf *{transition:none!important;animation:none!important}}
