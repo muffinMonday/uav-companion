@@ -209,5 +209,67 @@ ok(rc.original_kind === 'contribution' && rc.cash_delta_minor === -5000 && (awai
   ok(Number(t.cash) === s2.cash_minor && Number(t.bal) === s2.cash_minor && t.mismatched === 0 && s2.members.reduce((a, m) => a + m.net_minor, 0) === s2.cash_minor && s2.cash_minor >= 0, 'after the reversals the balances still add up to the cash, which is never negative');
 }
 
+// ================= Phase 5: membership, closing, deletion, reconciliation
+const recon = (uid, trip = TRIP) => one(uid, 'public.get_trip_fund_reconciliation($1)', [trip]);
+ok((await recon(E)).ok === true && /trip not found/.test(await refusedFn(C, `public.get_trip_fund_reconciliation('${TRIP}')`)), 'a joined member can check that the books balance; a stranger cannot');
+const cashNow = await cash();
+// Bea becomes manager, queues a request for Eli, then is removed by the owner
+await one(A, 'public.set_trip_fund_manager($1, $2)', [TRIP, M.Bea]);
+const pend = await req(B, P.Eli, 400, 'Bea asks Eli');
+const pend2 = await req(E, null, 900, 'Eli offers');
+const beaBefore = await bal('Bea');
+await one(A, 'public.remove_member($1, $2)', [TRIP, M.Bea]);
+let sA = (await sum(A)).fund;
+ok(sA.is_manager && !sA.members.find((m) => m.name === 'Bea').joined && sA.members.find((m) => m.name === 'Bea').net_minor === beaBefore.net_minor && sA.cash_minor === cashNow, 'removing the manager makes the owner manager at once; Bea stays in the balances with her balance intact, marked as no longer in the trip');
+const acts = await one(A, 'public.list_trip_fund_activity($1)', [TRIP]);
+ok(acts.requests.find((q) => q.id === pend.id).status === 'cancelled' && acts.requests.find((q) => q.id === pend2.id).status === 'pending' && acts.transactions.some((t) => t.allocations.some((a) => a.name === 'Bea')), 'her open request is cancelled, others are not, and her past entries remain readable by the others');
+for (const call of ['public.get_trip_fund_summary', 'public.list_trip_fund_activity', 'public.get_trip_fund_reconciliation']) ok(/trip not found/.test(await refusedFn(B, `${call}('${TRIP}')`)), `after removal Bea can no longer call ${call.split('.')[1]}`);
+ok(/trip not found/.test(await refusedFn(B, `public.create_fund_request('${TRIP}', null, 100, null, '${uuid()}')`)) && /trip not found/.test(await refusedFn(B, `public.resolve_fund_request('${pend2.id}', 'approve', '${uuid()}')`)) && /trip not found/.test(await expErr(B, 100, 'x', 'equal', all3)), 'nor create, resolve or spend, even though she was the manager a moment ago');
+ok(/only current members/.test(await expErr(A, 100, 'Charge Bea', 'equal', [{ participant_id: P.Bea }])), 'a departed member cannot be charged for a new expense');
+ok((await recon(A)).ok === true && sA.members.reduce((a, m) => a + m.net_minor, 0) === sA.cash_minor, 'the balances still add up to the cash with a departed member in them');
+// Eli leaves: his pending offer is cancelled; re-invited Bea picks up her old balance
+await one(E, 'public.leave_trip($1)', [TRIP]);
+ok((await one(A, 'public.list_trip_fund_activity($1)', [TRIP])).requests.find((q) => q.id === pend2.id).status === 'cancelled', 'when a member leaves, their pending request is cancelled');
+await one(A, 'public.invite_to_trip($1, $2)', [TRIP, await friendId('Bea')]);
+await one(B, 'public.respond_trip_invite($1, true)', [TRIP]);
+const beaBack = (await sum(B)).fund.members.find((m) => m.is_me);
+ok(beaBack.participant_id === P.Bea && beaBack.net_minor === beaBefore.net_minor && beaBack.joined && (await sum(B)).fund.members.length === 3, 'a re-invited member returns to the same participant and balance (no duplicate)');
+// manager account deletion: the owner of another trip leaves with a successor
+const T2 = '7f000000-0000-4000-8000-000000000002';
+const dReq = await one(D, 'public.request_friend($1)', [await codeOf(B)]); await one(B, 'public.respond_friend($1, true)', [dReq.id]);
+const dBea = (await rows(D, 'select * from public.list_friends()')).find((f) => f.display_name === 'Bea').id;
+await one(D, 'public.share_trip($1::jsonb)', [JSON.stringify({ v: 1, trip: { id: T2, name: 'Second' }, items: [] })]);
+await one(D, 'public.invite_to_trip($1, $2)', [T2, dBea]);
+await one(B, 'public.respond_trip_invite($1, true)', [T2]);
+const m2 = Object.fromEntries((await rows(D, 'select * from public.list_trip_members($1)', [T2])).map((m) => [m.display_name, m.member_id]));
+await one(D, 'public.enable_trip_fund($1, $2, $3)', [T2, 'USD', m2.Dee]);
+const p2 = Object.fromEntries((await sum(D, T2)).fund.members.map((m) => [m.name, m.participant_id]));
+const o2 = await one(B, 'public.create_fund_request($1, null, 2000, null, $2)', [T2, uuid()]);
+await one(D, 'public.resolve_fund_request($1, $2, $3)', [o2.id, 'approve', uuid()]);
+ok(/close the trip fund/.test(await refusedFn(D, `public.delete_shared_trip('${T2}')`)) && (await db.query(`select count(*)::int n from public.shared_trips where id = '${T2}'`)).rows[0].n === 1, 'a trip whose fund is active and has entries cannot be deleted by the owner');
+await db.query('select public.leave_all_trips($1)', [D]);
+ok((await db.query(`select manager_user_id m, state from public.trip_funds where trip_id = '${T2}'`)).rows[0].m === B && (await sum(B, T2)).fund.is_manager && (await sum(B, T2)).fund.is_owner && (await sum(B, T2)).fund.cash_minor === 2000 && (await db.query(`select count(*)::int n from public.trip_fund_audit_events where action = 'manager_fallback_to_owner'`)).rows[0].n >= 2, 'deleting the manager\'s account hands the fund to the new owner with money and history intact');
+// closing
+ok(/only the trip owner/.test(await refusedFn(B, `public.close_trip_fund('${TRIP}', true)`)) && /not found/.test(await refusedFn(C, `public.close_trip_fund('${T2}', true)`)), 'only the owner closes a fund; a stranger sees not found');
+await one(B, 'public.create_fund_request($1, null, 500, null, $2)', [T2, uuid()]);
+ok(/settled/.test(await refusedFn(B, `public.close_trip_fund('${T2}', false)`)) && /settled/.test(await refusedFn(B, `public.close_trip_fund('${T2}', null)`)), 'closing with cash or balances left needs the owner to confirm they are settled');
+const closed = await one(B, 'public.close_trip_fund($1, true)', [T2]);
+ok(closed.fund.state === 'closed' && closed.fund.cash_minor === 2000 && (await one(B, 'public.list_trip_fund_activity($1)', [T2])).requests.every((q) => q.status !== 'pending') && (await one(B, 'public.close_trip_fund($1, true)', [T2])).fund.state === 'closed', 'closing cancels pending requests, keeps the cash and balances on record, and is idempotent');
+const frozen = [`public.create_fund_request('${T2}', null, 100, null, '${uuid()}')`, `public.record_trip_fund_expense('${T2}', 100, 'x', null, 'equal', '[{"participant_id":"${p2.Bea}"}]'::jsonb, '${uuid()}')`, `public.set_trip_fund_manager('${T2}', '${m2.Bea}')`];
+for (const c of frozen) ok(/closed/.test(await refusedFn(B, c)), 'a closed fund refuses: ' + c.split('(')[0].replace('public.', ''));
+ok(/closed/.test(await refusedFn(B, `public.reverse_trip_fund_transaction('${(await one(B, 'public.list_trip_fund_activity($1)', [T2])).transactions[0].id}', 'late', '${uuid()}')`)), 'and reversals');
+ok((await sum(B, T2)).fund.members.length === 2 && (await recon(B, T2)).ok, 'a closed fund can still be read and reconciled');
+await one(B, 'public.delete_shared_trip($1)', [T2]);
+ok((await db.query(`select (select count(*)::int from public.trip_funds where trip_id = '${T2}') f, (select count(*)::int from public.trip_fund_participants where fund_id not in (select id from public.trip_funds)) p`)).rows[0].f === 0 && (await db.query('select count(*)::int n from public.trip_fund_transactions t where not exists (select 1 from public.trip_funds f where f.id = t.fund_id)')).rows[0].n === 0, 'deleting a trip with a closed fund deletes the fund and its records with it');
+// the first trip: nobody left to inherit
+ok(/close the trip fund/.test(await refusedFn(A, `public.delete_shared_trip('${TRIP}')`)), 'the first trip cannot be deleted while its fund is active with entries');
+const T3 = '7f000000-0000-4000-8000-000000000003';
+await one(A, 'public.share_trip($1::jsonb)', [JSON.stringify({ v: 1, trip: { id: T3, name: 'Alone' }, items: [] })]);
+await one(A, 'public.enable_trip_fund($1, $2, $3)', [T3, 'SGD', (await rows(A, 'select * from public.list_trip_members($1)', [T3]))[0].member_id]);
+await one(A, 'public.delete_shared_trip($1)', [T3]);
+ok((await db.query(`select count(*)::int n from public.trip_funds where trip_id = '${T3}'`)).rows[0].n === 0, 'an empty fund does not block deleting its trip');
+ok(!/fund|money|amount/i.test(JSON.stringify((await db.query(`select doc from public.shared_trips where id = '${TRIP}'`)).rows[0].doc)), 'throughout, the shared-trip document never held financial data');
+ok((await db.query(`select count(*)::int n from public.trip_fund_audit_events where action in ('request_cancelled_departure','manager_fallback_to_owner')`)).rows[0].n === 3, 'two cancelled requests and the manager fallback are in the audit log');
+
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);

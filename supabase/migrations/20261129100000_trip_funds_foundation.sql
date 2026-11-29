@@ -64,7 +64,7 @@ comment on table public.trip_fund_transactions is 'Append-only ledger. cash_delt
 
 create table public.trip_fund_allocations (
   transaction_id uuid not null references public.trip_fund_transactions (id) on delete cascade,
-  participant_id uuid not null references public.trip_fund_participants (id),
+  participant_id uuid not null references public.trip_fund_participants (id) on delete cascade,
   balance_delta_minor bigint not null check (balance_delta_minor <> 0),
   primary key (transaction_id, participant_id)
 );
@@ -74,8 +74,8 @@ comment on table public.trip_fund_allocations is 'How each transaction moves eac
 create table public.trip_fund_requests (
   id uuid primary key default gen_random_uuid(),
   fund_id uuid not null references public.trip_funds (id) on delete cascade,
-  requester_participant uuid not null references public.trip_fund_participants (id),
-  member_participant uuid not null references public.trip_fund_participants (id),
+  requester_participant uuid not null references public.trip_fund_participants (id) on delete cascade,
+  member_participant uuid not null references public.trip_fund_participants (id) on delete cascade,
   direction text not null check (direction in ('manager_to_member', 'member_to_manager')),
   amount_minor bigint not null check (amount_minor > 0 and amount_minor <= 10000000000),
   note text check (char_length(note) <= 200),
