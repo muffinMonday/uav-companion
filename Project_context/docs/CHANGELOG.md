@@ -177,3 +177,7 @@ History only. **Do not load at session start**; open it when you need to know wh
 - W3 steps b to f (serve a built copy for tests, source-to-suite map, replace fixed waits, split `trip.mjs`, one browser per worker) were planned and not started.
 - Ideas not chosen (W11): duplicate trip, trip colours, whole-trip route button, GPX/KML export, printable summary, move markers between trips, search inside a trip, undo for share-link imports. Check-in discoverability options A, B, C were offered and not chosen.
 - Documentation restructure 2026-11-12: `CURRENT_STATUS.md` reduced to a checkpoint; this file created; `docs/PROJECT.md` moved to `Project_context/docs/PROJECT.md`.
+
+## 2026-11-30 - Notifications and Activity bell unread dot
+- New `notifications` table and functions (migration `20261130120000`), Trip Funds request notifications, red unread dot on the new shell's Activity bell. Record: `docs/backlogs/completed/trip-funds/TRIP_FUNDS_BACKLOG.md` section 16.
+
