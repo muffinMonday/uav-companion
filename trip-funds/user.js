@@ -30,6 +30,9 @@ else {
     let tripName = '';
     try { tripName = (await createTripsApi(adapter.client).list()).find((t) => t.id === tripId)?.name || ''; } catch { /* the name is optional */ }
     const ui = mountTripFunds({ root, api: createTripFundsApi(adapter.client), tripId, tripName, onBack: () => { location.href = main; } });
+    // A notification link carries ?tab=requests (an unknown value is ignored); the window still opens on the overview otherwise.
+    const wanted = new URLSearchParams(location.search).get('tab');
+    if (['requests', 'expense', 'ledger', 'settings'].includes(wanted)) ui.show(wanted);
     adapter.onAuthChange((event) => { if (event === 'SIGNED_OUT') { ui.destroy(); message('You are signed out. Sign in in the main app to see this fund.'); } });
     window.addEventListener('pageshow', (e) => { if (e.persisted) ui.refresh(); });
   }

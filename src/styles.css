@@ -1684,6 +1684,13 @@ body[data-shell="new"] .sidepanel .tabs{display:none}
 .act-row-body h3{margin:0 0 2px;font-size:var(--fs-body)}
 .act-row-body p{margin:0}
 .act-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+.act-read{opacity:.65}
+.act-dot-read{background:transparent;border:1px solid var(--border-strong,currentColor)}
+.act-list>.btn{margin-bottom:var(--sp-2)}
+/* Unread-notification dot on the shell bell: top-right corner, absolutely placed so the button's size and layout do not change; it moves left of the count badge when both show. */
+.bell-dot{position:absolute;top:4px;right:4px;width:10px;height:10px;border-radius:50%;background:var(--danger-solid);box-shadow:0 0 0 2px var(--surface);pointer-events:none}
+.bell-dot[hidden]{display:none}
+.shell-nav-global .tab-badge:not([hidden])~.bell-dot{right:auto;left:4px}
 .act-dot-pending{background:var(--danger-solid)}
 .act-dot-unread{background:var(--accent)}
 

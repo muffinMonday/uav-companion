@@ -77,7 +77,7 @@ function buildNav() {
   const globalActions = GLOBAL_ACTIONS.map(({ key, label }) => {
     const b = el('button', 'shell-nav-item shell-nav-action shell-nav-global'); b.type = 'button'; b.dataset.action = key;
     b.setAttribute('aria-label', label);
-    b.innerHTML = GLOBAL_ICONS[key] + '<span class="shell-nav-label" aria-hidden="true"></span><span class="tab-badge" hidden></span>';
+    b.innerHTML = GLOBAL_ICONS[key] + '<span class="shell-nav-label" aria-hidden="true"></span><span class="tab-badge" hidden></span>' + (key === 'activity' ? '<span class="bell-dot" hidden></span>' : '');
     b.querySelector('.shell-nav-label').textContent = label;
     b.title = label;
     root.append(b);
@@ -194,6 +194,15 @@ function createShellNav({ panel, getSessionsHub, getAccount, toast, trips, cloud
 
   const bellButton = globalActions.find((b) => b.dataset.action === 'activity');
   const bellBadge = bellButton.querySelector('.tab-badge');
+  const bellDot = bellButton.querySelector('.bell-dot');
+  // The red dot: at least one unread stored notification. The button's accessible name says so too, so the colour is never the only signal.
+  function paintBellDot() {
+    const unread = (cloud?.notifications?.unread ?? 0) > 0;
+    bellDot.hidden = !unread;
+    bellButton.classList.toggle('has-unread', unread);
+    bellButton.setAttribute('aria-label', unread ? 'Activity, unread notifications' : 'Activity');
+    bellButton.title = unread ? 'Activity (unread notifications)' : 'Activity';
+  }
   function paint() {
     for (const b of buttons) b.setAttribute('aria-current', String(b.dataset.dest === current));
     for (const b of mapActions) b.hidden = current !== 'map'; // the Layers/Saved Places quick actions only make sense while viewing the map
@@ -202,6 +211,7 @@ function createShellNav({ panel, getSessionsHub, getAccount, toast, trips, cloud
     const n = activity.pendingCount();
     bellBadge.hidden = !n;
     bellBadge.textContent = n > 9 ? '9+' : String(n || '');
+    paintBellDot();
   }
 
   function go(key) {
@@ -308,6 +318,8 @@ function createShellNav({ panel, getSessionsHub, getAccount, toast, trips, cloud
     el: root,
     destination: () => current,
     bindSessions: wireExploreHub,
+    /** Called once the notification feed exists: the dot and the inbox follow it. */
+    bindNotifications(feed) { feed?.onChange(() => { paintBellDot(); activity.refresh(); }); paintBellDot(); },
     setDestination: go,
     destroy() {
       stopTier?.(); offMarkerOverlay(); barObserver?.disconnect(); topbarObserver?.disconnect(); document.documentElement.style.removeProperty('--shell-topbar-h'); tripHistory.destroy(); exploreHistory.destroy(); profileHistory.destroy(); root.remove(); topbar.remove();

@@ -5,6 +5,7 @@
 // opens today (ACT-04); this file reimplements none of those flows. Built as one more panel tab, the same adaptive-host primitive every
 // other pane already uses (NAV-03).
 import { el } from '../cards.js';
+import { notificationHref } from '../notifications.js';
 
 const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17v-6a6 6 0 1 1 12 0v6l1.5 2h-15L6 17Z"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>';
 
@@ -40,6 +41,29 @@ export function initActivityUI({ panel, cloud }) {
       list.append(el('p', 'hint', 'Sign in to see friend requests, trip and session invitations here.'));
       return;
     }
+    // Stored notifications (Trip Funds requests): newest first, read ones dimmed. Opening one marks it read and goes to its screen; a stale one (left trip,
+    // deleted trip) has no link and says so.
+    const notes = cloud.notifications?.items ?? [];
+    if (notes.length) {
+      any = true;
+      if ((cloud.notifications.unread ?? 0) > 0) {
+        const all = el('button', 'btn small', 'Mark all as read'); all.type = 'button';
+        all.addEventListener('click', () => cloud.notifications.markRead(null));
+        list.append(all);
+      }
+      for (const n of notes) {
+        const href = notificationHref(n);
+        const r = row(n.title, n.body, href ? 'Open' : 'Mark as read', async () => {
+          await cloud.notifications.markRead([n.id]);
+          if (href) location.href = href;
+        }, n.read ? 'read' : 'unread');
+        r.classList.add('act-note');
+        if (n.read) { r.classList.add('act-read'); r.querySelector('button').hidden = !href; }
+        else r.querySelector('.act-dot').setAttribute('title', 'Unread');
+        r.dataset.notification = n.id;
+        list.append(r);
+      }
+    }
     const friendReqs = cloud.friends?.incoming ?? 0;
     const tripInvites = cloud.friends?.invites ?? 0;
     if (friendReqs || tripInvites) {
@@ -64,6 +88,13 @@ export function initActivityUI({ panel, cloud }) {
     if (!any) list.append(el('p', 'hint', 'Nothing waiting. Friend requests, trip and session invitations will show up here.'));
   }
   render();
+  // Opening the inbox fetches the rows once (the bell's count already came with the friends poll).
+  let wasShown = false;
+  panel.onChange(() => {
+    const shown = panel.isOpen() && panel.getTab() === 'activity';
+    if (shown && !wasShown && cloud.handle) cloud.notifications?.load().catch(() => {});
+    wasShown = shown;
+  });
 
   return {
     open: () => panel.open('activity'),
