@@ -1,6 +1,6 @@
 # UAV Companion — Trip Funds Implementation Backlog
 
-Status: Proposed / approved design decisions; not implemented
+Status: **Implemented on `main` 2026-11-29 (phases 0 to 6); not deployed, migrations not applied to any hosted project, feature absent from production builds.** Implementation record, deviations, tests and rollout instructions: sections 10 to 13.
 Repository: `muffinMonday/uav-companion`, branch `main`
 Scope: Opt-in common fund attached to an existing shared trip; bookkeeping only, no money transmission.
 
@@ -181,3 +181,69 @@ Security:
 - Is the pool cash physically held by the fund manager? Clarify that the app cannot verify custody or transfer.
 - How are leftover funds refunded, or members' negative balances settled at close? Recommend separate, audited refund/settlement transactions in a follow-up scope rather than fabricating an adjustment.
 - What is the retention policy if the trip is deleted or an account is erased? Must reconcile with current privacy/account deletion promises before deployment.
+
+
+## 10. Implementation record (2026-11-29)
+
+Status: Phases 0 to 6 implemented and pushed to `main`; **not deployed, no migration applied to any hosted project, UI absent from every production build** (build flag `VITE_TRIP_FUNDS=1`, deliberately not an approved production flag). Phase 5 (database lifecycle) was delivered before Phase 4 (UI) so the UI was built against the final API; the UI's Settings screen needed `close_trip_fund`.
+
+| Phase | Commit | Delivered |
+| --- | --- | --- |
+| 0 | (this section) | Validated against `shared_trips`, `trip_members`, `leave_trip`, `remove_member`, `delete_shared_trip`, `leave_all_trips` (account deletion), the PGlite harness, the Vite multi-page config, `deploy-config.js`. Decisions in section 11. |
+| 1 | `c4cd718` | Migration `20261129100000_trip_funds_foundation.sql`: six tables, RLS, immutability triggers, `enable_trip_fund`, `set_trip_fund_manager`, `get_trip_fund_summary`. |
+| 2 | `cdfdd12` | `20261129110000_trip_funds_requests.sql`: both request directions, acknowledgement, manager confirmation (one idempotent contribution), `list_trip_fund_activity`. |
+| 3 | `b33dc99` | `20261129120000_trip_funds_expenses.sql`: `tf_split` (equal / manual / weights), `record_trip_fund_expense`, `reverse_trip_fund_transaction`. |
+| 5 | `3a4d172` | `20261129130000_trip_funds_lifecycle.sql`: departure trigger, `close_trip_fund`, `get_trip_fund_reconciliation`, guarded `delete_shared_trip`. |
+| 4 | `2ec1030` | `src/tripfunds/{core,api,ui,party-section}.js`, `tripfunds.css`, `trip-funds/index.html` + `user.js`, Party Members integration, Vite entry behind the flag. |
+| 6 | this documentation commit and the one before it | `tripfunds-build-unit`, test registration, docs, rollout instructions. |
+
+**Deviations from the original design (all deliberate, simplest secure choice):**
+- `trip_funds.enabled` was dropped: a closed fund is the disabled state, and it is permanent (no re-enable in v1).
+- Allocations store a signed `balance_delta_minor` instead of an unsigned amount plus direction; transactions store a signed `cash_delta_minor`. The invariant "every transaction's allocations add up to its cash change" is checked by `get_trip_fund_reconciliation` and the tests.
+- Members are named by a per-fund participant id (summary, activity), not by their user id; the owner appoints the manager by the existing trip-member id.
+- Currency cannot change at all after enabling (stricter than "fixed after the first transaction").
+- When the manager leaves, is removed or deletes their account, the owner becomes manager automatically instead of the departure being refused (section 11, item 4).
+- Closing needs the owner to confirm that money was settled outside the app; there are no refund or settlement transactions in v1.
+- The recommended owner countersignature for the manager's own deposit was not built; such an entry is marked `self_confirmed` and shown as "self-confirmed" (confirmed decision 1 says the manager alone confirms receipt).
+- Reversing a reversal is refused (record the entry again); a contribution cannot be reversed while that would take the pool below zero.
+- The browser suite needs a dev server started with `VITE_TRIP_FUNDS=1`; on any other server it prints SKIP and tests nothing.
+- Privacy wording (Phase 6) is **not yet changed** in `public/privacy.html`, so the live page does not describe an unreleased feature; it is a rollout step (section 12, step 1).
+
+**Tests (run 2026-11-29, this machine, PGlite and headless Chromium; no real Postgres, hosted Supabase, phone or other browser):**
+- `db-tripfunds-unit` 136/0: grants and RLS for all six tables, owner / manager / joined / invited / removed / stranger / visitor on every function, summary and activity (no user ids), both request directions, no balance change from a pending request, one contribution under retry and a second device, the 20-open-request limit, `tf_split` rules and 300 random splits, 100.00 over three, a member negative while the pool is not, overspend refused to the cent, reversals (original untouched, once only, pool never below zero), departures, manager fallback, account deletion (`leave_all_trips`), closing, trip deletion guard and cascade, reconciliation.
+- `tripfunds-core-unit` 45/0: parsing and formatting, sliders (500 random moves), and 400 random splits compared with the database's `tf_split` (the browser preview and the server agree on validity and every share).
+- `tripfunds-build-unit` 10/0: real Vite builds with and without the flag; the production-profile build has no Trip Funds code or page and passes `checkDist`; `deploy:live` aborts if `VITE_TRIP_FUNDS` is set.
+- Browser `tripfunds` 58/0 (against `VITE_TRIP_FUNDS=1 npm run dev`): Party section for owner and member, signed-out / invalid / stranger pages, both roles end to end, XSS note stays text, inline confirmations, keyboard focus and selection kept across a resize and a refresh, reversal, manager change, removal blanks the page, 320 / 375 / 768 px without sideways scroll, 44 px tabs, dark theme.
+- Regression: `party` 33/0 with the flag on; `db-trips-unit`, `db-account-unit`, `db-friends-unit`, `delete-account-unit`, `deploy-config-unit` pass; `npm run test:release` on the default (flag-off) dev server: all 161 suites passed (408 s); the `tripfunds` browser suite reports SKIP there by design.
+- **Not verified:** true concurrency (PGlite has one connection: the `for update` lock is exercised only by sequential retries, not two simultaneous transactions); the hosted Supabase gateway, grants and `functions` behaviour for the new RPCs; a real phone keyboard; Safari and Firefox; the live smoke test with real accounts; load.
+
+## 11. Phase 0 decisions (open questions of section 9, resolved)
+
+1. **Currencies:** SGD, USD, EUR, GBP, AUD, CAD, NZD, MYR, CNY, HKD, CHF (all two decimals); chosen at enable time; no FX.
+2. **Manager approving their own deposit:** allowed, marked self-confirmed in the ledger and the audit log; no owner countersignature (a follow-up if wanted).
+3. **Expenses:** only the manager records them. Only current trip members can share a new expense; a departed member is never charged.
+4. **Manager leaves, is removed, or the account is deleted:** the owner becomes manager at once, pending requests of the departing member are cancelled, an audit event is written. (`leave_trip` and `remove_member` are unchanged, so existing trips behave as before.)
+5. **Custody:** the UI states on every screen that it is bookkeeping only and that the app cannot verify custody, payment or transfer.
+6. **Leftover cash and negative balances at close:** no refund transactions in v1; the owner confirms settlement outside the app, the figures stay on the closed ledger.
+7. **Trip deletion:** refused while the fund is active and has entries or open requests; the owner closes the fund first. A closed or empty fund is deleted with the trip. **Account deletion:** `leave_all_trips` already hands the trip to the member who joined first (or deletes it when nobody else is in it); the fund follows the trip; if the manager is the deleted account the new owner becomes manager. A person's financial ids and the name snapshot they had are kept in other members' fund history. **Owner decision needed before rollout:** whether account deletion should replace that snapshot with "Former member" (not built; see section 12).
+8. **Standalone window context:** `/trip-funds/?trip=<id>`; the id is only an identifier. Same origin, same Supabase session as the app; every RPC is authorised by the database; signed out, removed or never a member shows nothing.
+
+## 12. Production rollout (NOT performed; needs the owner's explicit approval at each step)
+
+Order matters: database first, then privacy text and the flag, then the frontend. Nothing below has been run.
+
+1. **Privacy wording** (commit before the deploy): in `public/privacy.html` and the in-app privacy text, state that Trip Funds records (amounts, descriptions, names and who confirmed what) are shared with every joined member of the trip, are bookkeeping only and not payments or bank verification, stay after a member leaves (visible to the remaining members), are deleted with the trip once its fund is closed, and that an account deletion does not erase the other members' record of it (or implement the anonymisation decision first).
+2. **Migrations** (owner): `npx supabase db push --remote --dry-run` must list exactly `20261129100000`, `20261129110000`, `20261129120000`, `20261129130000` (and nothing earlier that is pending: `20261121100000_trip_routes.sql` is separately not applied; confirm what the dry run lists). Then `npx supabase db push --remote --yes`, then a second dry run that says up to date. The migrations are additive; the only existing function replaced is `delete_shared_trip` (new guard).
+3. **Backend smoke checks** (read-only, as anonymous): `get_trip_fund_summary` with a random trip returns 401/permission denied; the six tables are not selectable; `tf_*` helpers are not callable.
+4. **Enable the flag in the deployment configuration** (a reviewed commit): in `scripts/deploy-config.js` add `VITE_TRIP_FUNDS: '1'` to `PRODUCTION_FLAGS`, `VITE_TRIP_FUNDS: 'Enable Trip Funds'` to `FLAG_MARKERS`, `VITE_TRIP_FUNDS: ['trip-funds/index.html']` to `FLAG_PAGES`; update `tests/deploy-config-unit.mjs` (the four-flags assertion) and `tests/tripfunds-build-unit.mjs` (its first assertions expect the flag to be absent), then `npm run deploy:check`.
+5. **Frontend:** `npm run deploy:live` with nothing typed in front of it. Afterwards: the served `main-*.js` is the one in `dist/`; `/trip-funds/` returns 200; the Party Members section of a shared trip you own shows the Enable form; the live page still shows the new shell.
+6. **Live smoke test with two real accounts** (owner and member): enable with a test trip, offer and confirm a deposit, record an expense, reverse it, remove the member (their window blanks on the next refresh), close the fund, delete the test trip. Not yet done anywhere; not covered by any claim above.
+7. **Rollback:** frontend: redeploy the previous gh-pages commit (the section and page disappear; nothing else changes). Database: nothing needs rolling back for the app to work (the functions are only called by the flagged UI); to remove the feature entirely, drop the six `trip_fund_*` / `trip_funds` tables and the `tf_*`, `*_trip_fund_*`, `*_fund_request*` functions and the trigger `trip_fund_member_left` on `trip_members`, and restore `delete_shared_trip` from `20261111140000_shared_trips.sql`. **Dropping the tables deletes all fund records irreversibly**; take a backup first if any real fund has entries.
+
+## 13. Residual risks and follow-ups
+
+- Concurrency under real parallel connections is argued from the row lock and unique keys but not exercised (PGlite is single-connection); the owner's live smoke test should include two devices confirming the same request.
+- Retention and anonymisation on account deletion (section 11, item 7) is an open owner decision; the name snapshot stays in other members' history.
+- No refund or settlement transactions, no FX, no expense proposals by members, no owner countersignature, no re-opening a closed fund (all deliberately out of v1).
+- The party section's fund summary can lag by up to 20 seconds or the next party refresh for a member whose trip just got a fund.
+- Older cached app versions do not know the section; they simply do not show it.
