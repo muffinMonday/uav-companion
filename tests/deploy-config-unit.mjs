@@ -26,8 +26,8 @@ const text = (r) => r.errors.join('\n');
 {
   const r = resolve({ PATH: '/bin' }, { '.env.development.local': fileOf(PUBLIC) });
   ok(r.errors.length === 0, 'with no flags in the shell and the public values in .env.development.local, the configuration is valid');
-  ok(Object.entries(PRODUCTION_FLAGS).every(([k, v]) => r.env[k] === v), 'the four approved flags are applied automatically');
-  ok(JSON.stringify(PRODUCTION_FLAGS) === JSON.stringify({ VITE_NEW_SHELL: '1', VITE_PREFLIGHT_DIAGNOSTICS: '1', VITE_BENCH_PHASE3: '1', VITE_BENCH_FOURWAY: 'synthetic' }), 'the approved flags are exactly the four documented ones');
+  ok(Object.entries(PRODUCTION_FLAGS).every(([k, v]) => r.env[k] === v), 'the five approved flags are applied automatically');
+  ok(JSON.stringify(PRODUCTION_FLAGS) === JSON.stringify({ VITE_NEW_SHELL: '1', VITE_PREFLIGHT_DIAGNOSTICS: '1', VITE_BENCH_PHASE3: '1', VITE_BENCH_FOURWAY: 'synthetic', VITE_TRIP_FUNDS: '1' }), 'the approved flags are exactly the five documented ones');
   ok(r.env[PROFILE_VAR] === PROFILE_VALUE && r.env.PATH === '/bin', 'the build is marked as made by deploy:live and the rest of the environment passes through');
   const same = resolve({ ...PRODUCTION_FLAGS }, { '.env.development.local': fileOf(PUBLIC) });
   ok(same.errors.length === 0, 'supplying the approved values by hand is accepted (the old command still works)');

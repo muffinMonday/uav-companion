@@ -17,6 +17,7 @@ export const PRODUCTION_FLAGS = Object.freeze({
   VITE_PREFLIGHT_DIAGNOSTICS: '1', // the read-only motor diagnostics lab
   VITE_BENCH_PHASE3: '1', // the motor diagnostics workspace and bench lab pages
   VITE_BENCH_FOURWAY: 'synthetic', // the four-way identification step on the simulated flight controller only
+  VITE_TRIP_FUNDS: '1', // Trip Funds: the /trip-funds/ window and the Party Members section (approved for production 2026-11-29)
 });
 
 /** Public values every production build needs; their absence silently turns a feature off (accounts, the dark basemap), so they are required. */
@@ -43,12 +44,14 @@ export const PROFILE_VALUE = 'production';
 /** Text that is in a built bundle only when its flag was on (the code behind a flag is removed from the bundle when it is off). tests/deploy-config-unit.mjs proves each one tracks its flag. */
 export const FLAG_MARKERS = Object.freeze({
   VITE_NEW_SHELL: 'Map, Trips, Explore and Profile are along the bottom',
+  VITE_TRIP_FUNDS: 'Enable Trip Funds',
 });
 
 /** Pages that exist in dist only when their flag was on, as paths inside dist. */
 export const FLAG_PAGES = Object.freeze({
   VITE_PREFLIGHT_DIAGNOSTICS: ['tools/preflight-spike/index.html'],
   VITE_BENCH_PHASE3: ['motor-diagnostics/index.html', 'tools/motor-bench-lab/index.html'],
+  VITE_TRIP_FUNDS: ['trip-funds/index.html'],
 });
 
 const SECRET_LIKE = /(SECRET|SERVICE_ROLE|PASSWORD|PRIVATE|TOKEN|ACCESS_KEY|DB_URL)/i;
