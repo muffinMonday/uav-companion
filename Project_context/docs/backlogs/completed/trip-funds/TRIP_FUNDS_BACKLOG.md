@@ -288,7 +288,7 @@ Status: **implemented on `main`; migration `20261130100000` and frontend deploym
 
 ## 15. Late-joining member synchronization fix (2026-11-29)
 
-**Status:** implemented and locally verified; hosted migration application is deliberately pending. Owner authorized a focused commit and push to `main` only, with no hosted database access, frontend deployment, `gh-pages` modification or production flag changes. The original completed release remains in this backlog location; this follow-up does not claim production deployment.
+**Status:** implemented, locally verified, and **hosted migration applied 2026-11-29** (`db push --remote --skip-vault --yes`; post-push dry run: remote up to date). No frontend deployment was required. Live late-joiner smoke test not yet recorded. Earlier status: hosted migration application was pending. Owner authorized a focused commit and push to `main` only, with no hosted database access, frontend deployment, `gh-pages` modification or production flag changes. The original completed release remains in this backlog location; this follow-up does not claim production deployment.
 
 **Bug/root cause:** activation in `20261129100000_trip_funds_foundation.sql` registered the members joined at that moment. `respond_trip_invite` later changed `trip_members.status` to `joined` without registering a fund participant; the lifecycle migration handled only departures. `tf_summary` enumerates participants, so late joiners were absent from balances and the expense picker until another operation happened to register them.
 
