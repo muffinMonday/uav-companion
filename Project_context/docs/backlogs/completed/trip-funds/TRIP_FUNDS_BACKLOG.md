@@ -1,6 +1,6 @@
 # UAV Companion — Trip Funds Implementation Backlog
 
-Status: **Phase 7 (UX enhancements, section 14) DEPLOYED 2026-11-29 (migration `20261130100000` applied, gh-pages `20cc614b3f0c`).** Earlier: **Implemented on `main` 2026-11-29 (phases 0 to 6); **DEPLOYED to production 2026-11-29** (migrations applied, flag approved in `deploy-config.js`, gh-pages `c975b1511b99`); live two-account smoke test not yet run.** Implementation record, deviations, tests and rollout instructions: sections 10 to 13.
+Status: **COMPLETED 2026-11-29: the owner reviewed the live release and reported no remaining issues; moved from `trip-funds/` to `completed/trip-funds/`. Evidence: sections 10, 12 and 14 (commits `c4cd718` to `43d78c5`; gh-pages `c975b1511b99`, then `20cc614b3f0c`). Residual risks: section 13 and the end of section 14.** Status history: **Phase 7 (UX enhancements, section 14) DEPLOYED 2026-11-29 (migration `20261130100000` applied, gh-pages `20cc614b3f0c`).** Earlier: **Implemented on `main` 2026-11-29 (phases 0 to 6); **DEPLOYED to production 2026-11-29** (migrations applied, flag approved in `deploy-config.js`, gh-pages `c975b1511b99`); live two-account smoke test not yet run.** Implementation record, deviations, tests and rollout instructions: sections 10 to 13.
 Repository: `muffinMonday/uav-companion`, branch `main`
 Scope: Opt-in common fund attached to an existing shared trip; bookkeeping only, no money transmission.
 
