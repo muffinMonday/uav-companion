@@ -69,3 +69,4 @@ The secret (service-role) key, the database password, the access token. `.env`, 
 
 ## Environments
 The one project created so far is tagged "production" by the platform but is used as the development project while there are no real users. Before real users arrive, create a second project, apply the same migrations there, close public sign-ups, turn email confirmation on, and point the production build at it.
+- `20261130120000_notifications.sql`: stored notifications (`notifications` table, RLS, no grants), `unread_notification_count`, `list_notifications`, `mark_notifications_read`, internal `tf_notify`/`tf_money`, and the four Trip Funds request functions re-created with notification calls only. Tests: `tests/db-notifications-unit.mjs`. **Not applied to hosted Supabase.**
