@@ -1,6 +1,6 @@
 # UAV Companion — Trip Funds Implementation Backlog
 
-Status: **Implemented on `main` 2026-11-29 (phases 0 to 6); **DEPLOYED to production 2026-11-29** (migrations applied, flag approved in `deploy-config.js`, gh-pages `c975b1511b99`); live two-account smoke test not yet run.** Implementation record, deviations, tests and rollout instructions: sections 10 to 13.
+Status: **Phase 7 (UX enhancements, section 14) DEPLOYED 2026-11-29 (migration `20261130100000` applied, gh-pages `20cc614b3f0c`).** Earlier: **Implemented on `main` 2026-11-29 (phases 0 to 6); **DEPLOYED to production 2026-11-29** (migrations applied, flag approved in `deploy-config.js`, gh-pages `c975b1511b99`); live two-account smoke test not yet run.** Implementation record, deviations, tests and rollout instructions: sections 10 to 13.
 Repository: `muffinMonday/uav-companion`, branch `main`
 Scope: Opt-in common fund attached to an existing shared trip; bookkeeping only, no money transmission.
 
@@ -269,3 +269,17 @@ Status: **implemented on `main`; migration `20261130100000` and frontend deploym
 - The summary cache refreshes at most every 20 s per trip; repaints are merged into one and held back while someone is typing in a field.
 
 **Not built / residual risks:** true two-connection concurrency of `create_fund_requests_batch` is argued from the fund-row lock and the unique index, not exercised (PGlite has one connection); a trip with 10 participants is covered by the pure scale tests and a five-person browser run, not a ten-person browser run; the live smoke test with two real accounts is still the owner's step (section 12, step 6).
+
+**Evidence (2026-11-29, this machine; PGlite and headless Chromium, no real phone or second browser engine)**
+
+| Item | Result |
+| --- | --- |
+| Commits on `main` | `68ec512` database (migration + `db-tripfunds-ux-unit`), `00de351` UI and browser tests, `327e384` documentation |
+| `db-tripfunds-ux-unit` | 82/0: permissions (visitor, stranger, invited, non-manager, departed), validation, per-member amount, atomicity (an injected failure on the second request rolls the batch back; the retry then creates it once), idempotent replay, key reuse, skipped open requests, departed and invited people never asked, late joiners asked, one acknowledgement / confirmation / rejection each, ledger totals equal to the summary for every member over pages of two, running balances, reversal links, departed member readable, limits, no write, no user id |
+| `db-tripfunds-unit` (existing) | 136/0 |
+| `tripfunds-core-unit` | 58/0 (chart scale incl. all-positive, all-negative, all-zero, ten members, minimum width; batch preview) |
+| Browser `tripfunds-ux` | 73/0: controls only on the trip page, Party Members untouched, card line (read-only, loading/unavailable/recovered after a forced failure, no request for unshared trips, no per-repaint requests), batch preview and confirmation, lost-answer retry with the same key, separate tracking, chart values equal to the server's, proportional bars, zero balance, long name, departed member, 320/375/768 px, dark theme, keyboard open / Back / Escape / browser Back, loading / empty / error states, 37-entry pagination, read-only for the manager, focus kept across resize and refresh, stranger and removed member see nothing |
+| Browser `tripfunds` (existing, selectors moved) | 58/0; `party` 33/0 |
+| `npm run test:release` (dev server with `VITE_TRIP_FUNDS=1`) | 160 of 161 suites clean; `dashboard` had one failing assertion (the Fly in country buttons) in that run and passed 102/0 on three separate repeats: the same load flake recorded on 2026-11-28 |
+| Production | migration dry run listed only `20261130100000`; applied with `npx supabase db push --remote --yes`; second dry run up to date; anonymous calls to both new functions get 42501; `npm run deploy:check` then `npm run deploy:live` (check-dist ok, preflight 33 regions, 0 added or removed), gh-pages `20cc614b3f0c`, bundle `main-Bh6VWwV-.js`; served `index.html`, `main-*.js`, `tripFunds-*.js` and `core-*.js` are byte-identical to `dist/`; `/trip-funds/` 200; a headless load of the live site shows the new shell, 0 page errors, and the anonymous Trip Funds page asks to sign in |
+| **Not verified live** | the signed-in flows (trip card line, batch request, chart, member ledger) on the real project: no real account was used and no real fund was touched. The owner's two-account smoke test (section 12, step 6) should now also cover: enable from the trip page, the card line, one "Everyone in party" request and its single confirmation, the chart, and a member ledger |
