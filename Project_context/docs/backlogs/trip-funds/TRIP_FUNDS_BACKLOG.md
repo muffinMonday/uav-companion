@@ -1,6 +1,6 @@
 # UAV Companion — Trip Funds Implementation Backlog
 
-Status: **Implemented on `main` 2026-11-29 (phases 0 to 6); not deployed, migrations not applied to any hosted project, feature absent from production builds.** Implementation record, deviations, tests and rollout instructions: sections 10 to 13.
+Status: **Implemented on `main` 2026-11-29 (phases 0 to 6); **DEPLOYED to production 2026-11-29** (migrations applied, flag approved in `deploy-config.js`, gh-pages `c975b1511b99`); live two-account smoke test not yet run.** Implementation record, deviations, tests and rollout instructions: sections 10 to 13.
 Repository: `muffinMonday/uav-companion`, branch `main`
 Scope: Opt-in common fund attached to an existing shared trip; bookkeeping only, no money transmission.
 
@@ -228,7 +228,7 @@ Status: Phases 0 to 6 implemented and pushed to `main`; **not deployed, no migra
 7. **Trip deletion:** refused while the fund is active and has entries or open requests; the owner closes the fund first. A closed or empty fund is deleted with the trip. **Account deletion:** `leave_all_trips` already hands the trip to the member who joined first (or deletes it when nobody else is in it); the fund follows the trip; if the manager is the deleted account the new owner becomes manager. A person's financial ids and the name snapshot they had are kept in other members' fund history. **Owner decision needed before rollout:** whether account deletion should replace that snapshot with "Former member" (not built; see section 12).
 8. **Standalone window context:** `/trip-funds/?trip=<id>`; the id is only an identifier. Same origin, same Supabase session as the app; every RPC is authorised by the database; signed out, removed or never a member shows nothing.
 
-## 12. Production rollout (NOT performed; needs the owner's explicit approval at each step)
+## 12. Production rollout (steps 1 to 5 performed 2026-11-29 on the owner's instruction; step 6, the live two-account smoke test, is NOT done)
 
 Order matters: database first, then privacy text and the flag, then the frontend. Nothing below has been run.
 
