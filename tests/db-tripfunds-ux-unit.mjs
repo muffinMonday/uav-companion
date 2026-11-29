@@ -26,7 +26,7 @@ const sum = (uid, trip = TRIP) => one(uid, 'public.get_trip_fund_summary($1)', [
 const count = async (t) => (await db.query(`select count(*)::int n from public.${t}`)).rows[0].n;
 const revision = async () => (await db.query(`select revision::int r from public.trip_funds where trip_id = '${TRIP}'`)).rows[0].r;
 await one(A, 'public.enable_trip_fund($1, $2, $3)', [TRIP, 'SGD', M.Alex]);
-await join(G, 'Gus'); // joins after the fund exists: no participant row yet
+await join(G, 'Gus'); // joins after the fund exists: registered by the membership trigger
 M = await mem();
 const batch = (uid, amt, note, inc, key = uuid()) => one(uid, 'public.create_fund_requests_batch($1, $2, $3, $4, $5)', [TRIP, amt, note, inc, key]);
 const batchErr = (uid, amt, note, inc, key = uuid()) => refusedFn(uid, 'public.create_fund_requests_batch($1, $2, $3, $4, $5)', [TRIP, amt, note, inc, key]);

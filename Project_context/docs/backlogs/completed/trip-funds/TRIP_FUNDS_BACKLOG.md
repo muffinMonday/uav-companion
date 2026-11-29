@@ -1,6 +1,8 @@
 # UAV Companion — Trip Funds Implementation Backlog
 
 Status: **COMPLETED 2026-11-29: the owner reviewed the live release and reported no remaining issues; moved from `trip-funds/` to `completed/trip-funds/`. Evidence: sections 10, 12 and 14 (commits `c4cd718` to `43d78c5`; gh-pages `c975b1511b99`, then `20cc614b3f0c`). Residual risks: section 13 and the end of section 14.** Status history: **Phase 7 (UX enhancements, section 14) DEPLOYED 2026-11-29 (migration `20261130100000` applied, gh-pages `20cc614b3f0c`).** Earlier: **Implemented on `main` 2026-11-29 (phases 0 to 6); **DEPLOYED to production 2026-11-29** (migrations applied, flag approved in `deploy-config.js`, gh-pages `c975b1511b99`); live two-account smoke test not yet run.** Implementation record, deviations, tests and rollout instructions: sections 10 to 13.
+**Follow-up 2026-11-29:** late-joining member synchronization fixed in source; additive migration `20261130110000_trip_funds_member_sync.sql` awaits local-owner review/application to hosted Supabase. No frontend deployment. Details and verification: section 15. The earlier release history above is preserved.
+
 Repository: `muffinMonday/uav-companion`, branch `main`
 Scope: Opt-in common fund attached to an existing shared trip; bookkeeping only, no money transmission.
 
@@ -259,7 +261,7 @@ Status: **implemented on `main`; migration `20261130100000` and frontend deploym
 4. **Member ledger.** Every bar (name, bar, balance) is one `<button>`; it opens a read-only page inside the same window (no second browser window) fed by the paginated `get_trip_fund_member_ledger`. Header: name, balance, confirmed contributions, allocated expenditure. Entries newest first with date and time, description, type and the member's signed amount; expanding one shows the running balance, the whole transaction amount, the full allocation breakdown, the entry it reverses and the reversal that corrected it (with its reason). Back, Escape and the browser Back button return to the overview with its scroll position and the focus on the member's bar.
 
 **Design decisions and deviations**
-- *Recipients are chosen by the server, not sent by the browser.* A member who joined after the fund was switched on has no participant row until something creates one (a pre-existing property: they are absent from the summary and the expense form until then); the batch creates it. A browser-supplied recipient list would have excluded such members or needed an "expected count" check the browser cannot compute. The confirm dialog shows the browser's preview; the reply says how many requests were created and how many members were skipped.
+- *Recipients are chosen by the server, not sent by the browser.* At the phase 7 release, a member who joined after the fund was switched on had no participant row until something created one; the batch created it. This synchronization bug is fixed by the pending additive migration in section 15: the membership trigger now registers late joiners immediately. A browser-supplied recipient list would have excluded such members or needed an "expected count" check the browser cannot compute. The confirm dialog shows the browser's preview; the reply says how many requests were created and how many members were skipped.
 - *Skipped, not duplicated:* a member who already has an open request from the manager is skipped and reported (the preview says so beforehand). A batch where everyone is skipped is refused. The 20-open-requests and 60-per-hour limits count the batch's requests.
 - *Retry:* the browser keeps one batch key per attempt until it succeeds or an input changes; a retry after a lost answer is sent as the first attempt was, bypassing the "everyone already has an open request" screen check that the first attempt's own requests would otherwise trigger. The server returns the requests the first call created ("Already sent").
 - *Zero-baseline scale:* the zero line moves (left edge when all balances are positive, right edge when all are negative) instead of a fixed centre, so the full width is used; bars of different members remain comparable.
@@ -283,3 +285,48 @@ Status: **implemented on `main`; migration `20261130100000` and frontend deploym
 | `npm run test:release` (dev server with `VITE_TRIP_FUNDS=1`) | 160 of 161 suites clean; `dashboard` had one failing assertion (the Fly in country buttons) in that run and passed 102/0 on three separate repeats: the same load flake recorded on 2026-11-28 |
 | Production | migration dry run listed only `20261130100000`; applied with `npx supabase db push --remote --yes`; second dry run up to date; anonymous calls to both new functions get 42501; `npm run deploy:check` then `npm run deploy:live` (check-dist ok, preflight 33 regions, 0 added or removed), gh-pages `20cc614b3f0c`, bundle `main-Bh6VWwV-.js`; served `index.html`, `main-*.js`, `tripFunds-*.js` and `core-*.js` are byte-identical to `dist/`; `/trip-funds/` 200; a headless load of the live site shows the new shell, 0 page errors, and the anonymous Trip Funds page asks to sign in |
 | **Not verified live** | the signed-in flows (trip card line, batch request, chart, member ledger) on the real project: no real account was used and no real fund was touched. The owner's two-account smoke test (section 12, step 6) should now also cover: enable from the trip page, the card line, one "Everyone in party" request and its single confirmation, the chart, and a member ledger |
+
+## 15. Late-joining member synchronization fix (2026-11-29)
+
+**Status:** implemented and locally verified; hosted migration application is deliberately pending. Owner authorized a focused commit and push to `main` only, with no hosted database access, frontend deployment, `gh-pages` modification or production flag changes. The original completed release remains in this backlog location; this follow-up does not claim production deployment.
+
+**Bug/root cause:** activation in `20261129100000_trip_funds_foundation.sql` registered the members joined at that moment. `respond_trip_invite` later changed `trip_members.status` to `joined` without registering a fund participant; the lifecycle migration handled only departures. `tf_summary` enumerates participants, so late joiners were absent from balances and the expense picker until another operation happened to register them.
+
+**Fix:** additive `20261130110000_trip_funds_member_sync.sql` (after phase 7). Internal SECURITY DEFINER `trip_fund_member_joined`, empty search path, execution revoked from public/anon/authenticated; AFTER INSERT OR UPDATE OF status on `trip_members`. Joined INSERTs and invited-to-joined transitions lock the fund, exclude closed funds, check for a missing participant and call the existing idempotent `tf_participant`. Revision and updated_at change once per new registration, never for an invitation, duplicate joined update or returning participant. An idempotent backfill repairs currently joined members of active funds and increments revision per inserted participant. No deployed migration is edited.
+
+**Accounting/lifecycle:** a new participant has no allocations and therefore zero balance and no past spending. Future contribution requests, batch requests and expense allocations can target them immediately. Rejoining retains the same participant id, snapshot and historical balance. No transactions, allocations, departed participants or balances are rewritten; closed funds are unchanged. Departure/removal still cancel requests, revoke access and fall back to the owner when the manager departs. RPC permissions and financial accounting functions remain unchanged.
+
+**Test evidence:** `db-tripfunds-joins-unit` reproduces the original failure before the migration (accepted member missing from summary), then passes 38 checks with it: no-fund membership, joined INSERT, invitation acceptance/decline, rollback atomicity, duplicate prevention/revision, internal-function and direct-table denial, zero history, single/batch contributions, future expense allocation, departure/removal and manager fallback, rejoining identity/balance, pre-fix missing-participant fixture, idempotent migration/backfill, invited-only exclusion, closed-fund exclusion, immutable history comparisons and reconciliation. Regression evidence:
+
+| Check | Result |
+| --- | --- |
+| `node tests/db-tripfunds-joins-unit.mjs` | 38 passed; failed at the missing accepted participant before the migration was added |
+| Existing `db-tripfunds-unit` / `db-tripfunds-ux-unit` | 136 / 82 passed |
+| `tripfunds-core-unit` / `tripfunds-build-unit` | 58 / 9 passed |
+| Shared-trip `db-trips-unit` / `sharedtrip-unit` / `sharedtrip-engine-unit` | 82 / 27 / 50 passed |
+| `node tests/run.mjs tripfunds party --jobs 2` (temporary system-Chromium launcher adapter) | All 8 selected suites passed in 135 s, including browser `tripfunds` 58, `tripfunds-ux` 73, `party` 33 |
+
+Browser verification used a local Vite server with the development-only Trip Funds flag, a dummy `.invalid` Supabase URL/key and intercepted HTTP backed by PGlite. No production variables, API keys or hosted database were used. `test-impact/impact.mjs --dry` selected all 135 unit suites because the suite registry changed; `node tests/run.mjs --unit --jobs 2` completed in 157 s: **133/135 suites passed; all 30 database suites passed**, including `db-audit-unit` (63 checks). Two unrelated, unchanged Vietnam airspace suites failed: `vn-enr51-unit` cannot find git-ignored `data/regions/vn/vn-enr51/approx-provenance.json`; `vn-ad-unit` has a pinned hash mismatch for the approximate restricted/danger GeoJSON fixtures (their pinned hashes match CRLF; this checkout is LF). The tests and fixture bytes are unchanged from the starting `main` commit `23ce1b7` (verified against `git show HEAD:<path>`). No airspace files or assertions were changed to clear these failures. The initial default-sandbox runner lost child stdout; the reported full run used the environment's normal network-enabled execution so assertion output was captured correctly.
+
+**Later local rollout (not executed in this task):** from an updated checkout linked to the intended Supabase project, with your normal local CLI login/database credentials already configured:
+
+```sh
+git switch main
+git pull --ff-only origin main
+npx supabase migration list --remote
+npx supabase db push --remote --dry-run --skip-vault
+```
+
+The commands above inspect pending migrations and perform a **dry run**, without applying SQL. Verify the project link and the complete pending list: expect `20261130110000_trip_funds_member_sync.sql` if previous release migrations are already applied. Stop and review any other pending migrations before proceeding; `db push` applies all pending migrations, not just this fix. Preserve the normal database backup/recovery point.
+
+**Actual deployment, only after reviewing that dry run locally:**
+
+```sh
+npx supabase db push --remote --skip-vault --yes
+npx supabase migration list --remote
+npx supabase db push --remote --dry-run --skip-vault
+```
+
+The first command above **applies pending SQL and the backfill**; the final two verify that nothing remains pending. No frontend deployment is required. These flags were checked against CLI help only; no remote command was executed in this task. `--skip-vault` restricts the push to migrations without updating configured Vault secrets.
+
+**Residual risk:** PGlite uses one connection, so real multi-connection lock contention is not exercised. The fund-row lock serializes registration with existing financial writes/closing, and the existing `(fund_id, user_id)` unique constraint protects identity. The backfill locks active funds while repairing them; actual duration depends on hosted data size. Production application and signed-in live verification were intentionally not performed.

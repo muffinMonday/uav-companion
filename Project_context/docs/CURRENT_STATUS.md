@@ -1,3 +1,9 @@
+## Latest: Trip Funds late-join synchronization fix (2026-11-29; source-only, hosted application pending)
+- Owner authorized the additive fix, local tests, backlog update, focused commit and push to `main`; explicitly prohibited hosted Supabase access/application, frontend deployment, `gh-pages` changes and production flag changes.
+- `20261130110000_trip_funds_member_sync.sql`: internal joined-member INSERT / invitation-acceptance trigger plus idempotent backfill for active funds. Uses `tf_participant` under the fund lock; revision changes only for a new registration. New participants start at zero; rejoining keeps historical identity/balance. Closed funds and ledger history stay unchanged.
+- Focused regression reproduced the original bug before the fix; 38 checks pass after it. Existing Trip Funds DB suites 136/82, shared-trip DB 82, browser Trip Funds/UX/Party 58/73/33 all pass. Full unit run: 133/135 suites pass, all 30 DB suites pass; unrelated Vietnam failures are a missing ignored provenance fixture and CRLF-pinned layer hashes on LF files (unchanged from starting main). Full evidence: `docs/backlogs/completed/trip-funds/TRIP_FUNDS_BACKLOG.md` section 15. That section also contains the later local dry-run and actual migration commands.
+- Hosted migration and live verification remain deliberately pending; no production credentials required or used. Earlier completed release history follows.
+
 ## Latest: Trip Funds COMPLETED (2026-11-29): owner accepted the live release, backlog moved to `docs/backlogs/completed/trip-funds/`, no open issues
 - Nothing further is authorized or pending for Trip Funds; the phase 7 authorization has ended. Remaining decision only: account-deletion name anonymisation.
 
