@@ -91,7 +91,7 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     li.append(head);
     const summary = tripSummary(t);
     if (summary) li.append(el('div', 'trip-card-sub', summary));
-    if (t.shared) { const c = party?.membersCount(t.id); li.append(el('div', 'trip-card-sub party-line', '👥 Shared · ' + (t.shared.owner ? 'you own it' : 'by ' + (t.shared.ownerName || 'a friend')) + (c ? ' · ' + c + ' in the party' : ''))); }
+    if (t.shared) { const c = party?.membersCount(t.id); li.append(el('div', 'trip-card-sub party-line', '👥 Shared · ' + (t.shared.owner ? 'you own it' : 'by ' + (t.shared.ownerName || 'a friend')) + (c ? ' · ' + c + ' in the party' : ''))); const fl = party?.fundsCard?.(t); if (fl) li.append(fl); } // Trip Funds: only when this trip's fund is on
     if (!t.startDate || !t.endDate) li.append(el('div', 'trip-card-warn', 'No dates yet. Add them (Edit) to see day numbers and the countdown.'));
     else {
       const line = warningsLine(tripWarnings(items, t));
@@ -244,7 +244,7 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     const dobtn = (text, fn) => { const x = el('button', 'btn small', text); x.type = 'button'; x.addEventListener('click', fn); detailOverflow.push(x); return x; };
     if (poi.getCurrentTrip() !== t.id) dobtn('Use for new markers', () => { poi.setCurrentTrip(t.id); render(); toast('New markers will go into “' + t.name + '”.', 4000); });
     attachOverflow(acts, detailOverflow);
-    if (party) detail.append(party.section(t)); // Party Members: share the trip, invite friends, see who is in it
+    if (party) { detail.append(party.section(t)); const funds = party.fundsDetail?.(t); if (funds) detail.append(funds); } // Party Members: share the trip, invite friends, see who is in it; then its Trip Funds (phase 7: moved here from Party Members)
 
     const dated = !!tripLength(t);
     if (dated) {

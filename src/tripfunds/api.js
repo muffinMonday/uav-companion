@@ -1,4 +1,4 @@
-// The Trip Funds functions of the cloud database (supabase/migrations/20261129100000 to 20261129130000), called through a Supabase client.
+// The Trip Funds functions of the cloud database (supabase/migrations/20261129100000 to 20261129130000, and 20261130100000 for the batch request and the member ledger), called through a Supabase client.
 // Every call throws an Error carrying the database's own message ("trip not found", "the fund holds 501 and cannot pay 502", ...).
 // Nothing here is cached or kept on the device: the database is the only record.
 
@@ -18,6 +18,10 @@ export function createTripFundsApi(client) {
     setManager: (trip, memberId) => rpc('set_trip_fund_manager', { p_trip: trip, p_manager: memberId }),
     close: (trip, confirmSettled) => rpc('close_trip_fund', { p_trip: trip, p_confirm_settled: !!confirmSettled }),
     request: (trip, targetParticipant, amountMinor, note, key) => rpc('create_fund_request', { p_trip: trip, p_target: targetParticipant ?? null, p_amount_minor: amountMinor, p_note: note || null, p_key: key }),
+    /** The manager asks every joined member for the same amount EACH (one atomic call; `key` makes a retry return the same requests). Result: { created, replayed, skipped: [{ participant_id, name, reason }], amount_minor, requests }. */
+    requestBatch: (trip, amountMinor, note, includeManager, key) => rpc('create_fund_requests_batch', { p_trip: trip, p_amount_minor: amountMinor, p_note: note || null, p_include_manager: !!includeManager, p_key: key }),
+    /** One member's ledger, newest first: { member: { balance_minor, contributed_minor, allocated_minor, ... }, entries, has_more, entry_count }; pass the last entry for the next page. */
+    memberLedger: (trip, participant, limit = 30, before = null) => rpc('get_trip_fund_member_ledger', { p_trip: trip, p_participant: participant, p_limit: limit, p_before_at: before?.created_at ?? null, p_before_id: before?.id ?? null }),
     acknowledge: (requestId) => rpc('acknowledge_fund_request', { p_request: requestId }),
     resolve: (requestId, action, key) => rpc('resolve_fund_request', { p_request: requestId, p_action: action, p_key: key }),
     expense: (trip, amountMinor, description, date, mode, allocations, key) => rpc('record_trip_fund_expense', { p_trip: trip, p_amount_minor: amountMinor, p_description: description, p_date: date || null, p_mode: mode, p_allocations: allocations, p_key: key }),

@@ -1,4 +1,4 @@
-// Trip Funds in the browser: the Party Members section and the standalone /trip-funds/ window. The real Supabase client talks to a mocked HTTP server whose
+// Trip Funds in the browser: the trip detail page (phase 7: moved out of Party Members) and the standalone /trip-funds/ window. The real Supabase client talks to a mocked HTTP server whose
 // functions run the real migrations on PGlite, so the screens are tested against the real access rules. Two people (Alex owns the trip, Bea is a member), each in
 // their own browser context. Run against a dev server started with VITE_TRIP_FUNDS=1 (the feature is not in any other build): VITE_TRIP_FUNDS=1 npm run dev.
 // Emulated only: no real phone. Screenshots: tests/out/tripfunds/.
@@ -74,6 +74,7 @@ async function open(who, { path = '/', items = [], trips = [], vp = { width: 130
 const goTrips = async (p) => { await p.evaluate(() => { if (document.getElementById('panel').hidden) document.querySelector('#dock button[data-tab=trips]').click(); else document.getElementById('tab-trips').click(); }); await p.waitForTimeout(400); };
 const openTrip = async (p) => { await goTrips(p); const back = p.locator('#trip-detail:not([hidden]) >> text=‹ Trips'); if (await back.count()) await back.click(); await p.click('#trips-list .trip-card >> text=Open'); await p.waitForSelector('#trip-detail:not([hidden])'); await p.waitForTimeout(300); };
 const party = (p) => p.locator('#trip-detail .trip-party');
+const fb = (p) => p.locator('#trip-detail'); // phase 7: Trip Funds is its own block on the trip's detail page, not inside the Party Members section
 const unfold = async (p) => { if (!(await party(p).evaluate((d) => d.open))) await party(p).locator('summary').first().click(); await p.waitForTimeout(600); };
 const wake = (p) => p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const txt = (p, sel) => p.locator(sel).first().innerText();
@@ -87,8 +88,8 @@ const fundsPath = `/trip-funds/?trip=${TRIP}`;
 let { ctx, p } = await open('a', { items: alexItems, trips: alexTrips });
 await openTrip(p); await unfold(p);
 await party(p).locator('text=Share this trip').click(); await p.waitForTimeout(1200);
-ok(await party(p).locator('[data-trip-funds]').count() === 1 && await party(p).locator('[data-enable-funds]').count() === 1, 'the owner of a shared trip with no fund is offered "Enable Trip Funds"');
-ok(await party(p).locator('[data-open-funds]').count() === 0 && !/SGD 0\.00/.test(await party(p).textContent()), 'and no balance is shown before there is a fund');
+ok(await fb(p).locator('[data-trip-funds]').count() === 1 && await fb(p).locator('[data-enable-funds]').count() === 1 && await party(p).locator('[data-trip-funds]').count() === 0, 'the owner of a shared trip with no fund is offered "Enable Trip Funds" on the trip page, no longer inside Party Members');
+ok(await fb(p).locator('[data-open-funds]').count() === 0 && !/SGD 0\.00/.test(await fb(p).textContent()), 'and no balance is shown before there is a fund');
 // invite Bea in the database and let her join
 const fid = (await one(A, 'public.list_invitable_friends($1)', [TRIP]).catch(() => null)) ?? null;
 const friendship = (await as(db, A, 'select * from public.list_friends()')).find((f) => f.display_name === 'Bea').id;
@@ -97,18 +98,18 @@ await wake(p); await p.waitForTimeout(1500);
 // Bea's Party section: no fund, not the owner: nothing about funds
 const bea = await open('b');
 await openTrip(bea.p); await unfold(bea.p);
-ok(await party(bea.p).locator('[data-trip-funds]').count() === 0, 'a member who is not the owner sees nothing about Trip Funds while there is no fund');
+ok(await fb(bea.p).locator('[data-trip-funds]').count() === 0, 'a member who is not the owner sees nothing about Trip Funds while there is no fund');
 // enable: Bea as manager
 await wake(p); await p.waitForTimeout(800);
-const mgrSel = party(p).locator('[data-trip-funds] select[aria-label="Fund manager"]');
+const mgrSel = fb(p).locator('[data-trip-funds] select[aria-label="Fund manager"]');
 ok((await mgrSel.locator('option').allTextContents()).join() === 'Alex (you),Bea', 'the owner chooses the manager among the joined members');
 await mgrSel.selectOption({ label: 'Bea' });
-await party(p).locator('[data-enable-funds]').click(); await p.waitForTimeout(1200);
-ok(await party(p).locator('[data-open-funds]').count() === 1 && /Bea/.test(await party(p).locator('[data-fund=manager]').textContent()) && /SGD 0\.00/.test(await party(p).locator('[data-fund=cash]').textContent()), 'enabling shows the manager, the currency and the remaining cash (SGD 0.00) with the Open button');
-ok(new URL(await party(p).locator('[data-open-funds]').getAttribute('href')).searchParams.get('trip') === TRIP, 'the Open button points at the window for this trip');
+await fb(p).locator('[data-enable-funds]').click(); await p.waitForTimeout(1200);
+ok(await fb(p).locator('[data-open-funds]').count() === 1 && /Bea/.test(await fb(p).locator('[data-fund=manager]').textContent()) && /SGD 0\.00/.test(await fb(p).locator('[data-fund=cash]').textContent()), 'enabling shows the manager, the currency and the remaining cash (SGD 0.00) with the Open button');
+ok(new URL(await fb(p).locator('[data-open-funds]').getAttribute('href')).searchParams.get('trip') === TRIP, 'the Open button points at the window for this trip');
 ok((await one(A, 'public.get_trip_fund_summary($1)', [TRIP])).fund.is_manager === false && (await one(B, 'public.get_trip_fund_summary($1)', [TRIP])).fund.is_manager === true, 'in the database Bea is the manager and Alex the owner');
 await bea.p.reload({ waitUntil: 'networkidle' }); await bea.p.waitForTimeout(1500); await openTrip(bea.p); await unfold(bea.p);
-ok(await party(bea.p).locator('[data-open-funds]').count() === 1 && await party(bea.p).locator('[data-enable-funds]').count() === 0 && /Bea \(you\)/.test(await party(bea.p).locator('[data-fund=manager]').textContent()), 'Bea now sees the manager (herself), the cash and Open, and no Enable button');
+ok(await fb(bea.p).locator('[data-open-funds]').count() === 1 && await fb(bea.p).locator('[data-enable-funds]').count() === 0 && /Bea \(you\)/.test(await fb(bea.p).locator('[data-fund=manager]').textContent()), 'Bea now sees the manager (herself), the cash and Open, and no Enable button');
 await ctx.close(); await bea.ctx.close();
 
 // ---------- the window: signed out, wrong address

@@ -43,3 +43,35 @@
 .tf-party .tf-row{padding:4px 0;border:0}
 @media(max-width:420px){#trip-funds{padding:10px 12px 32px}.tf-big{font-size:26px}.tf-tab{flex:1 1 40%}.tf-row{flex-direction:column;gap:2px}}
 @media(prefers-reduced-motion:reduce){.tf *{transition:none!important;animation:none!important}}
+/* phase 7: the trip card line (Trips list), the balance chart and one member's ledger */
+.tf-card-line{display:flex;flex-wrap:wrap;gap:2px 0;align-items:baseline}
+.tf-card-line .tf-card-lead{font-weight:var(--fw-bold)}
+.tf-card-line[data-state=unavailable]{color:var(--muted)}
+.tf-bars{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.tf-bar-item{margin:0;padding:0}
+.tf-bar{display:grid;grid-template-columns:minmax(72px,32%) 1fr auto;align-items:center;gap:4px 10px;width:100%;box-sizing:border-box;min-height:44px;padding:4px 6px;background:none;border:1px solid transparent;border-radius:var(--radius-sm);color:var(--fg);font:inherit;text-align:left;cursor:pointer}
+.tf-bar:hover{background:var(--surface-2)}
+.tf-bar:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.tf-bar-name{min-width:0;overflow-wrap:anywhere;line-height:1.25}
+.tf-bar-track{position:relative;display:block;height:18px;min-width:0;background:var(--surface-2);border-radius:3px;overflow:hidden}
+.tf-bar-fill{position:absolute;top:3px;bottom:3px;border-radius:2px;background:var(--muted)}
+.tf-bar-fill.pos{background:var(--ok)}
+.tf-bar-fill.neg{background:var(--danger)}
+.tf-bar-zero{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--fg)}
+.tf-bar-val{font-weight:var(--fw-bold);text-align:right;min-width:6.5em}
+.tf-graph-note{display:block;margin-top:8px}
+.tf-member-title{overflow-wrap:anywhere}
+.tf-mentry{border-bottom:1px solid var(--line)}
+.tf-mledger>.tf-mentry:last-child{border-bottom:0}
+.tf-mentry-sum{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px 0;cursor:pointer;min-height:44px;box-sizing:border-box}
+.tf-mentry-sum:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.tf-mentry-body{padding:0 0 10px}
+.tf-mentry-body .hint{margin:2px 0}
+.tf-mentry-alloc{margin-top:6px;padding:4px 10px;border:1px solid var(--line);border-radius:var(--radius-sm)}
+.tf-mentry-alloc .tf-row{padding:4px 0;border:0}
+.tf-mentry-row.me{font-weight:var(--fw-bold)}
+.tf-big.pos{color:var(--ok)}.tf-big.neg{color:var(--danger)}
+.tf-batch-preview{margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-2)}
+.tf-batch-preview>*{margin:2px 0}
+.tf-include{margin:8px 0}
+@media(max-width:480px){.tf-bar{grid-template-columns:1fr auto;grid-template-areas:"name val" "track track"}.tf-bar-name{grid-area:name}.tf-bar-val{grid-area:val;min-width:0}.tf-bar-track{grid-area:track}.tf-mentry-sum{flex-direction:column;gap:2px}}

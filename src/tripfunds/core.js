@@ -113,3 +113,43 @@ export function abilities(summary) {
 
 /** A fresh idempotency key: one per attempt at an action, reused when the same attempt is retried. */
 export const newKey = () => globalThis.crypto.randomUUID();
+
+/**
+ * The per-member balance chart (phase 7): one common scale for every member, with the zero line placed where it belongs between the most negative and
+ * the most positive balance (all balances positive: zero at the left edge; all negative: at the right; mixed: in between). Everything is a percentage
+ * of the track width. `members` are the server's summary members; nothing is recalculated here, only drawn. A non-zero balance never draws narrower
+ * than `MIN_BAR` so a few cents next to a large balance stays visible.
+ * Returns { zeroPct, bars: [{ id, name, net, side: 'pos' | 'neg' | 'zero', leftPct, widthPct }] } in the order given.
+ */
+export const MIN_BAR = 1.5;
+export function balanceBars(members) {
+  const list = Array.isArray(members) ? members : [];
+  const pos = Math.max(0, ...list.map((m) => (Number.isInteger(m.net_minor) ? m.net_minor : 0)));
+  const neg = Math.max(0, ...list.map((m) => (Number.isInteger(m.net_minor) ? -m.net_minor : 0)));
+  const range = pos + neg;
+  const zeroPct = range === 0 ? 50 : (neg / range) * 100;
+  const bars = list.map((m) => {
+    const net = Number.isInteger(m.net_minor) ? m.net_minor : 0;
+    if (net === 0 || range === 0) return { id: m.participant_id, name: m.name, net, side: 'zero', leftPct: zeroPct, widthPct: 0 };
+    const w = Math.max(MIN_BAR, (Math.abs(net) / range) * 100);
+    return { id: m.participant_id, name: m.name, net, side: net > 0 ? 'pos' : 'neg', leftPct: net > 0 ? zeroPct : Math.max(0, zeroPct - w), widthPct: w };
+  });
+  return { zeroPct, bars };
+}
+
+export const EVERYONE = '__everyone__';
+
+/**
+ * What "Everyone in party" will ask for (phase 7), for the preview before sending. `amount` is PER MEMBER, never divided. Recipients are the joined
+ * members, without the manager unless `includeManager`. Members in `openIds` (they already have an open request from the manager) are skipped by the
+ * server, so they are listed apart and not counted in the total. The server decides the real recipients again; this only shows what to expect.
+ * Returns { recipients, asked, skipped, perMember, aggregate }.
+ */
+export function batchPlan({ members, amount, includeManager = false, openIds = [] }) {
+  const open = new Set(openIds);
+  const recipients = (members ?? []).filter((m) => m.joined && (includeManager || !m.is_manager));
+  const skipped = recipients.filter((m) => open.has(m.participant_id));
+  const asked = recipients.filter((m) => !open.has(m.participant_id));
+  const perMember = Number.isInteger(amount) && amount > 0 ? amount : 0;
+  return { recipients, asked, skipped, perMember, aggregate: perMember * asked.length };
+}

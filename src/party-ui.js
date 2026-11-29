@@ -16,7 +16,7 @@ import { createSocial } from './social.js';
 import { getPrivacy, setPrivacy, onPrivacyChange } from './privacy.js';
 import { createBackoff, canPoll } from './backoff.js';
 import { showModalQuiet } from './touch.js';
-import { fundsSection } from './tripfunds/party-section.js';
+import { fundsSection, fundsCard } from './tripfunds/party-section.js';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const WHO_KEY = 'uavzones.v1.sharedwho';
@@ -289,9 +289,6 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
       const b = el('button', 'btn small', 'Leave trip'); b.type = 'button'; b.addEventListener('click', () => leave(t));
       box.append(el('p', 'hint', 'You can edit this trip and its markers. Only the owner can delete it.'), b);
     }
-    // Trip Funds (only in a build made with VITE_TRIP_FUNDS=1; otherwise fundsSection is null and nothing is added)
-    const funds = signedIn() ? fundsSection({ client: handle.adapter.client, trip: t.id, owner, members: mem ?? [], onChange: refresh }) : null;
-    if (funds) box.append(funds);
     // earlier versions, loaded when opened
     const vbox = el('details', 'party-versions');
     vbox.append(el('summary', '', 'Earlier versions'));
@@ -339,8 +336,15 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
     return c;
   }
 
+  // Trip Funds (only in a build made with VITE_TRIP_FUNDS=1; otherwise both return null). Phase 7: the controls live on the trip's detail page and a
+  // compact read-only line on its card in the Trips list, not in the Party Members section above. Same permissions: only the owner is offered Enable.
+  const fundsFor = (t, fn, extra) => (t?.shared && signedIn() ? fn({ client: handle.adapter.client, trip: t.id, onChange: refresh, ...extra }) : null);
   const party = {
     section, invitationsCard, leave, deleteShared,
+    /** The Trip Funds block for a shared trip's detail page (enable form for the owner, summary and Open button for every joined member), or null. */
+    fundsDetail: (t) => fundsFor(t, fundsSection, { owner: !!t.shared?.owner, members: members.get(t.id)?.list ?? [] }),
+    /** The read-only Trip Funds line for a trip card (manager and cash left), or null when the trip has no fund or it is not known yet. */
+    fundsCard: (t) => fundsFor(t, fundsCard),
     invitations: () => eng.snapshot().invitations,
     /** How many people are in a shared trip (joined), or null if not known yet. */
     membersCount: (id) => members.get(id)?.list.filter((m) => m.status === 'joined').length ?? eng.snapshot().trips[id]?.members ?? null,

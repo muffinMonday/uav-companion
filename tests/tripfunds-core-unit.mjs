@@ -1,5 +1,5 @@
 // Trip Funds helpers: amount parsing, formatting, split preview (checked against the database's own tf_split), sliders and form checks.
-import { parseAmount, formatMinor, minorToInput, splitExpense, redistribute, evenWeights, expenseProblem, abilities, CURRENCIES } from '../src/tripfunds/core.js';
+import { parseAmount, formatMinor, minorToInput, splitExpense, redistribute, evenWeights, expenseProblem, abilities, CURRENCIES, balanceBars, batchPlan, MIN_BAR } from '../src/tripfunds/core.js';
 import { makeDb } from './lib-db.mjs';
 let failed = 0;
 const ok = (c, m) => { if (!c) failed++; console.log((c ? 'PASS' : 'FAIL') + '  ' + m); };
@@ -64,6 +64,35 @@ for (let k = 0; k < 400; k++) {
   if (mine.ok && JSON.stringify([...mine.shares].sort()) !== JSON.stringify([...theirs].sort())) { bad++; console.log('  mismatch in shares', mode, amount); }
 }
 ok(bad === 0 && n > 300, `${n} random splits (equal, manual, weights): the browser preview and the database's tf_split agree on whether it is valid and on every share`);
+
+// phase 7: the balance chart's scale
+const M = (id, net) => ({ participant_id: id, name: id, net_minor: net });
+let g = balanceBars([M('a', 100), M('b', -50), M('c', 0)]);
+ok(Math.abs(g.zeroPct - 100 / 3) < 1e-9 && g.bars[0].side === 'pos' && Math.abs(g.bars[0].widthPct - 200 / 3) < 1e-9 && g.bars[1].side === 'neg' && Math.abs(g.bars[1].widthPct - 100 / 3) < 1e-9 && g.bars[2].side === 'zero' && g.bars[2].widthPct === 0, 'chart: +100 / -50 / 0 share one scale, the zero line a third of the way in, a zero balance has no bar');
+ok(Math.abs(g.bars[0].widthPct / g.bars[1].widthPct - 2) < 1e-9 && g.bars[1].leftPct + g.bars[1].widthPct === g.zeroPct + 0 || Math.abs(g.bars[1].leftPct + g.bars[1].widthPct - g.zeroPct) < 1e-9, 'chart: a bar twice the balance is twice as long, a negative bar ends at the zero line');
+g = balanceBars([M('a', 500), M('b', 250)]);
+ok(g.zeroPct === 0 && g.bars.every((b) => b.leftPct === 0) && g.bars[0].widthPct === 100 && g.bars[1].widthPct === 50, 'chart: only positive balances: the zero line is the left edge');
+g = balanceBars([M('a', -500), M('b', -100)]);
+ok(g.zeroPct === 100 && g.bars[0].leftPct === 0 && g.bars[0].widthPct === 100 && Math.abs(g.bars[1].leftPct - 80) < 1e-9, 'chart: only negative balances: the zero line is the right edge');
+g = balanceBars([M('a', 0), M('b', 0)]);
+ok(g.zeroPct === 50 && g.bars.every((b) => b.side === 'zero' && b.widthPct === 0), 'chart: all zero: a centred line and no bars');
+g = balanceBars([M('a', 1000000), M('b', 1)]);
+ok(g.bars[1].widthPct === MIN_BAR && g.bars[1].side === 'pos', 'chart: one cent beside ten thousand stays visible at the minimum width');
+ok(balanceBars([]).bars.length === 0 && balanceBars(null).bars.length === 0 && balanceBars([{ participant_id: 'x', name: 'x', net_minor: 'junk' }]).bars[0].side === 'zero', 'chart: empty and malformed input draw nothing wrong');
+g = balanceBars(Array.from({ length: 10 }, (_, i) => M('m' + i, (i - 4) * 1234)));
+ok(g.bars.length === 10 && g.bars.every((b) => b.leftPct >= 0 && b.leftPct + b.widthPct <= 100.000001), 'chart: ten members all stay inside the track');
+
+// phase 7: the "Everyone in party" preview
+const mem = (id, o = {}) => ({ participant_id: id, joined: true, is_manager: false, ...o });
+const party = [mem('m', { is_manager: true }), mem('a'), mem('b'), mem('gone', { joined: false })];
+let plan = batchPlan({ members: party, amount: 2500 });
+ok(plan.recipients.length === 2 && plan.asked.length === 2 && plan.perMember === 2500 && plan.aggregate === 5000 && plan.skipped.length === 0, 'batch preview: joined members except the manager; the amount is per member (2 x 25.00 = 50.00); the departed member is not asked');
+plan = batchPlan({ members: party, amount: 2500, includeManager: true });
+ok(plan.recipients.length === 3 && plan.aggregate === 7500, 'batch preview: including the manager makes three');
+plan = batchPlan({ members: party, amount: 2500, includeManager: true, openIds: ['a'] });
+ok(plan.recipients.length === 3 && plan.asked.length === 2 && plan.skipped.length === 1 && plan.aggregate === 5000, 'batch preview: a member with an open request is skipped and left out of the total');
+ok(batchPlan({ members: party, amount: NaN }).aggregate === 0 && batchPlan({ members: [], amount: 100 }).asked.length === 0 && batchPlan({ members: [mem('m', { is_manager: true })], amount: 100 }).recipients.length === 0, 'batch preview: no valid amount, no members, or only the manager: nothing to ask');
+ok(batchPlan({ members: party, amount: 99999999999 }).aggregate === 99999999999 * 2, 'batch preview: a large amount times members stays exact');
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);

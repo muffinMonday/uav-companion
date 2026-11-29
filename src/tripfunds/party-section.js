@@ -1,7 +1,9 @@
-// Trip Funds inside the Party Members section of a shared trip (src/party-ui.js): the owner's "Enable Trip Funds", and for every joined member the
-// manager, currency, the cash left in the fund and the button that opens the window. Present only in a build made with VITE_TRIP_FUNDS=1; in any other
-// build `fundsSection` is a constant null and this file is dropped from the bundle. While the answer is loading or unavailable the section says so: it
-// never shows a balance it does not have. The database decides what each person can do; this only shows the result.
+// Trip Funds on a shared trip's own screens (src/party-ui.js hands them to src/trips-ui.js): on the trip's detail page the owner's "Enable Trip Funds" and, for
+// every joined member, the manager, currency, the cash left in the fund and the button that opens the window (`fundsSection`); on each card of the Trips list a
+// compact read-only line with the manager and the cash left, only for a trip whose fund is on (`fundsCard`). Phase 7 moved these out of the Party Members section.
+// Both read the same per-trip summary cache, so a list of cards and the open detail page make one request per trip per 20 seconds at most, never one per repaint.
+// Present only in a build made with VITE_TRIP_FUNDS=1; in any other build both are constants returning null and this file is dropped from the bundle. While the
+// answer is loading or unavailable nothing pretends to be a balance. The database decides what each person can do; this only shows the result.
 import { createTripFundsApi } from './api.js';
 import { CURRENCIES, formatMinor } from './core.js';
 
@@ -14,19 +16,35 @@ let api = null, apiFor = null;
 /** The address of the Trip Funds window for a trip. */
 export const fundsUrl = (tripId) => new URL(`trip-funds/?trip=${encodeURIComponent(tripId)}`, document.baseURI).href;
 
-function build({ client, trip, owner, members, onChange }) {
+// A repaint of the trips screen can follow every answer; answers are merged into one repaint, and held back while someone is typing in a field.
+let pinging = 0, latest = null;
+function ping(fn, tries = 0) {
+  latest = fn;
+  if (pinging) return;
+  pinging = setTimeout(function again() {
+    pinging = 0;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '') && tries++ < 8) { pinging = setTimeout(again, 1500); return; }
+    latest?.();
+  }, 50);
+}
+
+/** The cache entry for a trip, started or refreshed (at most every STALE_MS, never twice at once). */
+function ensure(client, trip, onChange) {
   if (apiFor !== client) { api = createTripFundsApi(client); apiFor = client; }
   const entry = cache.get(trip);
   const load = () => {
     const prev = cache.get(trip);
     cache.set(trip, { state: prev?.state === 'ready' ? 'ready' : 'loading', summary: prev?.summary, at: Date.now(), busy: true });
-    api.summary(trip).then((s) => { const before = JSON.stringify(cache.get(trip)?.summary); cache.set(trip, { state: 'ready', summary: s, at: Date.now() }); if (before !== JSON.stringify(s) || prev?.state !== 'ready') onChange?.(); })
-      .catch(() => { cache.set(trip, { state: 'error', summary: null, at: Date.now() }); onChange?.(); });
+    api.summary(trip).then((s) => { const before = JSON.stringify(cache.get(trip)?.summary); cache.set(trip, { state: 'ready', summary: s, at: Date.now() }); if (before !== JSON.stringify(s) || prev?.state !== 'ready') ping(onChange); })
+      .catch(() => { cache.set(trip, { state: 'error', summary: prev?.summary ?? null, at: Date.now() }); ping(onChange); }); // what was known stays known; it is marked unavailable
   };
   if (!entry || (!entry.busy && Date.now() - entry.at > STALE_MS)) { if (!entry || entry.state !== 'loading') load(); }
+  return cache.get(trip);
+}
 
+function build({ client, trip, owner, members, onChange }) {
+  const cur = ensure(client, trip, onChange);
   const box = el('div', 'tf-party'); box.dataset.tripFunds = trip;
-  const cur = cache.get(trip);
   const s = cur?.summary;
   if (!cur || cur.state === 'loading') { box.append(el('small', 'hint', 'Trip Funds: checking…')); return box; }
   if (cur.state === 'error') { box.append(el('small', 'hint', 'Trip Funds is unavailable right now.')); return box; }
@@ -62,8 +80,27 @@ function build({ client, trip, owner, members, onChange }) {
   return box;
 }
 
-/** `null` in a build without Trip Funds. Otherwise an element for the trip (or null when there is nothing to show). */
-export const fundsSection = import.meta.env.VITE_TRIP_FUNDS === '1' ? build : () => null;
+/** The compact read-only line on a trip's card in the Trips list: manager and cash left. Null unless the fund is on (and known to be: while the first answer is
+ * loading, or failed with nothing known, there is no line). A fund the last refresh could not reach keeps its line, marked unavailable, with no figure. */
+function card({ client, trip, onChange }) {
+  const cur = ensure(client, trip, onChange);
+  const f = cur?.summary?.fund;
+  if (!f) return null;
+  const mgr = f.members.find((m) => m.is_manager);
+  const line = el('div', 'trip-card-sub tf-card-line'); line.dataset.tripFundsCard = trip;
+  const lead = el('span', 'tf-card-lead', '💰 Trip Funds' + (f.state === 'closed' ? ' (closed)' : '')); line.append(lead);
+  if (cur.state === 'error') { line.dataset.state = 'unavailable'; line.append(' · ', el('span', 'tf-card-part', 'unavailable right now')); return line; }
+  const part = (label, value, id) => { const w = el('span', 'tf-card-part'); const b = el('b', id === 'cash' ? 'tf-money' : '', value); b.dataset.fund = id; w.append(label + ' ', b); return w; };
+  line.dataset.state = cur.state === 'ready' ? 'ready' : 'refreshing';
+  line.append(' · ', part('Manager', mgr ? mgr.name + (mgr.is_me ? ' (you)' : '') : '—', 'manager'), ' · ', part('Remaining', formatMinor(f.cash_minor, f.currency), 'cash'));
+  return line;
+}
+
+const ON = import.meta.env.VITE_TRIP_FUNDS === '1';
+/** `null`-returning in a build without Trip Funds. Otherwise an element for the trip's detail page (or null when there is nothing to show). */
+export const fundsSection = ON ? build : () => null;
+/** Same rule: the card line for the Trips list, or null. */
+export const fundsCard = ON ? card : () => null;
 
 /** Forget what was loaded (when someone signs out). */
 export const clearFunds = () => { cache.clear(); choice.clear(); };

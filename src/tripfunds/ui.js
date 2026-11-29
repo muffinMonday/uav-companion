@@ -2,7 +2,8 @@
 // All data comes from the database through `api` (api.js) and is never stored on the device. What a person sees is decided by the summary the server
 // returns; the server checks every action again. Built once: only the data areas are repainted on a refresh, and never while a field inside them has
 // focus, so a phone keyboard opening (a window resize) cannot destroy what someone is typing. DOM is built with el()/textContent only.
-import { parseAmount, formatMinor, minorToInput, splitExpense, redistribute, evenWeights, expenseProblem, abilities, newKey, CURRENCIES } from './core.js';
+// Phase 7 added the balance chart (overview), "Everyone in party" requests (requests) and one member's read-only ledger, opened from the chart inside this window.
+import { parseAmount, formatMinor, minorToInput, splitExpense, redistribute, evenWeights, expenseProblem, abilities, newKey, CURRENCIES, balanceBars, batchPlan, EVERYONE } from './core.js';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const btn = (text, cls = 'btn', onClick) => { const b = el('button', cls, text); b.type = 'button'; if (onClick) b.addEventListener('click', onClick); return b; };
@@ -22,7 +23,8 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
   // ---------- shell (built once)
   const shell = el('div', 'tf');
   const head = el('div', 'tf-head');
-  if (onBack) head.append(btn('← Back', 'btn small', onBack));
+  const backBtn = onBack ? btn('← Back', 'btn small', onBack) : null;
+  if (backBtn) head.append(backBtn);
   const title = el('h1', 'tf-title', 'Trip Funds'); head.append(title);
   const sub = el('p', 'hint tf-sub', tripName ? `${tripName}` : ''); sub.id = 'tf-trip';
   const notice = el('p', 'hint tf-notice', 'Bookkeeping only. This app records who paid in and what was spent; it does not move, hold or check any money. The ledger is shared with everyone in the trip.');
@@ -84,7 +86,32 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
   const goExpense = btn('Record expenditure', 'btn', () => show('expense')), goRequest = btn('Request or offer funds', 'btn', () => show('requests'));
   ovActions.append(goExpense, goRequest);
   const cashCard = el('div', 'card tf-card'); cashCard.append(el('small', 'hint', 'Available common fund'), ovCash, ovTotals, ovMsg);
-  ov.append(cashCard, ovActions, el('h2', 'tf-h', 'Member balances'), ovMembers, el('h2', 'tf-h', 'Recent activity'), ovRecent);
+  const ovGraph = el('div', 'card tf-card tf-graph'); ovGraph.id = 'tf-graph';
+  const graphList = el('ol', 'tf-bars'); graphList.setAttribute('aria-label', 'Balance of each member; select a member to open their ledger');
+  ovGraph.append(graphList, el('small', 'hint tf-graph-note', 'Each bar is the balance the server calculated. To the right of the line: the member has paid in more than their share of the spending. To the left: their share is more than they paid in. Select a member to see their ledger.'));
+  ov.append(cashCard, ovActions, el('h2', 'tf-h', 'Balance by member'), ovGraph, el('h2', 'tf-h', 'Member balances'), ovMembers, el('h2', 'tf-h', 'Recent activity'), ovRecent);
+  const signed = (n) => (n > 0 ? '+' : '') + fmt(n);
+  const barRows = new Map(); // participant id -> the row's elements, kept between repaints so a focused bar is never replaced
+  const memberTags = (m) => [m.is_me ? 'you' : '', m.is_manager ? 'manager' : '', m.joined ? '' : 'left the trip'].filter(Boolean).join(' · ');
+  function paintGraph(list) {
+    const g = balanceBars(list), want = new Set(g.bars.map((b) => b.id));
+    for (const [id, r] of barRows) if (!want.has(id)) { r.li.remove(); barRows.delete(id); }
+    g.bars.forEach((b, i) => {
+      let r = barRows.get(b.id);
+      if (!r) {
+        const li = el('li', 'tf-bar-item'), bt = btn('', 'tf-bar'), name = el('span', 'tf-bar-name'), track = el('span', 'tf-bar-track'), fill = el('i', 'tf-bar-fill'), zero = el('i', 'tf-bar-zero'), val = el('span', 'tf-bar-val tf-money');
+        track.append(fill, zero); bt.append(name, track, val); li.append(bt); bt.dataset.participant = b.id;
+        bt.addEventListener('click', () => openMember(b.id));
+        r = { li, bt, name, fill, zero, val }; barRows.set(b.id, r);
+      }
+      const m = list[i], tags = memberTags(m), label = m.name + (tags ? ` (${tags})` : '');
+      r.name.textContent = label; r.val.textContent = signed(b.net); r.val.className = 'tf-bar-val tf-money ' + (b.side === 'pos' ? 'pos' : b.side === 'neg' ? 'neg' : '');
+      r.fill.className = 'tf-bar-fill ' + b.side; r.fill.style.left = b.leftPct + '%'; r.fill.style.width = b.widthPct + '%'; r.zero.style.left = g.zeroPct + '%';
+      r.bt.setAttribute('aria-label', `${label}: balance ${fmt(b.net)}. Open this member's ledger.`);
+      r.li.dataset.side = b.side;
+      if (graphList.children[i] !== r.li) graphList.insertBefore(r.li, graphList.children[i] ?? null);
+    });
+  }
 
   const entryRow = (title, detail, value, cls = '') => {
     const r = el('div', 'tf-row'); const l = el('div', 'tf-row-main'); l.append(el('b', '', title)); if (detail) l.append(el('div', 'hint', detail));
@@ -99,6 +126,7 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
       const r = entryRow(m.name + (tags ? ` (${tags})` : ''), `Paid in ${fmt(m.contributed_minor)} · Share of spending ${fmt(m.allocated_minor)}`, fmt(m.net_minor), m.net_minor < 0 ? 'neg' : m.net_minor > 0 ? 'pos' : '');
       r.dataset.participant = m.participant_id; return r;
     }));
+    paintGraph(f.members);
     ovRecent.replaceChildren(...(activity.transactions.slice(0, 3).map((t) => txRow(t, false))), ...(activity.transactions.length ? [] : [el('p', 'hint', 'No activity yet.')]));
     const a = ab(); goExpense.hidden = !a.canManage; goRequest.hidden = !a.canRequest;
   }
@@ -108,15 +136,52 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
   const rqForm = el('div', 'card tf-card'); rqForm.id = 'tf-request-form';
   const rqIntro = el('p', 'hint'); const rqTarget = el('select'); const rqAmount = input('text', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00' }); const rqNote = input('text', { maxlength: '200' });
   const rqTargetField = field('Ask this member', rqTarget, 'tf-req-member'); const rqSend = btn('Send request', 'btn primary');
+  const rqInclude = input('checkbox'); rqInclude.id = 'tf-req-include'; const rqIncludeRow = el('label', 'switch tf-include'); rqIncludeRow.append(el('span', '', 'Include me (the fund manager) in this request'), rqInclude);
+  const rqPreview = el('div', 'tf-batch-preview'); rqPreview.id = 'tf-batch-preview'; rqPreview.setAttribute('role', 'status'); rqPreview.setAttribute('aria-live', 'polite');
+  const pvCount = el('div'), pvEach = el('div'), pvTotal = el('b'), pvSkip = el('div', 'hint'); pvCount.id = 'tf-batch-count'; pvEach.id = 'tf-batch-each'; pvTotal.id = 'tf-batch-total'; pvSkip.id = 'tf-batch-skipped';
+  rqPreview.append(pvCount, pvEach, pvTotal, pvSkip);
   const rqErr = el('p', 'tf-field-error'); rqErr.id = 'tf-req-error'; rqErr.setAttribute('role', 'status');
-  const rqAmountLabel = field('Amount', rqAmount, 'tf-req-amount');
-  rqForm.append(rqIntro, rqTargetField, rqAmountLabel, field('Note (optional)', rqNote, 'tf-req-note'), rqErr, rqSend, el('p', 'hint', 'A request changes no balance. Only the fund manager can post a contribution, after confirming the money was actually received outside this app.'));
+  const rqAmountLabel = field('Amount', rqAmount, 'tf-req-amount'); const rqAmountText = rqAmountLabel.querySelector('label');
+  rqForm.append(rqIntro, rqTargetField, rqIncludeRow, rqAmountLabel, field('Note (optional)', rqNote, 'tf-req-note'), rqPreview, rqErr, rqSend, el('p', 'hint', 'A request changes no balance. Only the fund manager can post a contribution, after confirming the money was actually received outside this app.'));
   const rqList = el('div', 'tf-list'); rqList.id = 'tf-request-list';
   rq.append(el('h2', 'tf-h', 'Funding requests'), rqForm, rqList);
-  for (const i of [rqAmount, rqNote, rqTarget]) i.addEventListener('input', () => { keys.delete('request'); rqErr.textContent = ''; });
+  let lastBatch = null; // the plan of the batch attempt whose key is held
+  const everyone = () => ab().canManage && rqTarget.value === EVERYONE;
+  const openIds = () => { const me = summary.fund.members.find((m) => m.is_me)?.participant_id; return activity.requests.filter((r) => r.status === 'pending' && r.requester.participant_id === me).map((r) => r.member.participant_id); };
+  const rqPlan = () => batchPlan({ members: summary.fund.members, amount: parseAmount(rqAmount.value), includeManager: rqInclude.checked, openIds: openIds() });
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  function paintBatch() {
+    const on = !!summary?.fund && everyone();
+    rqIncludeRow.hidden = !on; rqPreview.hidden = !on;
+    rqAmountText.textContent = on ? 'Amount for each member' : 'Amount';
+    rqSend.textContent = on ? 'Review and send' : ab().canManage ? 'Send request' : 'Offer deposit';
+    if (!on) return;
+    const plan = rqPlan();
+    pvCount.textContent = plan.recipients.length ? `Recipients: ${plural(plan.asked.length, 'member')}` : 'Nobody else is in the trip yet.';
+    pvEach.textContent = plan.perMember ? `Each is asked for ${fmt(plan.perMember)}. The amount is not split between them.` : 'Enter the amount each member is asked for.';
+    pvTotal.textContent = plan.perMember && plan.asked.length ? `${plural(plan.asked.length, 'member')} × ${fmt(plan.perMember)} = ${fmt(plan.aggregate)} requested in total` : '';
+    pvSkip.textContent = plan.skipped.length ? `${plan.skipped.map((m) => m.name).join(', ')} already ${plan.skipped.length === 1 ? 'has' : 'have'} an open request from you and will be skipped.` : '';
+  }
+  for (const i of [rqAmount, rqNote, rqTarget, rqInclude]) i.addEventListener('input', () => { keys.delete('request'); keys.delete('request-batch'); rqErr.textContent = ''; paintBatch(); });
   rqSend.addEventListener('click', async () => {
     const amount = parseAmount(rqAmount.value);
     if (!Number.isInteger(amount) || amount <= 0) { rqErr.textContent = 'Enter an amount above zero, with at most two decimals.'; rqAmount.focus(); return; }
+    if (everyone()) {
+      // A send whose answer was lost (the key is still held) is sent again as it was: the server returns what it already created. Its own requests
+      // would otherwise make the preview say "everyone already has an open request" and block exactly the retry that is safe.
+      const retry = keys.has('request-batch') && lastBatch ? lastBatch : null;
+      const plan = retry ?? rqPlan();
+      if (!plan.asked.length) { rqErr.textContent = plan.recipients.length ? 'Everyone already has an open request from you.' : 'Nobody else is in the trip.'; return; }
+      const list = el('div'); list.append(...plan.asked.map((m) => el('div', 'hint', `${m.name}: ${fmt(amount)}`)));
+      const yes = await ask(rqForm, `Ask ${plural(plan.asked.length, 'member')} for ${fmt(amount)} each (${fmt(plan.aggregate)} in total)? Each member gets a request of their own. No balance changes until you confirm that money was received.`, `Send ${plural(plan.asked.length, 'request')}`, list);
+      if (!yes) return;
+      if (!keys.has('request-batch')) keys.set('request-batch', newKey());
+      lastBatch = plan;
+      let result = null;
+      const sent = await run(async () => { result = await api.requestBatch(tripId, amount, rqNote.value.trim(), rqInclude.checked, keys.get('request-batch')); }, '');
+      if (sent && result) { keys.delete('request-batch'); rqAmount.value = ''; rqNote.value = ''; paintBatch(); say(`${result.replayed ? 'Already sent: ' : 'Sent: '}${plural(result.created, 'request')} of ${fmt(amount)}, one for each member.${result.skipped.length ? ` ${plural(result.skipped.length, 'member')} skipped (already had an open request).` : ''}`); }
+      return;
+    }
     const target = ab().canManage ? rqTarget.value || null : null;
     if (ab().canManage && !target) { rqErr.textContent = 'Choose a member.'; return; }
     if (!keys.has('request')) keys.set('request', newKey());
@@ -130,7 +195,7 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
     rqSend.textContent = a.canManage ? 'Send request' : 'Offer deposit';
     rqTargetField.hidden = !a.canManage;
     if (!focused(rqForm)) {
-      const want = f.members.filter((m) => m.joined).map((m) => [m.participant_id, m.is_me ? 'Myself (record my own deposit)' : m.name]);
+      const want = [...(a.canManage ? [[EVERYONE, 'Everyone in party']] : []), ...f.members.filter((m) => m.joined).map((m) => [m.participant_id, m.is_me ? 'Myself (record my own deposit)' : m.name])];
       const have = [...rqTarget.options].map((o) => o.value + '|' + o.textContent).join();
       if (have !== want.map(([v, t]) => v + '|' + t).join()) { const keep = rqTarget.value; rqTarget.replaceChildren(...want.map(([v, t]) => { const o = el('option', '', t); o.value = v; return o; })); if (want.some(([v]) => v === keep)) rqTarget.value = keep; else { const other = f.members.find((m) => m.joined && !m.is_me); if (other) rqTarget.value = other.participant_id; } }
     }
@@ -157,6 +222,7 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
       }
       return block;
     });
+    paintBatch();
     rqList.replaceChildren(...rows, ...(rows.length ? [] : [el('p', 'hint', 'No requests yet.')]));
   }
 
@@ -288,14 +354,113 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
     }
   }
 
+  // ---------- one member's ledger: read-only, opened from the chart, shown inside this window in place of the tabs
+  // The overview underneath is left as it is (same nodes, same scroll position); Back removes this page and puts the tabs back.
+  const mp = el('section', 'tf-page tf-member'); mp.id = 'tf-member'; mp.hidden = true; mp.setAttribute('aria-labelledby', 'tf-member-title');
+  const mvBack = btn('← Overview', 'btn small', () => { if (history.state?.tfMember) history.back(); else closeMember(); }); mvBack.id = 'tf-member-back';
+  const mvTitle = el('h2', 'tf-h tf-member-title'); mvTitle.id = 'tf-member-title'; mvTitle.tabIndex = -1;
+  const mvBal = el('div', 'tf-big'); mvBal.id = 'tf-member-balance';
+  const mvParts = el('small', 'hint'); mvParts.id = 'tf-member-parts';
+  const mvCheck = el('p', 'hint tf-recon'); mvCheck.id = 'tf-member-check';
+  const mvCard = el('div', 'card tf-card'); mvCard.append(el('small', 'hint', 'Balance'), mvBal, mvParts, mvCheck);
+  const mvStatus = el('p', 'hint'); mvStatus.id = 'tf-member-status'; mvStatus.setAttribute('role', 'status');
+  const mvErr = el('div', 'tf-alert'); mvErr.id = 'tf-member-error'; mvErr.setAttribute('role', 'alert'); mvErr.hidden = true;
+  const mvErrText = el('span'), mvRetry = btn('Try again', 'btn small', () => loadMember(true)); mvErr.append(mvErrText, ' ', mvRetry);
+  const mvList = el('div', 'tf-list tf-mledger'); mvList.id = 'tf-member-entries';
+  const mvMore = btn('Load older entries', 'btn', () => loadMember(false)); mvMore.id = 'tf-member-more';
+  mp.append(mvBack, mvTitle, mvCard, mvStatus, mvErr, mvList, mvMore, el('p', 'hint', 'Read only. Every amount comes from the fund\'s allocation records; a correction appears as a separate reversal entry linked to the original, and nothing is edited or deleted.'));
+  body.append(mp);
+  let mv = null, ovScroll = 0; // mv: the open member { id, name, data, entries, hasMore, loading, error, open: Set of expanded entry ids, sig }
+  const typeLabel = (e) => (e.kind === 'contribution' ? 'Contribution' : e.kind === 'expense' ? 'Expenditure' : e.original_kind === 'contribution' ? 'Reversal of a contribution' : 'Reversal of an expenditure');
+
+  function openMember(id) {
+    if (mv || destroyed || !summary?.fund) return;
+    const row = summary.fund.members.find((m) => m.participant_id === id);
+    if (!row) return;
+    mv = { id, name: row.name, data: null, entries: [], hasMore: false, loading: false, error: '', open: new Set(), sig: '' };
+    ovScroll = window.scrollY; say('');
+    nav.hidden = true; for (const pg of Object.values(pages)) pg.hidden = true; mp.hidden = false; if (backBtn) backBtn.hidden = true;
+    try { history.pushState({ tfMember: id }, ''); } catch { /* the Back button of the page still works */ }
+    mvList.replaceChildren(); paintMember(); loadMember(true);
+    window.scrollTo(0, 0); mvTitle.focus({ preventScroll: true });
+  }
+  function closeMember() {
+    if (!mv) return;
+    const id = mv.id; mv = null;
+    mp.hidden = true; nav.hidden = false; if (backBtn) backBtn.hidden = false;
+    show(tab); window.scrollTo(0, ovScroll);
+    barRows.get(id)?.bt.focus({ preventScroll: true });
+  }
+  const onPop = () => { if (mv && !history.state?.tfMember) closeMember(); };
+  mp.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); mvBack.click(); } });
+
+  async function loadMember(reset) {
+    if (!mv || mv.loading) return;
+    const my = mv; my.loading = true; my.error = ''; paintMember();
+    try {
+      const before = reset ? null : my.entries[my.entries.length - 1];
+      const p = await api.memberLedger(tripId, my.id, reset ? Math.min(100, Math.max(30, my.entries.length)) : 30, before);
+      if (mv !== my || destroyed) return;
+      my.data = p; my.entries = reset ? p.entries : my.entries.concat(p.entries.filter((e) => !my.entries.some((x) => x.id === e.id))); my.hasMore = p.has_more;
+    } catch (e) { if (mv !== my || isGone(e)) return; my.error = String(e.message || e); }
+    finally { if (mv === my) { my.loading = false; paintMember(); } }
+  }
+
+  function entryNode(e) {
+    const d = el('details', 'tf-mentry'); d.dataset.tx = e.id; d.dataset.kind = e.kind; d.open = mv.open.has(e.id);
+    d.addEventListener('toggle', () => { if (!mv) return; if (d.open) mv.open.add(e.id); else mv.open.delete(e.id); });
+    const sum = el('summary', 'tf-mentry-sum'), main = el('span', 'tf-row-main');
+    main.append(el('b', '', e.description), el('div', 'hint', [when(e.created_at), typeLabel(e)].filter(Boolean).join(' · ')));
+    sum.append(main, el('b', 'tf-money ' + (e.member_delta_minor < 0 ? 'neg' : 'pos'), signed(e.member_delta_minor)));
+    const more = el('div', 'tf-mentry-body');
+    const line = (t, cls = 'hint') => more.append(el('div', cls, t));
+    line(`This member: ${signed(e.member_delta_minor)} · Balance after this entry: ${fmt(e.balance_after_minor)}`);
+    line(`Whole transaction: ${fmt(e.amount_minor)} ${e.cash_delta_minor > 0 ? (e.kind === 'reversal' ? 'returned to the fund' : 'paid into the fund') : e.kind === 'reversal' ? 'taken back out of the fund' : 'taken out of the fund'}`);
+    line([`Recorded by ${e.by}`, e.occurred_on ? `dated ${e.occurred_on}` : '', e.self_confirmed ? 'self-confirmed' : ''].filter(Boolean).join(' · '));
+    if (e.reverses) line(`Reverses: “${e.reverses.description}” (${e.reverses.kind === 'contribution' ? 'contribution' : 'expenditure'}, ${when(e.reverses.created_at)})`);
+    if (e.reason) line('Reason: ' + e.reason);
+    if (e.reversed_by) line(`Reversed on ${when(e.reversed_by.created_at)} by ${e.reversed_by.by}${e.reversed_by.reason ? ': ' + e.reversed_by.reason : ''}`);
+    const alloc = el('div', 'tf-mentry-alloc'); alloc.append(el('small', 'hint', 'How it was shared'));
+    for (const a of e.allocations) { const r = el('div', 'tf-row tf-mentry-row' + (a.participant_id === mv.id ? ' me' : '')); r.append(el('span', '', a.name + (a.participant_id === mv.id ? ' (this member)' : '')), el('b', 'tf-money', signed(a.delta_minor))); alloc.append(r); }
+    more.append(alloc);
+    d.append(sum, more); return d;
+  }
+
+  function paintMember() {
+    if (!mv) return;
+    const d = mv.data, row = summary?.fund?.members.find((m) => m.participant_id === mv.id), m = d?.member ?? (row && { ...row, balance_minor: row.net_minor });
+    const tags = m ? memberTags(m) : '';
+    mvTitle.textContent = (m?.name ?? mv.name) + (tags ? ` (${tags})` : '');
+    if (m) {
+      mvBal.textContent = fmt(m.balance_minor); mvBal.className = 'tf-big ' + (m.balance_minor < 0 ? 'neg' : m.balance_minor > 0 ? 'pos' : '');
+      mvParts.textContent = `Confirmed contributions ${fmt(m.contributed_minor)} · Allocated expenditure ${fmt(m.allocated_minor)}`;
+    }
+    mvStatus.textContent = mv.loading ? (mv.entries.length ? 'Loading more…' : 'Loading the ledger…') : d ? `Showing ${mv.entries.length} of ${d.entry_count} entries, newest first.` : '';
+    mvErr.hidden = !mv.error; mvErrText.textContent = mv.error ? 'The ledger could not be loaded: ' + mv.error : '';
+    if (d && !mv.hasMore) {
+      const total = mv.entries.reduce((a, e) => a + e.member_delta_minor, 0);
+      mvCheck.textContent = total === d.member.balance_minor ? 'These entries add up to the balance.' : 'Warning: these entries do not add up to the balance. Do not rely on these figures.';
+    } else mvCheck.textContent = d ? 'Load all entries to check that they add up to the balance.' : '';
+    const sig = mv.entries.map((e) => e.id).join() + '|' + (d?.revision ?? '') + '|' + (d ? d.member.balance_minor : '');
+    if (sig !== mv.sig) {
+      mv.sig = sig;
+      const af = document.activeElement, key = af && mvList.contains(af) ? af.closest('[data-tx]')?.dataset.tx : null;
+      mvList.replaceChildren(...mv.entries.map(entryNode), ...(d && !mv.entries.length ? [el('p', 'hint tf-empty', 'No entries yet. This member has not paid in and has no share of any expenditure.')] : []));
+      if (key) mvList.querySelector(`[data-tx="${CSS.escape(key)}"] summary`)?.focus({ preventScroll: true });
+    }
+    mvMore.hidden = !mv.hasMore; mvMore.disabled = mv.loading;
+  }
+
   // ---------- loading, showing, polling
   function show(id) {
     tab = id;
-    for (const [k, p] of Object.entries(pages)) p.hidden = k !== id;
-    for (const [k, b] of Object.entries(tabBtns)) { b.setAttribute('aria-selected', String(k === id)); b.tabIndex = k === id ? 0 : -1; }
+    if (!mv) {
+      for (const [k, p] of Object.entries(pages)) p.hidden = k !== id;
+      for (const [k, b] of Object.entries(tabBtns)) { b.setAttribute('aria-selected', String(k === id)); b.tabIndex = k === id ? 0 : -1; }
+    }
     if (summary?.fund) paint();
   }
-  function paint() { paintOverview(); paintRequests(); paintExpense(); paintLedger(); paintSettings(); }
+  function paint() { paintOverview(); paintRequests(); paintExpense(); paintLedger(); paintSettings(); if (mv) paintMember(); }
   async function refresh(force = false) {
     if (destroyed) return;
     try {
@@ -312,7 +477,7 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
       }
       loading.hidden = true; body.hidden = false;
       if (changed || !pages[tab].dataset.painted) { paint(); pages[tab].dataset.painted = '1'; }
-      if (changed) { show(tab); try { const r = await api.reconciliation(tripId); ovMsg.textContent = r.ok ? 'The books balance: the members\' balances add up to the cash in the fund.' : 'Warning: the books do not balance. Do not rely on these figures.'; } catch { ovMsg.textContent = ''; } }
+      if (changed) { show(tab); if (mv) loadMember(true); try { const r = await api.reconciliation(tripId); ovMsg.textContent = r.ok ? 'The books balance: the members\' balances add up to the cash in the fund.' : 'Warning: the books do not balance. Do not rely on these figures.'; } catch { ovMsg.textContent = ''; } }
     } catch (e) {
       if (isGone(e)) return;
       if (!summary) { loading.hidden = false; loading.textContent = 'Trip Funds could not be loaded: ' + String(e.message || e); }
@@ -321,11 +486,12 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
   }
   const tick = () => { if (!destroyed && !busy && document.visibilityState !== 'hidden' && !shell.querySelector('.tf-confirm')) refresh(); };
   const onVis = () => { if (document.visibilityState === 'visible') tick(); };
-  function destroy() { destroyed = true; if (timer) clearInterval(timer); document.removeEventListener('visibilitychange', onVis); }
+  function destroy() { destroyed = true; if (timer) clearInterval(timer); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('popstate', onPop); }
+  window.addEventListener('popstate', onPop);
   if (poll) { timer = setInterval(tick, POLL_MS); document.addEventListener('visibilitychange', onVis); }
   show('overview');
   const ready = refresh(true);
-  return { refresh: () => refresh(true), destroy, ready, show, get summary() { return summary; } };
+  return { refresh: () => refresh(true), destroy, ready, show, openMember, closeMember, get summary() { return summary; } };
 }
 
 export { minorToInput, CURRENCIES };
