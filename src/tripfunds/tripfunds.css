@@ -75,3 +75,9 @@
 .tf-batch-preview>*{margin:2px 0}
 .tf-include{margin:8px 0}
 @media(max-width:480px){.tf-bar{grid-template-columns:1fr auto;grid-template-areas:"name val" "track track"}.tf-bar-name{grid-area:name}.tf-bar-val{grid-area:val;min-width:0}.tf-bar-track{grid-area:track}.tf-mentry-sum{flex-direction:column;gap:2px}}
+/* pagination of the Ledger, the Requests and one member ledger (pager.js) */
+.tf-pager{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;margin:8px 0}
+.tf-pager:focus{outline:none}
+.tf-pager .btn{min-height:44px}
+.tf-pager-label{flex:1 1 auto;text-align:center;margin:0;min-width:0;overflow-wrap:anywhere}
+@media(max-width:420px){.tf-pager-label{order:3;flex-basis:100%}.tf-pager .btn{flex:1 1 40%}}

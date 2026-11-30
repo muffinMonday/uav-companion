@@ -2,7 +2,9 @@
 // All data comes from the database through `api` (api.js) and is never stored on the device. What a person sees is decided by the summary the server
 // returns; the server checks every action again. Built once: only the data areas are repainted on a refresh, and never while a field inside them has
 // focus, so a phone keyboard opening (a window resize) cannot destroy what someone is typing. DOM is built with el()/textContent only.
+// Ledger, requests and one member's ledger are read 30 rows at a time with Previous / Next (pager.js): the page is fetched by the cursor of the page before it, so new entries never shift or repeat a page.
 // Phase 7 added the balance chart (overview), "Everyone in party" requests (requests) and one member's read-only ledger, opened from the chart inside this window.
+import { PAGE_SIZE, newPager, pagerCursor, pagerNext, pagerPrev, pagerBar } from './pager.js';
 import { parseAmount, formatMinor, minorToInput, splitExpense, redistribute, evenWeights, expenseProblem, abilities, newKey, CURRENCIES, balanceBars, batchPlan, EVERYONE } from './core.js';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -144,7 +146,29 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
   const rqAmountLabel = field('Amount', rqAmount, 'tf-req-amount'); const rqAmountText = rqAmountLabel.querySelector('label');
   rqForm.append(rqIntro, rqTargetField, rqIncludeRow, rqAmountLabel, field('Note (optional)', rqNote, 'tf-req-note'), rqPreview, rqErr, rqSend, el('p', 'hint', 'A request changes no balance. Only the fund manager can post a contribution, after confirming the money was actually received outside this app.'));
   const rqList = el('div', 'tf-list'); rqList.id = 'tf-request-list';
-  rq.append(el('h2', 'tf-h', 'Funding requests'), rqForm, rqList);
+  const rqHead = el('h2', 'tf-h', 'Funding requests'); rqHead.tabIndex = -1;
+  let rqp = { pager: newPager(), rows: null, hasMore: false, total: null, loading: false, error: '', pendingOnly: false };
+  const rqOpenOnly = input('checkbox'); rqOpenOnly.id = 'tf-req-open-only'; const rqOpenRow = el('label', 'switch tf-include'); rqOpenRow.append(el('span', '', 'Show open requests only'), rqOpenOnly);
+  rqOpenOnly.addEventListener('change', () => { if (rqp.loading) { rqOpenOnly.checked = rqp.pendingOnly; return; } rqp = { ...rqp, pager: newPager(), pendingOnly: rqOpenOnly.checked }; rqFetch(); });
+  const rqBar = pagerBar('tf-request-pager', { onPrev: () => rqGo(-1), onNext: () => rqGo(1) });
+  const rqListErr = el('div', 'tf-alert'); rqListErr.id = 'tf-request-list-error'; rqListErr.setAttribute('role', 'alert'); rqListErr.hidden = true;
+  const rqListErrText = el('span'), rqRetry = btn('Try again', 'btn small', () => rqFetch()); rqListErr.append(rqListErrText, ' ', rqRetry);
+  rq.append(rqHead, rqForm, rqOpenRow, rqBar.node, rqListErr, rqList);
+  async function rqFetch(scroll = false) {
+    const pg = rqp.pager; rqp.loading = true; rqp.error = ''; paintRequests();
+    try {
+      const p = await api.requests(tripId, PAGE_SIZE, pagerCursor(pg), rqp.pendingOnly);
+      if (destroyed || rqp.pager !== pg) return;
+      rqp.rows = p.requests; rqp.hasMore = p.has_more; rqp.total = Number.isFinite(p.total) ? p.total : null;
+    } catch (e) { if (isGone(e)) return; rqp.error = String(e.message || e); }
+    finally { if (rqp.pager === pg) { rqp.loading = false; paintRequests(); if (scroll) rqHead.scrollIntoView({ block: 'start' }); } }
+  }
+  function rqGo(dir) {
+    if (rqp.loading) return;
+    if (dir > 0) { if (!rqp.hasMore || !rqp.rows?.length) return; rqp = { ...rqp, pager: pagerNext(rqp.pager, rqp.rows[rqp.rows.length - 1]) }; }
+    else { if (rqp.pager.index === 0) return; rqp = { ...rqp, pager: pagerPrev(rqp.pager) }; }
+    rqFetch(true);
+  }
   let lastBatch = null; // the plan of the batch attempt whose key is held
   const everyone = () => ab().canManage && rqTarget.value === EVERYONE;
   const openIds = () => { const me = summary.fund.members.find((m) => m.is_me)?.participant_id; return activity.requests.filter((r) => r.status === 'pending' && r.requester.participant_id === me).map((r) => r.member.participant_id); };
@@ -199,7 +223,7 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
       const have = [...rqTarget.options].map((o) => o.value + '|' + o.textContent).join();
       if (have !== want.map(([v, t]) => v + '|' + t).join()) { const keep = rqTarget.value; rqTarget.replaceChildren(...want.map(([v, t]) => { const o = el('option', '', t); o.value = v; return o; })); if (want.some(([v]) => v === keep)) rqTarget.value = keep; else { const other = f.members.find((m) => m.joined && !m.is_me); if (other) rqTarget.value = other.participant_id; } }
     }
-    const rows = activity.requests.map((r) => {
+    const rows = (rqp.rows ?? []).map((r) => {
       const mineAsker = f.members.find((m) => m.participant_id === r.requester.participant_id)?.is_me, mineMember = f.members.find((m) => m.participant_id === r.member.participant_id)?.is_me;
       const block = el('div', 'tf-req'); block.dataset.request = r.id; block.dataset.status = r.status;
       const text = r.direction === 'manager_to_member' ? `${r.requester.name} asks ${r.member.name} to contribute` : `${r.member.name} offers a deposit`;
@@ -223,7 +247,10 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
       return block;
     });
     paintBatch();
-    rqList.replaceChildren(...rows, ...(rows.length ? [] : [el('p', 'hint', 'No requests yet.')]));
+    rqBar.set({ index: rqp.pager.index, total: rqp.total, hasMore: rqp.hasMore, loading: rqp.loading, noun: ['request', 'requests'] });
+    rqListErr.hidden = !rqp.error; rqListErrText.textContent = rqp.error ? 'The requests could not be loaded: ' + rqp.error : '';
+    rqList.setAttribute('aria-busy', String(rqp.loading));
+    rqList.replaceChildren(...rows, ...(rows.length ? [] : [el('p', 'hint', rqp.rows === null || rqp.loading ? 'Loading…' : rqp.error ? '' : rqp.pendingOnly ? 'No open requests.' : 'No requests yet.')]));
   }
 
   // ---------- expenditure
@@ -300,16 +327,36 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
   // ---------- ledger
   const lg = pages.ledger;
   const lgList = el('div', 'tf-list'); lgList.id = 'tf-ledger';
-  const lgMore = btn('Load older entries', 'btn', async () => { const last = activity.transactions[activity.transactions.length - 1]; await run(async () => { const p = await api.activity(tripId, 30, last); activity.transactions = activity.transactions.concat(p.transactions); activity.has_more = p.has_more; }, ''); paintLedger(); });
-  lgMore.id = 'tf-more';
-  lg.append(el('h2', 'tf-h', 'Ledger'), lgList, lgMore, el('p', 'hint', 'Entries are never edited or deleted. A correction is a new reversal linked to the original.'));
+  const lgHead = el('h2', 'tf-h', 'Ledger'); lgHead.tabIndex = -1;
+  let lgp = { pager: newPager(), rows: null, hasMore: false, total: null, loading: false, error: '', sig: '' };
+  const lgOpen = new Set(); // transactions whose "Shares" are open: kept across repaints and pages
+  const lgBar = pagerBar('tf-ledger-pager', { onPrev: () => lgGo(-1), onNext: () => lgGo(1) });
+  const lgErr = el('div', 'tf-alert'); lgErr.id = 'tf-ledger-error'; lgErr.setAttribute('role', 'alert'); lgErr.hidden = true;
+  const lgErrText = el('span'), lgRetry = btn('Try again', 'btn small', () => lgFetch()); lgErr.append(lgErrText, ' ', lgRetry);
+  lg.append(lgHead, lgBar.node, lgErr, lgList, el('p', 'hint', 'Entries are never edited or deleted. A correction is a new reversal linked to the original.'));
+  /** Reads the page the pager is on (page 1 is the activity already loaded). */
+  async function lgFetch(scroll = false) {
+    const pg = lgp.pager; lgp.loading = true; lgp.error = ''; paintLedger();
+    try {
+      const p = pg.index === 0 ? activity : await api.activity(tripId, PAGE_SIZE, pagerCursor(pg));
+      if (destroyed || lgp.pager !== pg) return;
+      lgp.rows = p.transactions; lgp.hasMore = p.has_more; lgp.total = Number.isFinite(p.transaction_count) ? p.transaction_count : null;
+    } catch (e) { if (isGone(e)) return; lgp.error = String(e.message || e); }
+    finally { if (lgp.pager === pg) { lgp.loading = false; paintLedger(); if (scroll) lgHead.scrollIntoView({ block: 'start' }); } }
+  }
+  function lgGo(dir) {
+    if (lgp.loading) return;
+    if (dir > 0) { if (!lgp.hasMore || !lgp.rows?.length) return; lgp = { ...lgp, pager: pagerNext(lgp.pager, lgp.rows[lgp.rows.length - 1]) }; }
+    else { if (lgp.pager.index === 0) return; lgp = { ...lgp, pager: pagerPrev(lgp.pager) }; }
+    lgFetch(true);
+  }
   function txRow(t, withActions = true) {
     const kindLabel = t.kind === 'contribution' ? 'Contribution' : t.kind === 'expense' ? 'Expenditure' : 'Reversal';
     const art = el('article', 'tf-entry'); art.dataset.tx = t.id; art.dataset.kind = t.kind;
     const detail = [t.kind === 'reversal' ? 'Reversal' : kindLabel, t.occurred_on, 'by ' + t.by, t.self_confirmed ? 'self-confirmed' : '', t.reversed ? 'reversed' : '', t.reason ? 'Reason: ' + t.reason : ''].filter(Boolean).join(' · ');
     art.append(entryRow(t.description, detail, (t.cash_delta_minor > 0 ? '+' : '') + fmt(t.cash_delta_minor).replace(/^−/, '−'), t.cash_delta_minor < 0 ? 'neg' : 'pos'));
     if (withActions) {
-      const d = el('details', 'tf-alloc-details'); d.append(el('summary', '', 'Shares'));
+      const d = el('details', 'tf-alloc-details'); d.append(el('summary', '', 'Shares')); d.open = lgOpen.has(t.id); d.addEventListener('toggle', () => { if (d.open) lgOpen.add(t.id); else lgOpen.delete(t.id); });
       for (const a of t.allocations) d.append(el('div', 'hint', `${a.name}: ${a.delta_minor > 0 ? '+' : ''}${fmt(a.delta_minor)}`));
       art.append(d);
       if (ab().canManage && t.kind !== 'reversal' && !t.reversed) {
@@ -325,9 +372,17 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
     return art;
   }
   function paintLedger() {
+    lgBar.set({ index: lgp.pager.index, total: lgp.total, hasMore: lgp.hasMore, loading: lgp.loading, noun: ['entry', 'entries'] });
+    lgErr.hidden = !lgp.error; lgErrText.textContent = lgp.error ? 'The ledger could not be loaded: ' + lgp.error : '';
+    lgList.setAttribute('aria-busy', String(lgp.loading));
     if (focused(lgList)) return;
-    lgList.replaceChildren(...activity.transactions.map((t) => txRow(t)), ...(activity.transactions.length ? [] : [el('p', 'hint', 'No entries yet.')]));
-    lgMore.hidden = !activity.has_more;
+    const rows = lgp.rows ?? [];
+    const sig = rows.map((t) => t.id + (t.reversed ? 'r' : '')).join() + '|' + summary?.fund?.revision + '|' + lgp.loading + lgp.error;
+    if (sig === lgp.sig && lgList.childElementCount) return;
+    lgp.sig = sig;
+    const af = document.activeElement, key = af && lgList.contains(af) ? af.closest('[data-tx]')?.dataset.tx : null;
+    lgList.replaceChildren(...rows.map((t) => txRow(t)), ...(rows.length ? [] : [el('p', 'hint', lgp.rows === null || lgp.loading ? 'Loading…' : lgp.error ? '' : 'No entries yet.')]));
+    if (key) lgList.querySelector(`[data-tx="${CSS.escape(key)}"] summary`)?.focus({ preventScroll: true });
   }
 
   // ---------- settings
@@ -365,10 +420,10 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
   const mvCard = el('div', 'card tf-card'); mvCard.append(el('small', 'hint', 'Balance'), mvBal, mvParts, mvCheck);
   const mvStatus = el('p', 'hint'); mvStatus.id = 'tf-member-status'; mvStatus.setAttribute('role', 'status');
   const mvErr = el('div', 'tf-alert'); mvErr.id = 'tf-member-error'; mvErr.setAttribute('role', 'alert'); mvErr.hidden = true;
-  const mvErrText = el('span'), mvRetry = btn('Try again', 'btn small', () => loadMember(true)); mvErr.append(mvErrText, ' ', mvRetry);
+  const mvErrText = el('span'), mvRetry = btn('Try again', 'btn small', () => loadMember()); mvErr.append(mvErrText, ' ', mvRetry);
   const mvList = el('div', 'tf-list tf-mledger'); mvList.id = 'tf-member-entries';
-  const mvMore = btn('Load older entries', 'btn', () => loadMember(false)); mvMore.id = 'tf-member-more';
-  mp.append(mvBack, mvTitle, mvCard, mvStatus, mvErr, mvList, mvMore, el('p', 'hint', 'Read only. Every amount comes from the fund\'s allocation records; a correction appears as a separate reversal entry linked to the original, and nothing is edited or deleted.'));
+  const mvBar = pagerBar('tf-member-pager', { onPrev: () => mvGo(-1), onNext: () => mvGo(1) });
+  mp.append(mvBack, mvTitle, mvCard, mvStatus, mvBar.node, mvErr, mvList, el('p', 'hint', 'Read only. Every amount comes from the fund\'s allocation records; a correction appears as a separate reversal entry linked to the original, and nothing is edited or deleted.'));
   body.append(mp);
   let mv = null, ovScroll = 0; // mv: the open member { id, name, data, entries, hasMore, loading, error, open: Set of expanded entry ids, sig }
   const typeLabel = (e) => (e.kind === 'contribution' ? 'Contribution' : e.kind === 'expense' ? 'Expenditure' : e.original_kind === 'contribution' ? 'Reversal of a contribution' : 'Reversal of an expenditure');
@@ -377,11 +432,11 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
     if (mv || destroyed || !summary?.fund) return;
     const row = summary.fund.members.find((m) => m.participant_id === id);
     if (!row) return;
-    mv = { id, name: row.name, data: null, entries: [], hasMore: false, loading: false, error: '', open: new Set(), sig: '' };
+    mv = { id, name: row.name, data: null, entries: [], hasMore: false, loading: false, error: '', open: new Set(), sig: '', pager: newPager() };
     ovScroll = window.scrollY; say('');
     nav.hidden = true; for (const pg of Object.values(pages)) pg.hidden = true; mp.hidden = false; if (backBtn) backBtn.hidden = true;
     try { history.pushState({ tfMember: id }, ''); } catch { /* the Back button of the page still works */ }
-    mvList.replaceChildren(); paintMember(); loadMember(true);
+    mvList.replaceChildren(); paintMember(); loadMember();
     window.scrollTo(0, 0); mvTitle.focus({ preventScroll: true });
   }
   function closeMember() {
@@ -394,16 +449,21 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
   const onPop = () => { if (mv && !history.state?.tfMember) closeMember(); };
   mp.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); mvBack.click(); } });
 
-  async function loadMember(reset) {
+  async function loadMember(scroll = false) {
     if (!mv || mv.loading) return;
-    const my = mv; my.loading = true; my.error = ''; paintMember();
+    const my = mv, pg = my.pager; my.loading = true; my.error = ''; paintMember();
     try {
-      const before = reset ? null : my.entries[my.entries.length - 1];
-      const p = await api.memberLedger(tripId, my.id, reset ? Math.min(100, Math.max(30, my.entries.length)) : 30, before);
+      const p = await api.memberLedger(tripId, my.id, PAGE_SIZE, pagerCursor(pg));
       if (mv !== my || destroyed) return;
-      my.data = p; my.entries = reset ? p.entries : my.entries.concat(p.entries.filter((e) => !my.entries.some((x) => x.id === e.id))); my.hasMore = p.has_more;
+      my.data = p; my.entries = p.entries; my.hasMore = p.has_more;
     } catch (e) { if (mv !== my || isGone(e)) return; my.error = String(e.message || e); }
-    finally { if (mv === my) { my.loading = false; paintMember(); } }
+    finally { if (mv === my) { my.loading = false; paintMember(); if (scroll) mvTitle.scrollIntoView({ block: 'start' }); } }
+  }
+  function mvGo(dir) {
+    if (!mv || mv.loading) return;
+    if (dir > 0) { if (!mv.hasMore || !mv.entries.length) return; mv.pager = pagerNext(mv.pager, mv.entries[mv.entries.length - 1]); }
+    else { if (mv.pager.index === 0) return; mv.pager = pagerPrev(mv.pager); }
+    loadMember(true);
   }
 
   function entryNode(e) {
@@ -435,12 +495,17 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
       mvBal.textContent = fmt(m.balance_minor); mvBal.className = 'tf-big ' + (m.balance_minor < 0 ? 'neg' : m.balance_minor > 0 ? 'pos' : '');
       mvParts.textContent = `Confirmed contributions ${fmt(m.contributed_minor)} · Allocated expenditure ${fmt(m.allocated_minor)}`;
     }
-    mvStatus.textContent = mv.loading ? (mv.entries.length ? 'Loading more…' : 'Loading the ledger…') : d ? `Showing ${mv.entries.length} of ${d.entry_count} entries, newest first.` : '';
+    const first = mv.pager.index * PAGE_SIZE + 1;
+    mvStatus.textContent = mv.loading ? (mv.entries.length ? 'Loading…' : 'Loading the ledger…') : d ? (mv.entries.length ? `Showing ${first}–${first + mv.entries.length - 1} of ${d.entry_count} entries, newest first.` : `Showing 0 of ${d.entry_count} entries.`) : '';
+    mvBar.set({ index: mv.pager.index, total: d ? d.entry_count : null, hasMore: mv.hasMore, loading: mv.loading && !d, noun: ['entry', 'entries'] });
     mvErr.hidden = !mv.error; mvErrText.textContent = mv.error ? 'The ledger could not be loaded: ' + mv.error : '';
-    if (d && !mv.hasMore) {
-      const total = mv.entries.reduce((a, e) => a + e.member_delta_minor, 0);
-      mvCheck.textContent = total === d.member.balance_minor ? 'These entries add up to the balance.' : 'Warning: these entries do not add up to the balance. Do not rely on these figures.';
-    } else mvCheck.textContent = d ? 'Load all entries to check that they add up to the balance.' : '';
+    if (d && mv.entries.length) {
+      // each entry's balance must follow from the one after it; the newest page must end at the member's balance and the oldest page must start from zero
+      const es = mv.entries; let good = true;
+      for (let i = 0; i < es.length; i++) { const next = i + 1 < es.length ? es[i + 1].balance_after_minor : (mv.hasMore ? null : 0); if (next !== null && es[i].balance_after_minor - es[i].member_delta_minor !== next) good = false; }
+      if (mv.pager.index === 0 && es[0].balance_after_minor !== d.member.balance_minor) good = false;
+      mvCheck.textContent = !good ? 'Warning: these entries do not add up to the balance. Do not rely on these figures.' : mv.pager.index === 0 && !mv.hasMore ? 'These entries add up to the balance.' : 'The balances on this page follow on from each other' + (mv.pager.index === 0 ? " and end at the member's balance." : '.');
+    } else mvCheck.textContent = '';
     const sig = mv.entries.map((e) => e.id).join() + '|' + (d?.revision ?? '') + '|' + (d ? d.member.balance_minor : '');
     if (sig !== mv.sig) {
       mv.sig = sig;
@@ -448,7 +513,6 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
       mvList.replaceChildren(...mv.entries.map(entryNode), ...(d && !mv.entries.length ? [el('p', 'hint tf-empty', 'No entries yet. This member has not paid in and has no share of any expenditure.')] : []));
       if (key) mvList.querySelector(`[data-tx="${CSS.escape(key)}"] summary`)?.focus({ preventScroll: true });
     }
-    mvMore.hidden = !mv.hasMore; mvMore.disabled = mv.loading;
   }
 
   // ---------- loading, showing, polling
@@ -460,6 +524,8 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
     }
     if (summary?.fund) paint();
   }
+  // the Ledger's first page is the activity just read; any other page is read again by its own cursor, so what is on screen stays where it was
+  function lgSync() { if (lgp.pager.index === 0) { lgp.rows = activity.transactions; lgp.hasMore = activity.has_more; lgp.total = Number.isFinite(activity.transaction_count) ? activity.transaction_count : null; return Promise.resolve(); } return lgFetch(); }
   function paint() { paintOverview(); paintRequests(); paintExpense(); paintLedger(); paintSettings(); if (mv) paintMember(); }
   async function refresh(force = false) {
     if (destroyed) return;
@@ -474,10 +540,11 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
         if (s.is_owner) { try { members = await api.members(tripId); } catch { /* the settings list stays as it was */ } }
         rev = s.fund.revision;
         if (destroyed) return;
+        await Promise.all([lgSync(), rqFetch()]);
       }
       loading.hidden = true; body.hidden = false;
       if (changed || !pages[tab].dataset.painted) { paint(); pages[tab].dataset.painted = '1'; }
-      if (changed) { show(tab); if (mv) loadMember(true); try { const r = await api.reconciliation(tripId); ovMsg.textContent = r.ok ? 'The books balance: the members\' balances add up to the cash in the fund.' : 'Warning: the books do not balance. Do not rely on these figures.'; } catch { ovMsg.textContent = ''; } }
+      if (changed) { show(tab); if (mv) loadMember(); try { const r = await api.reconciliation(tripId); ovMsg.textContent = r.ok ? 'The books balance: the members\' balances add up to the cash in the fund.' : 'Warning: the books do not balance. Do not rely on these figures.'; } catch { ovMsg.textContent = ''; } }
     } catch (e) {
       if (isGone(e)) return;
       if (!summary) { loading.hidden = false; loading.textContent = 'Trip Funds could not be loaded: ' + String(e.message || e); }

@@ -13,6 +13,8 @@ export function createTripFundsApi(client) {
     summary: (trip) => rpc('get_trip_fund_summary', { p_trip: trip }),
     /** { revision, has_more, transactions: [...], requests: [...] }; pass the last entry's created_at and id for the next page. */
     activity: (trip, limit = 30, before = null) => rpc('list_trip_fund_activity', { p_trip: trip, p_limit: limit, p_before_at: before?.created_at ?? null, p_before_id: before?.id ?? null }),
+    /** The requests one page at a time, newest first: { revision, has_more, total, requests }; pass the last entry for the next page; `pendingOnly` keeps open requests (20261201110000). */
+    requests: (trip, limit = 30, before = null, pendingOnly = false) => rpc('list_trip_fund_requests', { p_trip: trip, p_limit: limit, p_before_at: before?.created_at ?? null, p_before_id: before?.id ?? null, p_pending_only: !!pendingOnly }),
     reconciliation: (trip) => rpc('get_trip_fund_reconciliation', { p_trip: trip }),
     enable: (trip, currency, memberId) => rpc('enable_trip_fund', { p_trip: trip, p_currency: currency, p_manager: memberId }),
     setManager: (trip, memberId) => rpc('set_trip_fund_manager', { p_trip: trip, p_manager: memberId }),

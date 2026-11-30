@@ -24,7 +24,7 @@ const SETOF = new Set(['list_friends', 'list_blocked', 'list_my_trips', 'list_tr
 const JSONB = new Set(['p_doc', 'p_allocations']);
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 const rpcLog = [];
-const flags = { failSummary: false, failLedger: false, delayLedger: 0, dropBatchResponse: false };
+const flags = { failSummary: false, failLedger: false, failActivity: false, delayLedger: 0, dropBatchResponse: false };
 const mockFor = (uid) => async (route) => {
   const req = route.request(), u = new URL(req.url());
   if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
@@ -38,6 +38,7 @@ const mockFor = (uid) => async (route) => {
   const names = Object.keys(args);
   rpcLog.push({ uid, fn, args });
   if (fn === 'get_trip_fund_summary' && flags.failSummary) return reply({ message: 'upstream unavailable' }, 503);
+  if (fn === 'list_trip_fund_activity' && flags.failActivity && args.p_before_at) return reply({ message: 'ledger page unavailable' }, 503);
   if (fn === 'get_trip_fund_member_ledger') { if (flags.delayLedger) await new Promise((r) => setTimeout(r, flags.delayLedger)); if (flags.failLedger) return reply({ message: 'ledger unavailable' }, 503); }
   const call = `public.${fn}(${names.map((n, i) => `${n} => $${i + 1}${JSONB.has(n) ? '::jsonb' : ''}`).join(', ')})`;
   const sql = SETOF.has(fn) ? `select to_jsonb(t) as j from ${call} t` : `select ${call} as j`;
@@ -113,6 +114,13 @@ await detail(p).locator('select[aria-label="Fund manager"]').selectOption({ labe
 await detail(p).locator('[data-enable-funds]').click(); await p.waitForTimeout(1200);
 ok(await detail(p).locator('[data-open-funds]').count() === 1 && /Bea/.test(await detail(p).locator('[data-fund=manager]').textContent()) && /SGD 0\.00/.test(await detail(p).locator('[data-fund=cash]').textContent()), 'enabling from the trip page shows the manager, SGD 0.00 and Open Trip Funds');
 ok((await q('select count(*)::int n from public.trip_funds'))[0].n === 1 && (await one(A, 'public.get_trip_fund_summary($1)', [TRIP])).fund.is_owner === true, 'the fund exists on the server and the owner is still the owner');
+// label and value are separated by a layout gap (not by whitespace in the text), at 320, 375 and 768 px, in both themes
+for (const th of ['light', 'dark']) for (const w of [320, 375, 768]) {
+  await p.setViewportSize({ width: w, height: 900 }); await p.evaluate((t) => { document.documentElement.dataset.theme = t; }, th); await p.waitForTimeout(150);
+  const rows = await p.evaluate(() => [...document.querySelectorAll('#trip-detail .tf-party .tf-kv')].map((r) => { const l = r.querySelector('.tf-kv-label').getBoundingClientRect(), v = r.querySelector('.tf-kv-value').getBoundingClientRect(), pn = r.closest('.tf-party').getBoundingClientRect(); return { text: r.innerText, side: v.left - l.right, below: v.top - l.bottom, inside: v.right <= pn.right + 1 && l.left >= pn.left - 1, gap: parseFloat(getComputedStyle(r).columnGap), raw: r.textContent }; }));
+  ok(rows.length === 2 && rows.every((r) => (r.side >= 8 || r.below >= -1) && r.inside && r.gap >= 8) && rows.every((r) => r.raw === r.raw.trim() && !/ (Bea|SGD)/.test(r.raw)), `trip panel summary rows are spaced and inside the panel at ${w}px, ${th} theme`);
+}
+await p.screenshot({ path: `${SHOTS}/party-summary-dark-768.png` }); await p.evaluate(() => { document.documentElement.dataset.theme = 'light'; }); await p.setViewportSize({ width: 1300, height: 900 });
 await toList(p);
 const line = cardLine(p);
 ok(await line.count() === 1 && /Trip Funds/.test(await line.innerText()) && /Manager Bea/.test(await line.innerText()) && /Remaining SGD 0\.00/.test(await line.innerText()), 'the trip card now shows a compact line: the fund manager and the remaining common fund');
@@ -249,7 +257,7 @@ const cam = sumB.members.find((m) => m.name === LONG);
 ok((await txt(bp, '#tf-member-title')).startsWith(LONG) && (await txt(bp, '#tf-member-balance')) === fmtN(cam.net_minor).replace('+', '') && /Confirmed contributions SGD 25\.00 · Allocated expenditure SGD 10\.00/.test(await txt(bp, '#tf-member-parts')), 'the member page shows the name, the server\'s balance, total confirmed contributions and total allocated expenditure');
 let ent = await bp.locator('#tf-member-entries .tf-mentry').evaluateAll((els) => els.map((e) => ({ kind: e.dataset.kind, text: e.querySelector('summary').innerText })));
 ok(ent.length === 2 && ent[0].kind === 'expense' && /Boat hire/.test(ent[0].text) && /−SGD 10\.00/.test(ent[0].text) && ent[1].kind === 'contribution' && /\+SGD 25\.00/.test(ent[1].text), 'the history lists the contribution (+25.00) and the expenditure (−10.00, his share of 30.00), newest first, with type and date');
-ok(/These entries add up to the balance/.test(await txt(bp, '#tf-member-check')) && /Showing 2 of 2 entries/.test(await txt(bp, '#tf-member-status')), 'the entries reconcile with the balance, and the count is shown');
+ok(/These entries add up to the balance/.test(await txt(bp, '#tf-member-check')) && /Showing 1–2 of 2 entries/.test(await txt(bp, '#tf-member-status')), 'the entries reconcile with the balance, and the count is shown');
 await bp.locator('#tf-member-entries .tf-mentry[data-kind=expense] summary').click();
 const body0 = await txt(bp, '#tf-member-entries .tf-mentry[data-kind=expense] .tf-mentry-body');
 ok(/Whole transaction: SGD 30\.00 taken out of the fund/.test(body0) && /Balance after this entry/.test(body0) && /Recorded by Bea/.test(body0) && (await bp.locator('#tf-member-entries .tf-mentry[data-kind=expense] .tf-mentry-row').count()) === 3 && /\(this member\)/.test(body0), 'expanding an expenditure shows the original full amount (30.00) and the three-way allocation, marking this member');
@@ -264,8 +272,9 @@ const rb = await txt(bp, '#tf-member-entries .tf-mentry[data-kind=reversal] .tf-
 ok(/Reverses: “Boat hire”/.test(rb) && /Reason: Wrong amount/.test(rb) && /Reversed on .* by Bea: Wrong amount/.test(ob) && /These entries add up to the balance/.test(await txt(bp, '#tf-member-check')) && (await txt(bp, '#tf-member-balance')) === 'SGD 25.00', 'the reversal points back at the original and its reason; the original shows it was reversed; the balance returns to 25.00 and still reconciles');
 // read-only for the manager too
 const controls = await bp.locator('#tf-member button, #tf-member input, #tf-member select, #tf-member textarea').evaluateAll((els) => els.filter((e) => !e.hidden && e.offsetParent !== null).map((e) => (e.tagName === 'BUTTON' ? e.textContent : e.tagName)));
-if (!controls.every((t) => ['← Overview', 'Load older entries', 'Try again'].includes(t))) console.log('  controls found:', JSON.stringify(controls));
-ok(controls.every((t) => ['← Overview', 'Load older entries', 'Try again'].includes(t)) && await bp.locator('#tf-member [data-reverse]').count() === 0, 'the member ledger is read-only even for the manager: no reverse, edit or input control');
+const MEMBER_CONTROLS = ['← Overview', '← Previous', 'Next →', 'Try again'];
+if (!controls.every((t) => MEMBER_CONTROLS.includes(t))) console.log('  controls found:', JSON.stringify(controls));
+ok(controls.every((t) => MEMBER_CONTROLS.includes(t)) && await bp.locator('#tf-member [data-reverse]').count() === 0, 'the member ledger is read-only even for the manager: no reverse, edit or input control');
 // focus and resize
 await bp.locator('#tf-member-entries .tf-mentry summary').first().focus(); await bp.evaluate(() => { window.__sum = document.activeElement; });
 await bp.setViewportSize({ width: 1100, height: 450 }); await bp.waitForTimeout(150); await wake(bp); await bp.waitForTimeout(600); await bp.setViewportSize({ width: 1100, height: 900 });
@@ -299,13 +308,71 @@ for (let i = 0; i < 17; i++) {
 }
 await bp.reload({ waitUntil: 'networkidle' }); await bp.waitForSelector('#tf-graph .tf-bar');
 await bp.locator(`#tf-graph .tf-bar[data-participant="${am[LONG]}"]`).click(); await bp.waitForFunction(() => document.querySelectorAll('#tf-member-entries .tf-mentry').length > 0);
-ok(await bp.locator('#tf-member-entries .tf-mentry').count() === 30 && await bp.locator('#tf-member-more').isVisible() && /Showing 30 of 37 entries/.test(await txt(bp, '#tf-member-status')) && /Load all entries to check/.test(await txt(bp, '#tf-member-check')), 'a long history loads 30 entries at a time (37 in all) and offers "Load older entries"; it does not claim to reconcile until everything is loaded');
+ok(await bp.locator('#tf-member-entries .tf-mentry').count() === 30 && await bp.locator('#tf-member-pager-next').isEnabled() && await bp.locator('#tf-member-pager-prev').isDisabled() && /Showing 1–30 of 37 entries/.test(await txt(bp, '#tf-member-status')) && /Page 1 of 2 · 37 entries/.test(await txt(bp, '#tf-member-pager-label')) && !/add up to the balance\./.test(await txt(bp, '#tf-member-check')) && /end at the member/.test(await txt(bp, '#tf-member-check')), 'a long history shows 30 entries a page (37 in all, "Page 1 of 2") with Previous off and Next on; the check covers the page only');
 ok(rpcLog.filter((r) => r.fn === 'get_trip_fund_member_ledger').every((r) => r.args.p_limit <= 100) && !rpcLog.some((r) => r.fn === 'list_trip_fund_activity' && r.args.p_limit > 30), 'the member page asks the server for pages; it does not download the whole fund history to filter it');
-await bp.click('#tf-member-more'); await bp.waitForFunction(() => document.querySelectorAll('#tf-member-entries .tf-mentry').length === 37);
-const ids = await bp.locator('#tf-member-entries .tf-mentry').evaluateAll((els) => els.map((e) => e.dataset.tx));
-ok(new Set(ids).size === 37 && await bp.locator('#tf-member-more').isHidden() && /These entries add up to the balance/.test(await txt(bp, '#tf-member-check')) && /Showing 37 of 37/.test(await txt(bp, '#tf-member-status')), 'paging to the end: 37 entries, none repeated, the button is gone and the total reconciles with the balance');
+const ids1 = await bp.locator('#tf-member-entries .tf-mentry').evaluateAll((els) => els.map((e) => e.dataset.tx));
+await bp.locator('#tf-member-pager-next').focus(); await bp.keyboard.press('Enter'); await bp.waitForFunction(() => document.querySelectorAll('#tf-member-entries .tf-mentry').length === 7);
+const ids2 = await bp.locator('#tf-member-entries .tf-mentry').evaluateAll((els) => els.map((e) => e.dataset.tx));
+ok(ids2.length === 7 && !ids2.some((x) => ids1.includes(x)) && new Set([...ids1, ...ids2]).size === 37 && await bp.locator('#tf-member-pager-next').isDisabled() && /Showing 31–37 of 37/.test(await txt(bp, '#tf-member-status')) && /Page 2 of 2/.test(await txt(bp, '#tf-member-pager-label')) && /follow on from each other/.test(await txt(bp, '#tf-member-check')), 'Next (from the keyboard) shows the last 7 entries: none repeated, Next is off, the page chains down to zero');
+ok(await bp.evaluate(() => document.activeElement?.id === 'tf-member-pager-prev'), 'keyboard focus moves to Previous when Next switches itself off (it is not lost to the page)');
 const lastTxt = await txt(bp, '#tf-member-entries .tf-mentry:last-child summary');
 ok(/Contribution/.test(lastTxt) && /\+SGD 25\.00/.test(lastTxt), 'the oldest entry is at the bottom: the contribution');
+await bp.click('#tf-member-pager-prev'); await bp.waitForFunction(() => document.querySelectorAll('#tf-member-entries .tf-mentry').length === 30);
+ok(await bp.locator('#tf-member-pager-prev').isDisabled(), 'Previous returns to page 1');
+await bp.click('#tf-member-pager-next'); await bp.waitForFunction(() => document.querySelectorAll('#tf-member-entries .tf-mentry').length === 7);
+
+// ================= 6b. the Ledger and Requests tabs: 30 a page, Previous / Next, count, page kept
+await bp.click('#tf-member-back'); await bp.waitForTimeout(300);
+const totalTx = (await q('select count(*)::int n from public.trip_fund_transactions'))[0].n;
+await bp.click('#tf-tab-ledger'); await bp.waitForFunction(() => document.querySelectorAll('#tf-ledger .tf-entry').length === 30);
+const led1 = await bp.locator('#tf-ledger .tf-entry').evaluateAll((els) => els.map((e) => e.dataset.tx));
+ok(new RegExp(`Page 1 of ${Math.ceil(totalTx / 30)} · ${totalTx} entries`).test(await txt(bp, '#tf-ledger-pager-label')) && await bp.locator('#tf-ledger-pager-prev').isDisabled() && await bp.locator('#tf-ledger-pager-next').isEnabled() && await bp.locator('#tf-more').count() === 0, `Ledger: 30 entries, "Page 1 of ${Math.ceil(totalTx / 30)} · ${totalTx} entries", Previous off, no more "Load older entries"`);
+const fullBefore = rpcLog.filter((r) => r.fn === 'list_trip_fund_activity' && r.args.p_limit > 30).length;
+await bp.locator('#tf-ledger .tf-entry').nth(1).locator('summary').click(); // expand "Shares" on page 1
+await bp.locator('#tf-ledger-pager-next').click(); await bp.waitForFunction((n) => document.querySelectorAll('#tf-ledger .tf-entry').length === n, totalTx - 30);
+const led2 = await bp.locator('#tf-ledger .tf-entry').evaluateAll((els) => els.map((e) => e.dataset.tx));
+ok(led2.length === totalTx - 30 && !led2.some((x) => led1.includes(x)) && /Page 2 of/.test(await txt(bp, '#tf-ledger-pager-label')) && await bp.locator('#tf-ledger-pager-next').isDisabled() && await bp.locator('#tf-ledger-pager-prev').isEnabled(), 'Ledger page 2: the rest, none repeated, Next off, Previous on');
+ok(rpcLog.filter((r) => r.fn === 'list_trip_fund_activity' && r.args.p_limit > 30).length === fullBefore && rpcLog.filter((r) => r.fn === 'list_trip_fund_activity').every((r) => r.args.p_limit <= 30), 'the ledger asks for 30 rows a page by cursor; it never downloads the whole ledger');
+// a new entry arrives while the reader is on page 2: page 2 keeps its rows, the total grows, the page number stays
+const k2 = await one(B, 'public.record_trip_fund_expense($1, $2, $3, null, $4, $5::jsonb, $6)', [TRIP, 555, 'Late taxi', 'equal', JSON.stringify([{ participant_id: am.Alex }, { participant_id: am.Bea }]), crypto.randomUUID()]);
+await wake(bp); await bp.waitForFunction((n) => new RegExp(`${n} entries`).test(document.getElementById('tf-ledger-pager-label').textContent), totalTx + 1, { timeout: 8000 });
+const led2b = await bp.locator('#tf-ledger .tf-entry').evaluateAll((els) => els.map((e) => e.dataset.tx));
+ok(/Page 2 of/.test(await txt(bp, '#tf-ledger-pager-label')) && led2b.join() === led2.join() && !led2b.includes(k2.id), 'an entry posted while on page 2 does not move page 2 (no duplicate, nothing skipped); the count and page total update');
+// leaving for a member's ledger and coming back keeps the page
+await bp.click('#tf-tab-overview'); await bp.locator(`#tf-graph .tf-bar[data-participant="${am.Alex}"]`).click(); await bp.waitForSelector('#tf-member:not([hidden])'); await bp.click('#tf-member-back'); await bp.waitForTimeout(250);
+await bp.click('#tf-tab-ledger');
+ok(/Page 2 of/.test(await txt(bp, '#tf-ledger-pager-label')) && (await bp.locator('#tf-ledger .tf-entry').evaluateAll((els) => els.map((e) => e.dataset.tx))).join() === led2.join(), 'after opening a member ledger and going Back, the Ledger is still on page 2');
+await bp.click('#tf-ledger-pager-prev'); await bp.waitForFunction(() => /Page 1 of/.test(document.getElementById('tf-ledger-pager-label').textContent) && document.querySelectorAll('#tf-ledger .tf-entry').length === 30);
+ok((await bp.locator('#tf-ledger .tf-entry').first().getAttribute('data-tx')) === k2.id, 'Previous returns to page 1, which now starts with the new entry');
+// requests: 33 more directly (the per-person limits are not under test), then 30 a page
+const fid = (await q('select id from public.trip_funds'))[0].id;
+for (let i = 0; i < 33; i++) await db.exec(`insert into public.trip_fund_requests (fund_id, requester_participant, member_participant, direction, amount_minor, note, idempotency_key, created_at) values ('${fid}', '${am.Bea}', '${am.Bea}', 'member_to_manager', ${300 + i}, 'bulk ${i}', '${crypto.randomUUID()}', now() + interval '${i + 1} seconds')`);
+const totalRq = (await q('select count(*)::int n from public.trip_fund_requests'))[0].n;
+await db.exec(`update public.trip_funds set revision = revision + 1`); await wake(bp); await bp.waitForTimeout(800);
+await bp.click('#tf-tab-requests'); await bp.waitForFunction(() => document.querySelectorAll('#tf-request-list .tf-req').length === 30);
+ok(new RegExp(`Page 1 of ${Math.ceil(totalRq / 30)} · ${totalRq} requests`).test(await txt(bp, '#tf-request-pager-label')) && await bp.locator('#tf-request-pager-prev').isDisabled(), `Requests: 30 a page, "Page 1 of ${Math.ceil(totalRq / 30)} · ${totalRq} requests"`);
+const rq1 = await bp.locator('#tf-request-list .tf-req').evaluateAll((els) => els.map((e) => e.dataset.request));
+await bp.locator('#tf-request-pager-next').click(); await bp.waitForFunction(() => /Page 2 of/.test(document.getElementById('tf-request-pager-label').textContent));
+const rq2 = await bp.locator('#tf-request-list .tf-req').evaluateAll((els) => els.map((e) => e.dataset.request));
+ok(rq2.length > 0 && !rq2.some((x) => rq1.includes(x)), 'Requests page 2 shows other requests, none repeated');
+await bp.click('#tf-tab-ledger'); await bp.click('#tf-tab-requests');
+ok(/Page 2 of/.test(await txt(bp, '#tf-request-pager-label')), 'switching tabs keeps the Requests page');
+await bp.locator('#tf-req-open-only').check(); await bp.waitForFunction(() => /Page 1/.test(document.getElementById('tf-request-pager-label').textContent));
+ok((await bp.locator('#tf-request-list .tf-req').evaluateAll((els) => els.every((e) => e.dataset.status === 'pending'))) && /Page 1/.test(await txt(bp, '#tf-request-pager-label')), 'the open-only filter resets to page 1 and lists only open requests');
+await bp.locator('#tf-req-open-only').uncheck(); await bp.waitForFunction(() => /Page 1 of/.test(document.getElementById('tf-request-pager-label').textContent));
+// narrow screens: the controls fit and stay at least 44px tall
+for (const w of [320, 375, 768]) {
+  await bp.setViewportSize({ width: w, height: 800 }); await bp.waitForTimeout(150);
+  const m = await bp.evaluate(() => { const n = document.getElementById('tf-request-pager'), r = n.getBoundingClientRect(); return { fits: r.right <= innerWidth + 1 && n.scrollWidth <= n.clientWidth + 1, tall: [...n.querySelectorAll('button')].every((x) => x.getBoundingClientRect().height >= 43), page: document.documentElement.scrollWidth <= innerWidth }; });
+  ok(m.fits && m.tall && m.page, `pager controls fit and are touch-sized at ${w}px, no sideways scroll`);
+}
+await bp.setViewportSize({ width: 1100, height: 900 });
+// an error shows a reason and Try again
+flags.failActivity = true; await bp.click('#tf-tab-ledger'); await bp.locator('#tf-ledger-pager-next').click(); await bp.waitForSelector('#tf-ledger-error:not([hidden])', { timeout: 6000 });
+ok(/could not be loaded/.test(await txt(bp, '#tf-ledger-error')), 'a failed ledger page shows the reason and a Try again button'); flags.failActivity = false;
+await bp.locator('#tf-ledger-error button').click(); await bp.waitForSelector('#tf-ledger-error', { state: 'hidden', timeout: 6000 });
+ok(await bp.locator('#tf-ledger .tf-entry').count() > 0, 'Try again loads the page');
+await bp.screenshot({ path: `${SHOTS}/ledger-pager.png`, fullPage: true });
 
 // ================= 7. access and unrelated trips
 const ew = await open('e', { path: fundsPath }); await ew.p.waitForSelector('#tf-gone, #tf-loading', { timeout: 6000 });
@@ -317,10 +384,10 @@ const mid = (await as(db, A, 'select * from public.list_trip_members($1)', [TRIP
 await one(A, 'public.remove_member($1, $2)', [TRIP, mid]);
 await wake(cw.p); await cw.p.waitForSelector('#tf-gone', { timeout: 6000 });
 ok(await cw.p.locator('#tf-graph, #tf-member-entries').count() === 0 && !/SGD/.test(await cw.p.textContent('#trip-funds')), 'a member removed while looking at the fund loses the chart and the amounts on the next refresh');
-await bp.click('#tf-member-back'); await wake(bp); await bp.waitForTimeout(1000);
+await bp.click('#tf-tab-overview'); await wake(bp); await bp.waitForTimeout(1000);
 ok(/left the trip/.test(await bp.locator(`#tf-graph .tf-bar[data-participant="${am[LONG]}"] .tf-bar-name`).innerText()), 'the others still see the departed member in the chart, marked as having left');
 await bp.locator(`#tf-graph .tf-bar[data-participant="${am[LONG]}"]`).click(); await bp.waitForFunction(() => document.querySelectorAll('#tf-member-entries .tf-mentry').length > 0);
-ok(/left the trip/.test(await txt(bp, '#tf-member-title')) && /These entries add up|Load all entries/.test(await txt(bp, '#tf-member-check')), 'a departed member\'s ledger is still readable, with the history intact');
+ok(/left the trip/.test(await txt(bp, '#tf-member-title')) && /These entries add up|follow on from each other/.test(await txt(bp, '#tf-member-check')), 'a departed member\'s ledger is still readable, with the history intact');
 ok(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
 for (const w of [aw, bw, cw]) await w.ctx.close().catch(() => {});
 await b.close(); await db.close();
