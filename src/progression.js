@@ -65,22 +65,28 @@ export function groupAchievements(list) {
 /** The featured achievements as definitions, in the person's order, for those the list holds and that are unlocked. */
 export const featuredOf = (p) => (p?.achievements ? p.featured.map((k) => p.achievements.find((a) => a.key === k && a.unlocked)).filter(Boolean) : []);
 
-/** One line of the XP history for the owner: { title, detail }. */
+/**
+ * One line of the XP history for the owner: { title, detail, context }. `context` is the resolved source (a simulator, a session or a flying area) or '' when the row has no
+ * attribution: a row without it gets only the generic detail, never a guess.
+ */
 export function describeHistory(item) {
   const sign = item.amount > 0 ? '+' : item.amount < 0 ? '−' : '';
   const amt = sign + xpText(Math.abs(item.amount)) + ' XP';
-  if (item.source === 'sim') return { title: amt, detail: 'Simulator playtime' };
-  if (item.source === 'attendance') return { title: amt, detail: 'Flight session attended' };
-  if (item.source === 'hosting') return { title: amt, detail: item.amount < 0 ? 'Flight session hosted (adjusted)' : 'Flight session hosted' };
-  if (item.source === 'community_area') return { title: amt, detail: 'Flying area approved' };
-  return { title: amt, detail: item.reason ? 'Adjusted by an administrator: ' + item.reason : 'Adjusted by an administrator' };
+  const names = Array.isArray(item.names) ? item.names : [];
+  const ctx = names.join(', ');
+  if (item.source === 'sim') return { title: amt, detail: 'Simulator playtime', context: ctx ? 'Playtime synced from ' + ctx : '' };
+  if (item.source === 'attendance') return { title: amt, detail: item.amount < 0 ? 'Flight session attendance removed' : 'Flight session attended', context: ctx };
+  if (item.source === 'hosting') return { title: amt, detail: item.amount < 0 ? 'Flight session hosted (adjusted)' : 'Flight session hosted', context: ctx };
+  if (item.source === 'community_area') return { title: amt, detail: 'Flying area approved', context: ctx };
+  return { title: amt, detail: item.reason ? 'Adjusted by an administrator: ' + item.reason : 'Adjusted by an administrator', context: '' };
 }
 
-/** Makes a page of my_xp_history safe to draw: { items: [{ id, amount, source, reason, createdAt }], next }. */
+/** Makes a page of my_xp_history safe to draw: { items: [{ id, amount, source, reason, names, createdAt }], next }. */
 export function cleanHistory(raw) {
   const items = Array.isArray(raw?.items) ? raw.items.slice(0, 100).map((x) => (x && Number.isFinite(x.id) && Number.isFinite(x.amount) ? {
     id: x.id, amount: Math.trunc(x.amount), source: ['sim', 'attendance', 'hosting', 'community_area', 'admin'].includes(x.source) ? x.source : 'admin',
-    reason: typeof x.reason === 'string' ? x.reason.slice(0, 200) : '', createdAt: typeof x.created_at === 'string' ? x.created_at : '',
+    reason: typeof x.reason === 'string' ? x.reason.slice(0, 200) : '',
+    names: Array.isArray(x.context?.names) ? x.context.names.filter((n) => typeof n === 'string' && n).slice(0, 6).map((n) => n.slice(0, 80)) : [], createdAt: typeof x.created_at === 'string' ? x.created_at : '',
   } : null)).filter(Boolean) : [];
   return { items, next: Number.isFinite(raw?.next) ? raw.next : null };
 }

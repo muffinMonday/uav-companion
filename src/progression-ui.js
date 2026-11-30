@@ -124,12 +124,15 @@ function dialog() {
   if (!dlg) { dlg = el('dialog', 'account-dialog prog-dialog'); dlg.id = 'prog-dialog'; dlg.setAttribute('aria-labelledby', 'prog-dialog-title'); document.body.append(dlg); onDialogSwipe(dlg); }
   return dlg;
 }
-function frame(title) {
-  const d = dialog(); d.replaceChildren();
+function frame(title, { fixedHeader = false } = {}) {
+  const d = dialog(); d.replaceChildren(); d.classList.toggle('prog-fixed', fixedHeader);
   const h = el('h2', '', title); h.id = 'prog-dialog-title';
   const close = btn('Close'); close.addEventListener('click', () => d.close());
-  d.append(h);
-  return { d, close };
+  if (!fixedHeader) { d.append(h); return { d, close }; }
+  // the header (title and Close) stays put; only the body scrolls, so the list cannot push Close out of reach
+  const head = el('div', 'prog-head-bar'); close.classList.add('prog-close'); close.setAttribute('aria-label', 'Close ' + title); head.append(h, close);
+  const body = el('div', 'prog-body'); d.append(head, body);
+  return { d, body, close };
 }
 
 /** All achievements, locked ones with how to earn them. For your own profile each unlocked one can be featured (up to three). `onChange(newP)` runs after a featured change. */
@@ -167,10 +170,10 @@ export function openCollection({ p, mode = 'other', api = null, toast = () => {}
 
 /** The caller's own XP history, newest first, a page at a time. Admin adjustments show their reason. */
 export function openHistory({ api }) {
-  const { d, close } = frame('XP history');
-  const ul = el('ul', 'prog-hist'); const msg = el('p', 'hint'); const more = btn('Show more'); more.hidden = true;
-  const row = el('div', 'btn-row'); row.append(more, close);
-  d.append(ul, msg, row);
+  const { d, body, close } = frame('XP history', { fixedHeader: true });
+  const ul = el('ul', 'prog-hist'); const msg = el('p', 'hint'); msg.setAttribute('role', 'status'); const more = btn('Show more'); more.hidden = true;
+  const row = el('div', 'btn-row'); row.append(more);
+  body.append(ul, msg, row);
   let next = null, busy = false;
   async function page() {
     if (busy) return; busy = true; msg.textContent = '';
@@ -179,6 +182,7 @@ export function openHistory({ api }) {
       for (const x of r.items) {
         const line = describeHistory(x); const li = el('li', 'prog-hist-row'); li.dataset.source = x.source;
         li.append(el('b', x.amount < 0 ? 'neg' : 'pos', line.title), el('small', '', line.detail + (x.createdAt ? ' · ' + day(x.createdAt) : '')));
+        if (line.context) { const c = el('small', 'prog-hist-ctx', line.context); li.append(c); }
         ul.append(li);
       }
       next = r.next; more.hidden = next === null;
