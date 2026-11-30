@@ -1848,3 +1848,8 @@ dialog.area-dialog::backdrop{background:rgba(0,0,0,.4)}
 
 /* dark mode while the native dark tile source is unavailable (quota or outage): the standard tiles, inverted; only the base layer carries .base-tiles */
 :root[data-theme="dark"] .base-tiles-inverted{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
+/* Trip Funds summary in the trip detail (Trip Funds, party section of the trip detail): label and value side by side with a gap, wrapping under each other when narrow. tripfunds.css is only loaded by the Trip Funds page, so these live here. */
+.tf-kv{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px;padding:4px 0}
+.tf-kv-label{color:var(--muted);flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
+.tf-kv-value{flex:1 1 auto;min-width:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+@media(max-width:360px){.tf-kv-value{flex-basis:100%;text-align:left}}

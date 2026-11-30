@@ -72,7 +72,7 @@ function build({ client, trip, owner, members, onChange }) {
   }
   const f = s.fund, mgr = f.members.find((m) => m.is_manager);
   box.append(el('b', '', 'Trip Funds'), el('small', 'hint', f.state === 'closed' ? ' · closed' : ''));
-  const row = (a, b, id) => { const r = el('div', 'tf-row'); const v = el('b', 'tf-money', b); if (id) v.dataset.fund = id; r.append(el('span', '', a), v); return r; };
+  const row = (a, b, id) => { const r = el('div', 'tf-kv'); const v = el('b', 'tf-kv-value tf-money', b); if (id) v.dataset.fund = id; r.append(el('span', 'tf-kv-label', a), v); return r; };
   box.append(row('Fund manager', mgr ? mgr.name + (mgr.is_me ? ' (you)' : '') : '—', 'manager'), row('Common fund remaining', formatMinor(f.cash_minor, f.currency), 'cash'));
   if (f.is_manager && f.pending_requests > 0) box.append(el('small', 'hint', `${f.pending_requests} open request${f.pending_requests === 1 ? '' : 's'} waiting for you.`));
   const open = el('a', 'btn small primary', 'Open Trip Funds ↗'); open.href = fundsUrl(trip); open.dataset.openFunds = '1'; open.rel = 'noopener';
