@@ -2,7 +2,7 @@
 // (hosting, joined, history, updates), Invitations, a session's detail with its host tools, and the New session form. The map point picker closes the dialog while the person
 // chooses on the map and reopens it with the draft intact. The database decides everything (sessions.js); this only draws. Plain DOM, textContent only.
 import L from 'leaflet';
-import { createSessions, todayRange, stillOn, nextExpiry, sessionState, whenText, capacityText, roleText, seriesText, linkUrl, tokenFromHash, publicSessionUrl, publicSessionFromHash } from './sessions.js';
+import { createSessions, MY_CATEGORIES, sessionStatusChip, todayRange, stillOn, nextExpiry, sessionState, whenText, capacityText, roleText, seriesText, linkUrl, tokenFromHash, publicSessionUrl, publicSessionFromHash } from './sessions.js';
 import { createSessionForm, clearDraft } from './sessions-create.js';
 import { localDate, localTime } from './sessions-recurrence.js';
 import { createExplorer } from './sessions-map-explorer.js';
@@ -10,6 +10,7 @@ import { sessionMapActions, hasPoint } from './maplinks-ui.js';
 import { previewParts } from './sessions-preview.js';
 import { xpBadge, xpExplainText } from './sessions-xp.js';
 import { createArrival } from './session-arrival.js';
+import { createMinePager, drawSection } from './sessions-pager.js';
 import { getPrivacy, setPrivacy } from './privacy.js';
 import { showProfile } from './profile-popover.js';
 import { avatarEl } from './avatars.js';
@@ -22,6 +23,7 @@ const btn = (label, cls = 'btn small') => { const b = el('button', cls, label); 
 const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>';
 const NEAR_KM = 10, PAGE = 20, SUMMARY_MS = 300000, PENDING = 'uavzones.session-link';
 const SECTIONS_BASE = [['discover', 'Discover'], ['mine', 'My sessions'], ['invites', 'Invitations']];
+const statusChip = (s) => { const c = sessionStatusChip(s); const b = el('span', `badge ses-status ses-status-${c.tone}`, c.label); b.dataset.status = c.key; return b; };
 const asSession = (p) => ({ ...p, status: 'scheduled', visibility: 'public', iRsvped: false, myAttended: false, canManage: false, canVerify: false, isHost: false, invited: false });
 
 /** `handle` is what initSyncUI returns (handle.adapter.client, handle.sync.status().session). Returns the hub: { open(section, opts), reload(), reset(), summary(), setNearby(on), onSummary(fn), redeemFromHash(), button }. */
@@ -44,6 +46,8 @@ export function initSessionsHub({ handle, map, toast, panel, onOpen = null, mark
   const viewListeners = new Set(); // Review 01 S10.5 (NAV-07): fn(stacked: boolean), fired on every paint() while the hub is open; see onViewChange below
   const showListeners = new Set(); // Review 01 S10.9 (outer NAV-07): fired whenever the dialog opens, from any entry point; see onShow below
   const scroll = new Map();
+  // My sessions: one server-paged section per category; its state (page, open sections) is kept here so it survives paint(), the details view and Back
+  const minePager = createMinePager({ api, onChange: () => { if (dlg.open && view === 'list' && section === 'mine') paint(); }, onError: (c, e) => log.warn('sessions', 'my sessions page failed', e) });
   // automatic attendance (off unless the database switch, the person's consent and the local switch are all on): one foreground sampler, see session-arrival.js
   const arrival = createArrival({ api, candidates: () => mine.sessions, signedIn, pref: () => getPrivacy().autoSessionAttendance === true, setPref: (v) => setPrivacy({ autoSessionAttendance: v }), toast });
   arrival.onState((st) => { if (dlg.open && view === 'detail' && detail && st.sessionId === detail.id) paint(); });
@@ -197,7 +201,7 @@ export function initSessionsHub({ handle, map, toast, panel, onOpen = null, mark
   async function act(fn, done) {
     if (busy) return; busy = true; message = '';
     try { const r = await fn(); message = typeof done === 'function' ? done(r) : done || ''; } catch (e) { message = e.message || 'That did not work.'; }
-    busy = false; peopleCache.clear(); if (detail) ppl = { id: null, status: 'idle', people: [], total: 0 }; await loadMine(); if (section === 'discover') await loadPublic();
+    busy = false; peopleCache.clear(); if (detail) ppl = { id: null, status: 'idle', people: [], total: 0 }; await loadMine(); minePager.refresh(); if (section === 'discover') await loadPublic();
     paint();
   }
   const warningText = (r) => (Array.isArray(r?.warnings) && r.warnings.some((w) => w.code === 'public_overlap') ? ' Another public session overlaps this one in time and place.' : '');
@@ -275,7 +279,7 @@ export function initSessionsHub({ handle, map, toast, panel, onOpen = null, mark
     return box;
   }
 
-  function go(sec, v = 'list') { publicSeq++; previewOpen = null; section = sec; view = v; message = ''; editing = null; reporting = null; newLink = null; if (v === 'list') detail = null; paint(); if (sec === 'discover' && v === 'list') loadPublic({ quiet: true }); }
+  function go(sec, v = 'list') { if (sec === 'mine' && signedIn()) minePager.refresh(); publicSeq++; previewOpen = null; section = sec; view = v; message = ''; editing = null; reporting = null; newLink = null; if (v === 'list') detail = null; paint(); if (sec === 'discover' && v === 'list') loadPublic({ quiet: true }); }
   function back() { publicSeq++; if (view === 'detail' || view === 'create') { view = 'list'; detail = null; message = ''; editing = null; paint(); if (section === 'discover' && pub.status === 'idle') loadPublic(); } }
   function openDetail(s, publicLink = false) { publicSeq++; detail = { id: s.id, fallback: s, publicLink }; view = 'detail'; message = ''; editing = null; reporting = null; newLink = null; paint(); if (s.visibility === 'public' && !publicLink) loadPublic({ quiet: true }); if (signedIn()) loadMine({ quiet: true }); const sess = currentOf(s.id); if (sess?.canManage) { manageOpen.add(s.id); loadPeople(sess).then(paint); } }
 
@@ -293,7 +297,7 @@ export function initSessionsHub({ handle, map, toast, panel, onOpen = null, mark
     const top = el('div', 'ses-top'); top.append(open);
     top.append(el('span', 'badge', s.visibility === 'public' ? 'Public' : 'Private'));
     { const x = s.status === 'scheduled' ? xpBadge(s) : null; if (x) top.append(x); }
-    if (s.status !== 'scheduled') top.append(el('span', 'badge', s.status === 'closed' ? 'Closed' : 'Cancelled')); else if (st.started && !st.over) top.append(el('span', 'badge ok', 'Under way')); if (st.full && s.status === 'scheduled' && !s.iRsvped) top.append(el('span', 'badge', 'Full'));
+    top.append(statusChip(s)); if (st.full && s.status === 'scheduled' && !s.iRsvped) top.append(el('span', 'badge', 'Full'));
     r.append(top, el('small', 'ses-when', whenText(s.startsAt, s.endsAt) + (s.location ? ' · ' + s.location : '')));
     const meta = [seriesText(s), capacityText(s), Number.isFinite(s.distanceKm) ? `${s.distanceKm.toFixed(1)} km away` : ''].filter(Boolean);
     r.append(el('small', 'ses-count', meta.join(' · ')), hostBadge(s));
@@ -329,7 +333,7 @@ export function initSessionsHub({ handle, map, toast, panel, onOpen = null, mark
     if (message) { const m = el('p', 'hint ses-message', message); m.setAttribute('role', 'status'); frag.append(m); }
     if (view === 'create') drawCreate(frag); else if (view === 'detail') drawDetail(frag); else if (section === 'discover') drawDiscover(frag); else if (section === 'mine') drawMine(frag); else if (section === 'areas') areasExplorer.draw(frag, { repaint: paint, close: () => dlg.close() }); else drawInvites(frag);
     body.setAttribute('aria-label', SECTIONS.find((x) => x[0] === section)[1]);
-    body.replaceChildren(frag); body.scrollTop = keep;
+    body.replaceChildren(frag); body.scrollTop = keep; if (section === 'mine' && view === 'list') minePager.restoreFocus(body);
     for (const fn of viewListeners) fn(view !== 'list'); // S10.5/NAV-07: a session's full-screen detail (or the New session form) is a "stacked" view
   }
   body.addEventListener('scroll', () => scroll.set(`${section}:${view}`, body.scrollTop), { passive: true });
@@ -387,12 +391,8 @@ export function initSessionsHub({ handle, map, toast, panel, onOpen = null, mark
       if (unread.length) { const a = btn('Mark as read'); a.dataset.act = 'ack'; a.addEventListener('click', () => act(() => api.ackNotices(), '')); box.append(a); }
       f.append(box);
     }
-    const t = Date.now(), mineOnly = mine.sessions.filter((s) => s.isHost || s.iRsvped || s.myAttended);
-    const upcoming = upcomingMine(), history = mineOnly.filter((s) => !(s.status === 'scheduled' && Date.parse(s.endsAt) > t)).reverse();
-    const group = (title, list, none) => { f.append(el('h3', 'ses-group', title)); if (!list.length) f.append(empty(none)); for (const s of list) f.append(rowFor(s)); };
-    group('Hosting', upcoming.filter((s) => s.isHost), 'You are not hosting anything upcoming.');
-    group('Joined', upcoming.filter((s) => !s.isHost), 'You have not joined any session yet.');
-    if (history.length) group('History (last 90 days)', history, '');
+    minePager.ensure();
+    for (const c of MY_CATEGORIES) { const sec = drawSection(minePager, c, (x) => rowFor(x)); if (sec) f.append(sec); }
     f.append(el('p', 'hint', `You can have five active hosted sessions at a time, public or private. A repeating series counts once, however many dates it has.`));
   }
 
@@ -416,7 +416,7 @@ export function initSessionsHub({ handle, map, toast, panel, onOpen = null, mark
       onCancel: () => { clearDraft(); back(); },
       onSubmit: async (req) => {
         const r = req.series ? await api.createSeries(req) : await api.create(req);
-        await loadMine(); await loadPublic();
+        await loadMine(); minePager.refresh(); await loadPublic();
         view = 'list'; section = 'mine'; message = (req.series ? `${req.count} sessions created.` : 'Session created.') + (req.visibility === 'public' ? ' It is public.' : ' It is private: invite people or share a link from its Details.') + warningText(r); paint();
         return '';
       },
@@ -433,7 +433,7 @@ export function initSessionsHub({ handle, map, toast, panel, onOpen = null, mark
     const st = sessionState(s);
     const top = el('div', 'ses-top'); top.append(el('h3', 'ses-title', s.title), el('span', 'badge', s.visibility === 'public' ? 'Public' : 'Private'));
     { const x = s.status === 'scheduled' ? xpBadge(s) : null; if (x) top.append(x); }
-    if (s.status !== 'scheduled') top.append(el('span', 'badge', s.status === 'closed' ? 'Closed' : 'Cancelled')); f.append(top);
+    top.append(statusChip(s)); f.append(top);
     f.append(el('p', 'ses-when', whenText(s.startsAt, s.endsAt)));
     if (seriesText(s)) f.append(el('p', 'hint', seriesText(s) + '. Each session has its own RSVPs, capacity and attendance.'));
     if (s.location) f.append(el('p', 'ses-place', s.location));
@@ -665,7 +665,7 @@ export function initSessionsHub({ handle, map, toast, panel, onOpen = null, mark
     dlg.querySelector('.ses-tab[aria-selected=true]')?.focus();
     onOpen?.(tabs, opts);
   }
-  function reset() { arrival.reset(); seqMine++; seqPub++; inLists = null; peopleCache.clear(); ppl = { id: null, status: 'idle', people: [], total: 0 }; mine = mineEmpty(); nearby = null; manageOpen.clear(); people.clear(); invite.clear(); newLink = null; editing = null; reporting = null; message = ''; summaryAt = 0; clearDraft(); ex.update(); if (!dlg.open) { body.replaceChildren(); if (view !== 'list') { view = 'list'; detail = null; } } /* a hidden dialog keeps no private text */ if (dlg.open) { if (view !== 'list' && section !== 'discover') { view = 'list'; detail = null; } paint(); } summaryDone(); }
+  function reset() { arrival.reset(); seqMine++; seqPub++; inLists = null; peopleCache.clear(); ppl = { id: null, status: 'idle', people: [], total: 0 }; mine = mineEmpty(); minePager.reset(); nearby = null; manageOpen.clear(); people.clear(); invite.clear(); newLink = null; editing = null; reporting = null; message = ''; summaryAt = 0; clearDraft(); ex.update(); if (!dlg.open) { body.replaceChildren(); if (view !== 'list') { view = 'list'; detail = null; } } /* a hidden dialog keeps no private text */ if (dlg.open) { if (view !== 'list' && section !== 'discover') { view = 'list'; detail = null; } paint(); } summaryDone(); }
 
   // sign-in changes: a person who signs in gets their sessions (and a link they opened as a guest is used); sign-out forgets them; a link waits until the saved sign-in has been read
   let was = signedIn();

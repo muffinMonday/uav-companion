@@ -20,9 +20,9 @@ const session = (id, email) => {
 const db = await makeDb();
 let lock = Promise.resolve();
 const serial = (fn) => { const r = lock.then(fn, fn); lock = r.catch(() => {}); return r; };
-const SETOF = new Set(['list_friends', 'list_blocked', 'list_sessions', 'list_public_sessions', 'list_my_session_invitations', 'list_my_session_notices', 'my_session_moderation', 'get_public_session', 'list_session_participants']);
+const SETOF = new Set(['list_friends', 'list_blocked', 'list_sessions', 'list_my_sessions_page', 'list_public_sessions', 'list_my_session_invitations', 'list_my_session_notices', 'my_session_moderation', 'get_public_session', 'list_session_participants']);
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
-const fault = { list: false };
+const fault = { list: false, page: false };
 const mockFor = (uid) => async (route) => {
   const req = route.request(), u = new URL(req.url());
   if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
@@ -31,6 +31,7 @@ const mockFor = (uid) => async (route) => {
   const m = /\/rest\/v1\/rpc\/(\w+)/.exec(u.pathname);
   if (!m) return reply({ message: 'not mocked: ' + u.pathname }, 404);
   const fn = m[1];
+  if (fn === 'list_my_sessions_page' && fault.page) return reply({ message: 'server unavailable' }, 500);
   if (fn === 'list_sessions' && fault.list) return reply({ message: 'server unavailable' }, 500);
   const args = req.postData() ? JSON.parse(req.postData()) : {};
   const names = Object.keys(args);
@@ -98,7 +99,7 @@ await openHub(p);
 ok(/No public sessions match/.test(await txt(p, body)) && await p.locator('#ses-new').count() === 1, 'Discover with nothing public says so, and anyone signed in can plan a session');
 ok(await p.locator(hub + ' .ses-tab').count() === 4 && await p.locator(hub + ' .ses-tab[aria-selected=true]').textContent().then((t) => /Discover/.test(t)), 'four tabs: Discover, My sessions, Invitations, Flying areas');
 await goTab(p, 'mine');
-ok(/not hosting anything upcoming/.test(await txt(p, body)) && /not joined/.test(await txt(p, body)), 'My sessions: nothing hosted, nothing joined');
+ok(/Nothing upcoming/.test(await txt(p, body)) && /Upcoming \/ ongoing \(0\)/.test(await txt(p, body)) && await p.locator(body + ' [data-mine]').count() === 1, 'My sessions: nothing upcoming, the other sections stay out of the way');
 await p.keyboard.press('Escape'); await p.waitForTimeout(200);
 ok(await p.locator(hub + '[open]').count() === 0, 'Escape closes the hub');
 await ctx.close();
@@ -202,7 +203,7 @@ await p.waitForSelector(body + ' [data-act=withdraw]', { timeout: 5000 });
 ok(/1 of 1 place taken/.test(await txt(p, body)) && /on the list/.test(await txt(p, body + ' .ses-message')), 'RSVP puts you on the list; the capacity shows full');
 await p.click('#ses-back'); await p.waitForTimeout(200);
 await p.click(hub + ' .ses-tab[data-section=mine]'); await p.waitForTimeout(300);
-ok(await rowOf(p, 'Tomorrow meetup').count() === 1 && /Joined/.test(await txt(p, body)), 'it shows under Joined in My sessions');
+ok(await rowOf(p, 'Tomorrow meetup').count() === 1 && await p.locator(body + ' [data-mine=upcoming] .ses-row:has-text("Tomorrow meetup")').count() === 1, 'it shows under Upcoming / ongoing in My sessions');
 await rowOf(p, 'Tomorrow meetup').locator('[data-act=details]').click();
 await p.click(body + ' [data-act=withdraw]'); await p.waitForSelector(body + ' [data-act=rsvp]', { timeout: 5000 });
 ok(true, 'before it starts you can withdraw');
@@ -546,6 +547,49 @@ await db.exec(`insert into public.session_rsvps (session_id, user_id) values ('$
   await ctx.close();
 }
 await db.exec(`delete from public.flight_sessions where title in ('People meet', 'Plain meet')`);
+
+// ---------- My sessions: four server-paged sections (15 a page), status chips, Cancelled collapsed, state kept across details and Back, at 320 / 375 / 768 in both themes
+{
+  const seed = async (title, n, startH, endH, status) => { for (let i = 0; i < n; i++) await db.query(`insert into public.flight_sessions (title, starts_at, ends_at, status, created_by, latitude, longitude, timezone, visibility) values ($1, $2, $3, $4, $5, 30.5, 114.3, 'UTC', 'private')`, [`${title} ${String(i).padStart(2, '0')}`, hr(startH + i * 0.01), hr(endH + i * 0.01), status, D]); };
+  await seed('Pg up', 20, 100, 101, 'scheduled'); await seed('Pg wait', 17, -60, -59, 'scheduled'); await seed('Pg done', 2, -70, -69, 'closed'); await seed('Pg gone', 3, 200, 201, 'cancelled');
+  const totals = { upcoming: (await sql(`select count(*)::int as n from public.flight_sessions fs where fs.status = 'scheduled' and fs.ends_at > now() and (fs.created_by = $1 or exists (select 1 from public.session_rsvps r where r.session_id = fs.id and r.user_id = $1))`, [D]))[0].n, awaiting: 17 };
+  for (const [name, vp, scheme] of [['320 light', { width: 320, height: 700 }, 'light'], ['375 dark', { width: 375, height: 760 }, 'dark'], ['768 light', { width: 768, height: 900 }, 'light']]) {
+    ({ ctx, p } = await open('d', { vp, mobile: vp.width < 600 }));
+    await p.emulateMedia({ colorScheme: scheme });
+    await openHub(p, 'mine');
+    await p.waitForSelector(body + ' [data-mine=upcoming] .ses-row', { timeout: 8000 });
+    const order = await p.$$eval(body + ' [data-mine]', (n) => n.map((x) => x.dataset.mine));
+    ok(order[0] === 'upcoming' && order.at(-1) === 'cancelled' && order.indexOf('awaiting') < order.indexOf('cancelled'), `${name}: sections in order, Cancelled last`);
+    ok(await p.locator(body + ' [data-mine=upcoming] .ses-row').count() === 15 && new RegExp(`Page 1 of ${Math.ceil(totals.upcoming / 15)}`).test(await txt(p, body + ' [data-mine=upcoming] .ses-pager')) && new RegExp(`1–15 of ${totals.upcoming}`).test(await txt(p, body + ' [data-mine=upcoming] .ses-pager')), `${name}: Upcoming shows 15 rows with page indicator and count`);
+    ok(await p.locator(body + ' [data-mine=awaiting] .ses-row').count() === 15 && /Page 1 of 2/.test(await txt(p, body + ' [data-mine=awaiting] .ses-pager')), `${name}: Awaiting closure is paged separately (17 rows: 15 + 2)`);
+    ok(await p.getAttribute(body + ' [data-mine=cancelled] [data-pg=toggle]', 'aria-expanded') === 'false' && await p.locator(body + ' [data-mine=cancelled] .ses-row').count() === 0 && /\(3\)/.test(await txt(p, body + ' [data-mine=cancelled] h3')), `${name}: Cancelled is collapsed by default and still shows its count`);
+    const chip = (cat) => p.$eval(`${body} [data-mine=${cat}] .ses-row .ses-status`, (e) => ({ text: e.textContent, color: getComputedStyle(e).color, bg: getComputedStyle(e).backgroundColor }));
+    const cu = await chip('upcoming'), ca = await chip('awaiting'), cc = await chip('closed');
+    ok(/Upcoming|Under way/.test(cu.text) && ca.text === 'Awaiting closure' && cc.text === 'Closed' && new Set([cu.color, ca.color, cc.color]).size === 3, `${name}: chips are labelled and differ in colour (${cu.color} / ${ca.color} / ${cc.color})`);
+    const first = await p.locator(body + ' [data-mine=upcoming] .ses-row .ses-title').first().textContent();
+    await p.click(body + ' [data-mine=upcoming] [data-pg=next]'); await p.waitForFunction(([sel, t]) => document.querySelector(sel)?.textContent !== t, [body + ' [data-mine=upcoming] .ses-row .ses-title', first]);
+    ok(/Page 2 of/.test(await txt(p, body + ' [data-mine=upcoming] .ses-pager')) && await p.evaluate(() => document.activeElement?.dataset?.pg) === (totals.upcoming > 30 ? 'next' : 'toggle'), `${name}: Next moves to page 2 and focus stays in the pager`);
+    const titles = await p.$$eval(body + ' [data-mine=upcoming] .ses-row .ses-title', (n) => n.map((x) => x.textContent));
+    ok(titles.length === Math.min(15, totals.upcoming - 15) && !titles.includes(first), `${name}: page 2 holds the next rows, none repeated`);
+    await p.click(body + ' [data-mine=cancelled] [data-pg=toggle]'); await p.waitForSelector(body + ' [data-mine=cancelled] .ses-row');
+    ok(await p.locator(body + ' [data-mine=cancelled] .ses-row').count() === 3 && /Cancelled/.test(await txt(p, body + ' [data-mine=cancelled] .ses-status')), `${name}: expanding Cancelled lists its sessions with a Cancelled chip`);
+    await p.locator(body + ' [data-mine=upcoming] .ses-row [data-act=details]').first().click(); await p.waitForSelector('#ses-back');
+    await p.click('#ses-back'); await p.waitForSelector(body + ' [data-mine=upcoming] .ses-row');
+    ok(/Page 2 of/.test(await txt(p, body + ' [data-mine=upcoming] .ses-pager')) && await p.getAttribute(body + ' [data-mine=cancelled] [data-pg=toggle]', 'aria-expanded') === 'true', `${name}: page and expanded section survive opening details and Back`);
+    await p.click(body + ' [data-mine=upcoming] [data-pg=prev]'); await p.waitForFunction(([sel, t]) => document.querySelector(sel)?.textContent === t, [body + ' [data-mine=upcoming] .ses-row .ses-title', first]);
+    ok(await p.evaluate(() => { const h = document.querySelector('#ses-hub .ses-hub-inner') ?? document.body; return document.documentElement.scrollWidth <= window.innerWidth + 1 && h.scrollWidth <= h.clientWidth + 1; }), `${name}: Previous returns to page 1, no horizontal overflow`);
+    await p.keyboard.press('Tab'); // the pager is reachable by keyboard
+    await ctx.close();
+  }
+  ({ ctx, p } = await open('d'));
+  fault.page = true; await openHub(p, 'mine');
+  await p.waitForSelector(body + ' [data-mine=upcoming] [data-pg=retry]', { timeout: 8000 });
+  ok(/unavailable/.test(await txt(p, body + ' [data-mine=upcoming]')), 'a failing page shows an error with Try again'); fault.page = false;
+  await p.click(body + ' [data-mine=upcoming] [data-pg=retry]'); await p.waitForSelector(body + ' [data-mine=upcoming] .ses-row', { timeout: 6000 });
+  ok(true, 'Try again loads the page');
+  await ctx.close();
+  await db.exec(`delete from public.flight_sessions where title like 'Pg %'`);
+}
 
 ok(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
 await b.close();

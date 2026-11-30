@@ -1,5 +1,5 @@
 // The plain side of flight sessions (src/sessions.js): validation of what the database returns, which controls to offer when, and the database wrapper. No browser, no network.
-import { cleanSession, cleanPerson, sessionState, whenText, createSessions, cleanPublic, cleanInvitation, cleanNotice, cleanTakedown, cleanInviteList, capacityText, roleText, seriesText, linkUrl, tokenFromHash, publicSessionUrl, publicSessionFromHash, metres, todayRange, stillOn, nextExpiry, cleanParticipant } from '../src/sessions.js';
+import { cleanSession, cleanPerson, sessionState, whenText, createSessions, cleanPublic, cleanInvitation, cleanNotice, cleanTakedown, cleanInviteList, capacityText, roleText, seriesText, linkUrl, tokenFromHash, publicSessionUrl, publicSessionFromHash, metres, todayRange, stillOn, nextExpiry, cleanParticipant, sessionCategory, sessionStatusChip, MY_CATEGORIES } from '../src/sessions.js';
 import { xpBadgeInfo } from '../src/sessions-xp.js';
 const ok = (c, m) => console.log((c ? 'PASS' : 'FAIL') + '  ' + m);
 
@@ -168,4 +168,25 @@ ok(calls2.slice(-5).map((c) => c[0]).join() === 'invite_to_session,create_sessio
   for (const missing of [[], null, [{}], pubRow]) { reply = missing; ok(await api.getPublic(id) === null, 'unavailable or malformed public lookup returns null'); }
   const before = calls.length;
   ok(await api.getPublic('invalid') === null && calls.length === before, 'invalid direct lookup never calls the RPC');
+}
+
+// ---------- My sessions: categories, status chips, one page of rows
+{
+  const c = (o, at) => sessionCategory(cleanSession(raw(o)), at ?? now), chip = (o) => sessionStatusChip(cleanSession(raw(o)), now);
+  ok(c({ starts_at: iso(5), ends_at: iso(6) }) === 'upcoming' && c({}) === 'upcoming', 'scheduled and not ended (future or under way): upcoming');
+  ok(c({ starts_at: iso(-5), ends_at: iso(-4) }) === 'awaiting' && c({ starts_at: iso(-5), ends_at: iso(0) }) === 'awaiting', 'scheduled but past its end time: awaiting closure (the end instant itself counts as over)');
+  ok(c({ status: 'closed' }) === 'closed' && c({ status: 'cancelled', starts_at: iso(-5), ends_at: iso(-4) }) === 'cancelled' && c({ status: 'closed', starts_at: iso(-5), ends_at: iso(-4) }) === 'closed', 'closed and cancelled follow the stored status, whatever the time');
+  ok(MY_CATEGORIES.join() === 'upcoming,awaiting,closed,cancelled', 'the four categories in screen order');
+  ok(chip({ starts_at: iso(5), ends_at: iso(6) }).label === 'Upcoming' && chip({}).label === 'Under way' && chip({}).tone === 'ok', 'upcoming and under way are positive (ok)');
+  ok(JSON.stringify(chip({ starts_at: iso(-5), ends_at: iso(-4) })) === JSON.stringify({ key: 'awaiting', label: 'Awaiting closure', tone: 'warn' }), 'awaiting closure is amber (warn) and says so');
+  ok(chip({ status: 'closed' }).tone === 'neutral' && chip({ status: 'cancelled' }).tone === 'danger' && chip({ status: 'cancelled' }).label === 'Cancelled', 'closed is neutral, cancelled is danger, both labelled');
+  const calls = [];
+  const rows = [raw({ id: 'a', category_total: '31' }), raw({ id: 'b', category_total: '31' }), { id: '', starts_at: 'x' }];
+  const api = createSessions({ rpc: async (fn, args) => { calls.push([fn, args]); return { data: rows, error: null }; } });
+  const r = await api.minePage('awaiting', { limit: 15, after: { startsAt: iso(-3), id: 'z' } });
+  ok(calls[0][0] === 'list_my_sessions_page' && calls[0][1].p_category === 'awaiting' && calls[0][1].p_limit === 15 && calls[0][1].p_after_at === iso(-3) && calls[0][1].p_after_id === 'z', 'minePage sends the category, limit and the cursor');
+  ok(r.sessions.length === 2 && r.total === 31, 'it cleans the rows (a bad one is dropped) and reads the category total');
+  await api.minePage('upcoming'); ok(calls[1][1].p_after_at === null && calls[1][1].p_after_id === null && calls[1][1].p_limit === 15, 'the first page sends no cursor, 15 rows');
+  let err = null; try { await api.minePage('nope'); } catch (e) { err = e; } ok(!!err, 'an unknown category is refused before any call');
+  const empty = await createSessions({ rpc: async () => ({ data: [], error: null }) }).minePage('closed'); ok(empty.sessions.length === 0 && empty.total === 0, 'an empty page has total 0');
 }

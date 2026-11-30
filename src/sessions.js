@@ -28,6 +28,26 @@ export function cleanSession(r) {
   };
 }
 
+/** The four My sessions categories, in screen order. */
+export const MY_CATEGORIES = ['upcoming', 'awaiting', 'closed', 'cancelled'];
+/**
+ * Which My sessions category a session belongs to: upcoming (scheduled, not ended), awaiting (still scheduled but its end time has passed), closed, cancelled.
+ * A classification for the screen only: nothing is closed, and no attendance or XP rule reads it.
+ */
+export function sessionCategory(s, now = Date.now()) {
+  if (s.status === 'cancelled') return 'cancelled';
+  if (s.status === 'closed') return 'closed';
+  return Date.parse(s.endsAt) > +now ? 'upcoming' : 'awaiting';
+}
+/** The status chip of a session: { key, label, tone } with tone ok | warn | neutral | danger (theme tokens in styles.css). The label always says it in words. */
+export function sessionStatusChip(s, now = Date.now()) {
+  const c = sessionCategory(s, now);
+  if (c === 'cancelled') return { key: c, label: 'Cancelled', tone: 'danger' };
+  if (c === 'closed') return { key: c, label: 'Closed', tone: 'neutral' };
+  if (c === 'awaiting') return { key: c, label: 'Awaiting closure', tone: 'warn' };
+  return Date.parse(s.startsAt) <= +now ? { key: c, label: 'Under way', tone: 'ok' } : { key: c, label: 'Upcoming', tone: 'ok' };
+}
+
 /** A list_public_sessions / get_public_session row (what a guest may see), or null. */
 export function cleanPublic(r) {
   if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id) return null;
@@ -189,6 +209,17 @@ export function createSessions(client) {
   return {
     /** [session] as cleanSession gives them, in the database's order (soonest first). */
     async list() { return list(await rpc('list_sessions'), cleanSession); },
+    /**
+     * One page of the caller's own sessions in one category (list_my_sessions_page, keyset): `category` is one of MY_CATEGORIES, `after` the last row of the previous page ({ startsAt, id }) or null.
+     * Resolves { sessions, total } with the category's whole count (0 when the page is empty and the count unknown).
+     */
+    async minePage(category, { limit = 15, after = null } = {}) {
+      if (!MY_CATEGORIES.includes(category)) throw new Error('invalid category');
+      const rows = await rpc('list_my_sessions_page', { p_category: category, p_limit: limit, p_after_at: after?.startsAt ?? null, p_after_id: after?.id ?? null });
+      const sessions = list(rows, cleanSession);
+      const t = Array.isArray(rows) && rows.length ? Number(rows[0].category_total) : 0;
+      return { sessions, total: Number.isFinite(t) && t >= 0 ? Math.floor(t) : sessions.length };
+    },
     /** The attendee list of a session: { people: [cleanParticipant], total }. The database decides who may see it (public sessions anyone, private ones people who joined). */
     async participants(sessionId, { limit = 30, offset = 0 } = {}) { const people = list(await rpc('list_session_participants', { p_session: sessionId, p_limit: limit, p_offset: offset }), cleanParticipant); return { people, total: people[0]?.total ?? 0 }; },
     /** Add friend from a session's list: 'friends' or 'pending' (one answer whatever the other person's settings). */

@@ -1848,3 +1848,21 @@ dialog.area-dialog::backdrop{background:rgba(0,0,0,.4)}
 
 /* dark mode while the native dark tile source is unavailable (quota or outage): the standard tiles, inverted; only the base layer carries .base-tiles */
 :root[data-theme="dark"] .base-tiles-inverted{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
+
+/* ---- UX polish: flight session status chips and the paged My sessions sections (src/sessions-pager.js). Theme tokens only. ---- */
+.badge.ses-status{border:1px solid currentColor}
+.badge.ses-status-ok{background:var(--ok-bg);color:var(--ok)}
+.badge.ses-status-warn{background:var(--unk-bg);color:var(--unk)}
+.badge.ses-status-neutral{background:var(--surface-2);color:var(--muted)}
+.badge.ses-status-danger{background:var(--no-bg);color:var(--no)}
+.ses-mine{margin:10px 0 0}
+.ses-mine .ses-group{margin:0}
+.ses-group-toggle{display:flex;align-items:center;gap:4px;width:100%;min-height:44px;padding:6px 2px;border:0;border-bottom:1px solid var(--line);background:none;color:var(--fg);font:inherit;font-weight:var(--fw-bold);text-align:left;cursor:pointer}
+.ses-group-toggle:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.ses-group-count{color:var(--muted);font-weight:var(--fw-regular)}
+.ses-mine-list.is-busy{opacity:.6}
+.ses-pager{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:8px 0 0}
+.ses-pager .btn{min-height:44px}
+.ses-pager-mid{display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center}
+.ses-pager-count{display:block;color:var(--muted);font-size:var(--fs-small)}
+@media (max-width:360px){.ses-pager{justify-content:center}.ses-pager-mid{order:-1;flex:1 0 100%}}
