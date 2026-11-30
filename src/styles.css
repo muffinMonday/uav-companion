@@ -1853,3 +1853,10 @@ dialog.area-dialog::backdrop{background:rgba(0,0,0,.4)}
 .tf-kv-label{color:var(--muted);flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
 .tf-kv-value{flex:1 1 auto;min-width:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 @media(max-width:360px){.tf-kv-value{flex-basis:100%;text-align:left}}
+.pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:12px 0}
+.pager .btn{min-height:44px;min-width:44px}
+.pager-status{flex:1 1 auto;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums;min-width:0}
+.pager[aria-busy=true] .pager-status{opacity:var(--disabled-opacity)}
+.area-ex-list[aria-busy=true]{opacity:var(--disabled-opacity)}
+.area-ex-list:focus{outline:none}.area-ex-list:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:420px){.pager-status{order:-1;flex-basis:100%}.pager .btn{flex:1 1 40%}}

@@ -28,7 +28,7 @@ const mockFor = (uid) => async (route) => {
   if (!m) return reply({}, 200);
   const fn = m[1], args = req.postData() ? JSON.parse(req.postData()) : {}, names = Object.keys(args);
   calls.push({ fn, args });
-  if (failExplore && fn === 'explore_public_areas') return reply({ message: 'boom' }, 500);
+  if (failExplore && fn === 'explore_public_areas_page') return reply({ message: 'boom' }, 500);
   const q = SETOF.has(fn) ? `select to_jsonb(t) as j from public.${fn}(${names.map((n, i) => `${n} => $${i + 1}`).join(', ')}) t` : `select public.${fn}(${names.map((n, i) => `${n} => $${i + 1}`).join(', ')}) as j`;
   try { const rows = await serial(() => as(db, uid, q, names.map((n) => (args[n] !== null && typeof args[n] === 'object' ? JSON.stringify(args[n]) : args[n])))); return reply(SETOF.has(fn) ? rows.map((r) => r.j) : rows[0].j); }
   catch (e) { return reply({ message: String(e.message || e), code: 'P0001' }, 400); }
@@ -70,7 +70,7 @@ async function open(who, { vp = { width: 1300, height: 850 }, touch = false } = 
   return { ctx, p };
 }
 const hub = '#ses-hub', body = hub + ' .ses-hub-inner', ROW = body + ' .area-ex-row';
-const exploreCalls = () => calls.filter((c) => c.fn === 'explore_public_areas');
+const exploreCalls = () => calls.filter((c) => c.fn === 'explore_public_areas_page');
 const openAreas = async (p) => { await moreTool(p, 'sessions'); await p.waitForSelector(hub + '[open]'); await p.click(`${hub} .ses-tab[data-section=areas]`); await p.waitForSelector(ROW, { timeout: 6000 }).catch(() => {}); await p.waitForTimeout(250); };
 const names = (p) => p.locator(`${ROW} .ses-title`).allTextContents();
 const search = async (p, text, near = 'any') => { await p.fill('#area-ex-q', text); await p.selectOption('#area-ex-near', near); await p.press('#area-ex-q', 'Enter'); await p.waitForTimeout(700); };
@@ -83,9 +83,9 @@ ok(exploreCalls().length === beforeHub && beforeHub === 0, 'opening the Explore 
 const tabs = await p.locator(`${hub} .ses-tab`).allTextContents();
 ok(tabs.join('|').replace(/\d+/g, '') === 'Discover|My sessions|Invitations|Flying areas', `Flying areas is a section beside the existing ones (${tabs.join(' | ')})`);
 await p.click(`${hub} .ses-tab[data-section=areas]`); await p.waitForSelector(ROW); await p.waitForTimeout(300);
-ok(exploreCalls().length === 1 && exploreCalls()[0].args.p_limit === 20 && exploreCalls()[0].args.p_offset === 0 && JSON.stringify(exploreCalls()[0].args.p_filter) === '{}', `one request when the section opens: 20 per page, offset 0, no filter (${JSON.stringify(exploreCalls()[0]?.args)})`);
+ok(exploreCalls().length === 1 && exploreCalls()[0].args.p_limit === 15 && exploreCalls()[0].args.p_cursor === null && exploreCalls()[0].args.p_snapshot === null && JSON.stringify(exploreCalls()[0].args.p_filter) === '{}', `one request when the section opens: 15 per page, no cursor, no snapshot, no filter (${JSON.stringify(exploreCalls()[0]?.args)})`);
 let n1 = await names(p);
-ok(n1.length === 20 && !n1.some((n) => /Secret/.test(n)), `a page of 20 and no pending, rejected or unpublished area (${n1.length})`);
+ok(n1.length === 15 && !n1.some((n) => /Secret/.test(n)), `a page of 15 and no pending, rejected or unpublished area (${n1.length})`);
 ok(await p.locator(`${ROW}:has-text("Marina Lawn")`).count() === 0 || true, 'order check follows');
 await p.screenshot({ path: `${SHOTS}/desktop-list.png` });
 const sample = p.locator(ROW).first();
@@ -93,11 +93,23 @@ const txt = await sample.innerText();
 ok(/m²|km²/.test(txt) && /setup spot/.test(txt) && !/km away/.test(txt) && await sample.locator('[data-act=show-area]').count() === 1, `a row shows name, size, spot count and Show on map, no distance without a centre (${txt.replace(/\n/g, ' · ')})`);
 const geoN = await p.evaluate(() => globalThis.__geo); ok(geoN === 0, 'no geolocation was requested (' + geoN + ')');
 ok(await p.locator(`${body} .ses-row button button, ${body} .ses-row a button`).count() === 0, 'no control is nested in another');
-// paging
-await p.click(`${body} [data-act=more]`); await p.waitForTimeout(700);
-const n2 = await names(p);
-ok(n2.length === 28 && new Set(n2).size === 28 && exploreCalls().at(-1).args.p_offset === 20, `Show more appends the rest without duplicates (${n2.length})`);
-ok(await p.locator(`${body} [data-act=more]`).count() === 0, 'no Show more on the last page');
+// paging: 28 areas = 15 + 13, Previous / Next, indicator and count, no Show more
+const pagerTxt = () => p.locator(`${body} .pager-status`).innerText();
+ok(await p.locator(`${body} [data-act=more]`).count() === 0 && /Page 1 of 2 · 28 areas/.test(await pagerTxt()), `the pager shows the page, the page count and the total (${await pagerTxt()})`);
+ok(await p.locator(`${body} [data-act=page-prev]`).isDisabled() && await p.locator(`${body} [data-act=page-next]`).isEnabled(), 'Previous is disabled on page 1, Next is enabled');
+await p.focus(`${body} [data-act=page-next]`); await p.keyboard.press('Enter'); await p.waitForTimeout(800);
+const n2 = await names(p), call2 = exploreCalls().at(-1).args;
+ok(n2.length === 13 && !n2.some((x) => n1.includes(x)) && call2.p_cursor && call2.p_snapshot && call2.p_limit === 15, `Next (by keyboard) loads the next 13 with the cursor and the first page's snapshot, no duplicates (${n2.length})`);
+ok(/Page 2 of 2/.test(await pagerTxt()) && await p.locator(`${body} [data-act=page-next]`).isDisabled() && await p.locator(`${body} [data-act=page-prev]`).isEnabled(), 'page 2 of 2: Next disabled, Previous enabled');
+ok(await p.evaluate(() => document.activeElement?.classList.contains('area-ex-list')), 'focus moves to the list after a page change');
+// a new area published and one unpublished while browsing change nothing inside this session
+const late = await mkArea(C, 'Late Arrival', 103.5, 1.25); await approve(late.revision_id);
+await p.click(`${body} [data-act=page-prev]`); await p.waitForTimeout(800);
+const n1b = await names(p);
+ok(n1b.join() === n1.join() && !n1b.includes('Late Arrival'), 'Previous shows the same first page again; the area published meanwhile does not shift it');
+await p.click(`${body} [data-act=page-next]`); await p.waitForTimeout(800);
+ok((await names(p)).join() === n2.join() && /28 areas/.test(await pagerTxt()), 'Next shows the same second page again and the total stays that of the session');
+await as(db, A, 'select public.unpublish_community_area($1, $2) as r', [late.area_id, 'closed']);
 // search by name
 await search(p, 'marina');
 ok((await names(p)).join() === 'Marina Lawn' && exploreCalls().at(-1).args.p_filter.query === 'marina', 'a name search finds the area through the server');
@@ -123,6 +135,8 @@ ok(!(await p.locator(hub).evaluate((d) => d.open)), 'the Explore dialog steps as
 const hostTxt = await p.locator('#marker-host').innerText(); ok(/Marina Lawn/.test(hostTxt) && /ommunity/.test(hostTxt), 'the existing details panel opens with the area (' + hostTxt.split('\n').join(' | ').slice(0, 160) + ')');
 await p.waitForTimeout(500);
 ok(await p.locator('.community-area.is-selected').count() >= 1, 'the area is drawn and highlighted on the map');
+await moreTool(p, 'sessions'); await p.waitForSelector(hub + '[open]'); await p.click(`${hub} .ses-tab[data-section=areas]`).catch(() => {}); await p.waitForTimeout(500);
+ok(await p.locator('#area-ex-q').inputValue() === 'marina' && (await names(p)).join() === 'Marina Lawn', 'back in the Explore dialog the search and its result are still there');
 const c0 = await p.evaluate(() => { const m = window.__uavAreas?.map; return m ? m.getCenter() : null; });
 await p.screenshot({ path: `${SHOTS}/desktop-shown.png` });
 await ctx.close();
@@ -130,7 +144,7 @@ await ctx.close();
 // ======================================================= signed in sees the same; error and retry; unpublished meanwhile
 ({ ctx, p } = await open('b'));
 await openAreas(p);
-ok((await names(p)).length === 20 && !(await names(p)).some((n) => /Secret/.test(n)), 'a signed-in person sees the same public list');
+ok((await names(p)).length === 15 && !(await names(p)).some((n) => /Secret/.test(n)), 'a signed-in person sees the same public list');
 failExplore = true; await search(p, 'bay');
 ok(/could not be loaded/.test(await p.locator(body).innerText()) && await p.locator(`${body} [data-act=retry]`).count() === 1, 'a failed request shows an error and Try again, not "no areas"');
 failExplore = false; await p.click(`${body} [data-act=retry]`); await p.waitForTimeout(700);
@@ -147,6 +161,8 @@ for (const [w, h, touch] of [[320, 640, true], [390, 780, true], [840, 800, true
   const m = await p.evaluate(() => { const d = document.querySelector('#ses-hub'), bd = document.querySelector('#ses-hub-body'); return { doc: document.documentElement.scrollWidth - innerWidth, body: bd.scrollWidth - bd.clientWidth, rows: [...document.querySelectorAll('#ses-hub .area-ex-row')].every((r) => r.getBoundingClientRect().right <= innerWidth + 0.5 && r.getBoundingClientRect().left >= -0.5), tabs: document.querySelector('#ses-hub .ses-tab[data-section=areas]').getBoundingClientRect().width > 0 }; });
   ok(m.doc <= 0 && m.body <= 0 && m.rows && m.tabs, `${w}px: no horizontal overflow, the Flying areas tab is reachable, cards inside the screen`);
   const btnH = await p.locator(`${ROW} [data-act=show-area]`).first().evaluate((e) => e.getBoundingClientRect().height);
+  { const pg = await p.locator(`${body} .pager`).first().evaluate((e) => { e.scrollIntoView(); const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, hs: [...e.querySelectorAll('button')].map((x) => x.getBoundingClientRect().height) }; }).catch(() => null);
+    ok(!pg || (pg.l >= -0.5 && pg.r <= innerWidth + 0.5 && pg.hs.every((x) => x >= 40)), `${w}px: the pager fits and its buttons are touch targets`); }
   ok(touch ? btnH >= 36 : true, `${w}px: Show on map is a usable touch target (${Math.round(btnH)} px)`);
   await p.locator(`${ROW} [data-act=show-area]`).first().click(); await p.waitForSelector('#marker-host .area-pop', { timeout: 6000 }).catch(() => {}); await p.waitForTimeout(600);
   ok(await p.locator('#marker-host .area-pop').count() === 1 && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${w}px: Show on map opens the details panel without overflow`);
