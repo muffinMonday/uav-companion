@@ -58,6 +58,21 @@ export const OWNER_APPROVED = Object.freeze([
     externalStopValue: 1000,
     poweredStopValidated: true,
   }),
+  Object.freeze({
+    variant: 'BTFL',
+    firmware: '4.5.2',
+    api: '1.46',
+    targetName: 'AT32F435G',
+    boardId: 'A435',
+    motorProtocol: 'DSHOT600',
+    approvedBy: 'muffinMonday',
+    approvedOn: '2026-11-30',
+    stopValidatedBy: 'muffinMonday',
+    stopValidatedOn: '2026-11-30',
+    stopValidationTraceSha256: '081cdb0f69c70b9a46d233a51446dfe559d1846815997035b832bee6144a2c23',
+    externalStopValue: 1000,
+    poweredStopValidated: true,
+  }),
 ]);
 
 // For the mock transport only (synthetic aircraft of src/preflight/mock-fc.js and src/benchtest/mock-bench-fc.js).

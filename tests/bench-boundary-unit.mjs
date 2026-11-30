@@ -129,7 +129,7 @@ const mkBoundary = (authorize = permissive, tOpts = {}) => {
 
 // ---------- allowlist
 {
-  assert.equal(OWNER_APPROVED.length, 1, 'exactly the one owner-approved real combination (2026-11-17)');
+  assert.equal(OWNER_APPROVED.length, 2, 'exactly the two owner-approved real combinations (2026-11-17, 2026-11-30)');
   assert.equal(validateEntry(OWNER_APPROVED[0]), null, 'the approved entry is valid');
   assert.ok(Object.isFrozen(OWNER_APPROVED) && Object.isFrozen(SYNTHETIC_ALLOWLIST));
   const id = { variant: 'BTFL', firmware: '2025.12.5', api: '1.47', targetName: 'SYNTH', boardId: 'SYN1', escFamily: 'Bluejay', escModel: 'synthetic', motorProtocol: 'DSHOT600' };

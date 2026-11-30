@@ -133,9 +133,9 @@ assert.ok(!/localStorage|sessionStorage|cookie|location\.|URLSearchParams/.test(
 pass('the Phase 3 flag defaults off; the override is an explicit in-memory call; nothing is stored or read from the URL');
 
 // 8. the allowlist: exactly one owner-approved real combination; the synthetic fixture stays mock-only
-assert.equal(OWNER_APPROVED.length, 1);
+assert.equal(OWNER_APPROVED.length, 2); // 2025.12.5 STM32F722 (2026-11-17) and 4.5.2 AT32F435G (2026-11-30)
 assert.ok(SYNTHETIC_ALLOWLIST.every((e) => e.synthetic === true && e.targetName === 'SYNTH'));
-pass('exactly one real FC/ESC combination is owner-approved; the synthetic fixture stays mock-only');
+pass('exactly two real FC/ESC combinations are owner-approved; the synthetic fixture stays mock-only');
 
 // 9. wording: no safety claim, no health verdict, in strings of the bench code or page
 const CLAIM = /safe to fly|airworth|certified|fault[- ]free|guarantee/i;
