@@ -12,7 +12,7 @@ export const RELEASE_BROWSER = [
   'layers', 'theme', 'map-attribution', 'popup-theme',             // basemaps, CARTO dark source and fallback, credits, theming
   'zones-lifecycle', 'my-enr51', 'vn-enr51', 'maprotate',          // airspace layers and point-check, rotation (these report "data absent" where public/data is not built)
   'priv', 'aircraft-diag-privacy', 'storage', 'google-signin',     // privacy and storage promises, authentication
-  'cloud', 'progression', 'sessions', 'trips', 'marker-host',      // signed-in account, XP, flight sessions, trips and shared data, marker window
+  'cloud', 'progression', 'steam-xp-ui', 'sessions', 'trips', 'marker-host', // signed-in account, XP (history dialog, Steam card), flight sessions, trips and shared data, marker window
   'toolbar', 'shell-nav', 'dashboard', 'search', 'gestures',       // navigation shell, dashboard, search, touch gestures
   'preflight-lab', 'motor-diagnostics-ui',                         // preflight and motor diagnostics workspaces (safety logic itself is in the unit suites)
 ];
