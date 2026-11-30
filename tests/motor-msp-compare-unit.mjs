@@ -63,8 +63,8 @@ assert.equal(compare([mk('a', 'x'), mk('b', 'x')]).length, 0);
 assert.equal(compare([mk('a', 'x'), mk('b', 'y')]).length, 1);
 pass('compare reports a layout difference only when expressions differ');
 
-assert.deepEqual([...TAGS], ['4.3.2', '4.4.3', '4.5.5', '2025.12.5', '2026.6.2']);
-pass('the compared tags are the three candidates plus the two unsupported references');
+assert.deepEqual([...TAGS], ['4.3.2', '4.4.3', '4.5.0', '4.5.1', '4.5.2', '4.5.3', '4.5.4', '4.5.5', '2025.12.5', '2026.6.2']);
+pass('the compared tags are the eight candidates plus the two unsupported references');
 
 // ---- optional: the real sources
 const cache = process.env.MOTOR_COMPARE_CACHE;

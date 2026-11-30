@@ -5,7 +5,7 @@ import { evaluateReadiness } from '../src/preflight/readiness.js';
 import { viewState, STATUS_LABEL, OVERALL_TEXT } from '../src/preflight/readiness-ui.js';
 import { ReadOnlySession } from '../src/preflight/session.js';
 import { mockFcTransport, defaultFc } from '../src/preflight/mock-fc.js';
-import { BLACKBOX_MODE_TOKENS, lookupVersion, parseBlackboxModeToken } from '../src/preflight/versions.js';
+import { BLACKBOX_MODE_TOKENS, VERSION_TABLE, lookupVersion, parseBlackboxModeToken } from '../src/preflight/versions.js';
 
 const pass = (t) => console.log('PASS  ' + t);
 const OK_ATT = { armSwitchOff: true, throttleMin: true, blackboxMode: 'MOTOR_TEST', batteryDisconnected: true };
@@ -37,15 +37,28 @@ const bbWith = (mask, extra = {}) => ({ ...defaultFc().blackbox, mask, ...extra 
 {
   assert.equal(g(await run({ firmware: '4.3.2', api: '1.44', blackbox: bbWith(0, { maskPresent: false }) }), 'firmware').status, 'fail');
   assert.equal(g(await run({ firmware: '4.4.3', api: '1.45' }), 'firmware').status, 'fail');
-  assert.equal(g(await run({ firmware: '4.5.4', api: '1.46' }), 'firmware').status, 'fail');
+  for (const fw of ['4.5.6', '4.5.10', '4.6.0', '4.5.7']) assert.equal(g(await run({ firmware: fw, api: '1.46' }), 'firmware').status, 'fail', `unlisted ${fw}`);
+  for (const fw of ['4.5.0', '4.5.1', '4.5.2', '4.5.3', '4.5.4', '4.5.5']) for (const api of ['1.45', '1.47', '1.48', '1.4', '']) assert.equal(g(await run({ firmware: fw, api }), 'firmware').status, 'fail', `${fw} with wrong API ${api}`);
   assert.equal(g(await run({ firmware: '2025.12.5', api: '1.46' }), 'firmware').status, 'fail', 'right version, wrong API: exact pair required');
   assert.equal(g(await run({ firmware: '2026.6.2', api: '1.49' }), 'firmware').status, 'fail');
   assert.equal(g(await run({ variant: 'INAV' }), 'firmware').status, 'fail');
   assert.equal(g(await run({ silent: ['MSP_FC_VERSION'] }), 'firmware').status, 'unknown');
-  for (const [fw, api] of [['4.5.5', '1.46'], ['2025.12.5', '1.47'], ['2026.6.2', '1.48']]) assert.equal(g(await run({ firmware: fw, api }), 'firmware').status, 'warn');
+  for (const [fw, api] of [['4.5.0', '1.46'], ['4.5.1', '1.46'], ['4.5.2', '1.46'], ['4.5.3', '1.46'], ['4.5.4', '1.46'], ['4.5.5', '1.46'], ['2025.12.5', '1.47'], ['2026.6.2', '1.48']]) assert.equal(g(await run({ firmware: fw, api }), 'firmware').status, 'warn');
   pass('only exact candidate version and API pairs warn; other 4.5.x, wrong API, master, 4.3/4.4, another firmware and unreadable versions block or stay unknown');
   assert.equal(lookupVersion('2026.6.2', '1.48').status, 'candidate');
   assert.ok(!['4.5.5', '2025.12.5', '2026.6.2'].some((v) => lookupVersion(v, { '4.5.5': '1.46', '2025.12.5': '1.47', '2026.6.2': '1.48' }[v]).status === 'supported'));
+  const exact = [['4.5.0', '1.46'], ['4.5.1', '1.46'], ['4.5.2', '1.46'], ['4.5.3', '1.46'], ['4.5.4', '1.46'], ['4.5.5', '1.46'], ['2025.12.5', '1.47'], ['2026.6.2', '1.48']];
+  for (const [fw, api] of exact) { const r = lookupVersion(fw, api); assert.equal(r.status, 'candidate', fw); assert.equal(r.hasGyroUnfilt, true, fw); }
+  for (const fw of ['4.5.0', '4.5.1', '4.5.2', '4.5.3', '4.5.4', '4.5.5']) assert.deepEqual({ ...lookupVersion(fw, '1.46').maskBits }, { GYRO: 7, MOTOR: 10, RPM: 12, GYROUNFILT: 13 }, `${fw} mask bits`);
+  assert.deepEqual({ ...lookupVersion('2025.12.5', '1.47').maskBits }, { GYRO: 7, MOTOR: 11, RPM: 13, GYROUNFILT: 14 }, '2025.12.5 unchanged');
+  assert.deepEqual({ ...lookupVersion('2026.6.2', '1.48').maskBits }, { GYRO: 7, MOTOR: 11, RPM: 13, GYROUNFILT: 14 }, '2026.6.2 unchanged');
+  assert.equal(lookupVersion('4.4.3', '1.45').status, 'unsupported');
+  assert.equal(lookupVersion('4.3.2', '1.44').status, 'unsupported');
+  assert.equal(lookupVersion('4.5.6', '1.46').status, 'unsupported');
+  assert.equal(lookupVersion('4.5.4', '1.47').status, 'unsupported');
+  assert.equal(VERSION_TABLE.filter((r) => r.status !== 'unsupported').length, exact.length, 'candidate rows are exactly the listed pairs');
+  assert.ok(VERSION_TABLE.every((r) => r.status !== 'supported'));
+  pass('4.5.0 to 4.5.5 with API 1.46 are exact candidates sharing one mask table; wrong API, unlisted versions and 4.4.3 stay unsupported; 2025.12.5 and 2026.6.2 unchanged');
   pass('no firmware row is marked supported');
 }
 
@@ -106,7 +119,7 @@ const bbWith = (mask, extra = {}) => ({ ...defaultFc().blackbox, mask, ...extra 
   for (const bit of [8, 9, 10, 12, 15, 0, 3]) assert.equal(g(await run({ blackbox: bbWith(1 << bit) }), 'bb-fields').status, 'warn', `2025.12.5 bit ${bit}`);
   // 4.5.5: GYRO 7, MOTOR 10, RPM 12, GYROUNFILT 13 (different from 2025.12.5)
   const f455 = { firmware: '4.5.5', api: '1.46' };
-  for (const [name, bit] of [['GYRO', 7], ['MOTOR', 10], ['RPM', 12], ['GYROUNFILT', 13]]) assert.equal(g(await run({ ...f455, blackbox: bbWith(1 << bit) }), 'bb-fields').status, 'fail', `4.5.5 ${name}`);
+  for (const fw of ['4.5.0', '4.5.1', '4.5.2', '4.5.3', '4.5.4', '4.5.5']) for (const [name, bit] of [['GYRO', 7], ['MOTOR', 10], ['RPM', 12], ['GYROUNFILT', 13]]) assert.equal(g(await run({ firmware: fw, api: '1.46', blackbox: bbWith(1 << bit) }), 'bb-fields').status, 'fail', `${fw} ${name}`);
   assert.equal(g(await run({ ...f455, blackbox: bbWith(1 << 14) }), 'bb-fields').status, 'warn', '4.5.5 bit 14 is not a tracked group');
   assert.equal(g(await run({ ...f455, blackbox: bbWith(1 << 11) }), 'bb-fields').status, 'warn', '4.5.5 bit 11 is GPS, not MOTOR');
   assert.equal(g(await run({ blackbox: bbWith(1 << 12) }), 'bb-fields').status, 'warn', '2025.12.5 bit 12 is GPS, not RPM');

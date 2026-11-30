@@ -3,7 +3,7 @@
 // candidates need the five-aircraft inventory and a supervised hardware check first.
 //
 // Field-mask bit positions come from scripts/motor-msp-compare.mjs (docs/MOTOR_DIAGNOSTICS_MSP_COMPARISON.md),
-// read from each tag's source, NOT from hardware. They differ between tags (4.5.5 vs 2025.12.5 and later),
+// read from each tag's source, NOT from hardware. They differ between tags (4.5.x vs 2025.12.5 and later),
 // so the readiness code must always look them up by version and never use one fixed number.
 export const STATUS = Object.freeze({ SUPPORTED: 'supported', CANDIDATE: 'candidate', UNSUPPORTED: 'unsupported' });
 
@@ -13,12 +13,14 @@ const row = (fw, api, status, gyroUnfiltBit, bits, note) => Object.freeze({ firm
 export const VERSION_TABLE = Object.freeze([
   row('4.3.2', '1.44', STATUS.UNSUPPORTED, null, null, 'No fields_disabled_mask in MSP_BLACKBOX_CONFIG; no gyroUnfilt field (needs GYRO_SCALED debug).'),
   row('4.4.3', '1.45', STATUS.UNSUPPORTED, null, null, 'Mask present; no gyroUnfilt field (needs GYRO_SCALED debug).'),
-  row('4.5.5', '1.46', STATUS.CANDIDATE, 13, { GYRO: 7, MOTOR: 10, RPM: 12, GYROUNFILT: 13 }, 'Candidate only; hardware pending.'),
+  // 4.5.0 to 4.5.5: msp_protocol.h, blackbox.c, blackbox.h and blackbox_fielddefs.h are byte-identical across the six tags and the
+  // MSP_SET_MOTOR case is identical (docs/MOTOR_DIAGNOSTICS_MSP_COMPARISON.md), so one mask table is shared. Exact pairs only.
+  ...['4.5.0', '4.5.1', '4.5.2', '4.5.3', '4.5.4', '4.5.5'].map((fw) => row(fw, '1.46', STATUS.CANDIDATE, 13, { GYRO: 7, MOTOR: 10, RPM: 12, GYROUNFILT: 13 }, 'Candidate only; hardware pending.')),
   row('2025.12.5', '1.47', STATUS.CANDIDATE, 14, { GYRO: 7, MOTOR: 11, RPM: 13, GYROUNFILT: 14 }, 'Candidate only; hardware pending.'),
   row('2026.6.2', '1.48', STATUS.CANDIDATE, 14, { GYRO: 7, MOTOR: 11, RPM: 13, GYROUNFILT: 14 }, 'Candidate only; hardware pending.'),
 ]);
 
-// Look up by exact pair. Anything else (other 4.5.x, pre-release, master, unknown API) is unsupported: fail closed.
+// Look up by exact pair. Anything else (any 4.5.x not listed, pre-release, master, unknown API) is unsupported: fail closed.
 export function lookupVersion(firmware, api) {
   const r = VERSION_TABLE.find((x) => x.firmware === firmware && x.api === api);
   if (r) return r;

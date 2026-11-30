@@ -1,3 +1,6 @@
+## 2026-11-30 - Motor diagnostics: Betaflight 4.5.0 to 4.5.4 added as candidates
+- Exact pairs 4.5.0, 4.5.1, 4.5.2, 4.5.3, 4.5.4 with API 1.46 join 4.5.5 (and 2025.12.5, 2026.6.2) in `src/preflight/versions.js`, all CANDIDATE, none supported. Source comparison (`scripts/motor-msp-compare.mjs`, report `MOTOR_DIAGNOSTICS_MSP_COMPARISON.md`): `msp_protocol.h`, `blackbox.c`, `blackbox.h` and `blackbox_fielddefs.h` are byte-identical across 4.5.0 to 4.5.5, the `MSP_SET_MOTOR` case is identical, and every extracted fact equals 4.5.5 (mask bits GYRO 7, MOTOR 10, RPM 12, GYROUNFILT 13; gyroUnfilt present; MOTOR_TEST present; DShot 5, 6, 7). Matching stays exact: other 4.5.x, wrong API, 4.4.3 and unknown versions fail closed. No hardware validation.
+
 ## 2026-11-30 - UX polish and pagination (unreleased)
 - Trip Funds paging and summary spacing, My sessions sections/status chips/paging, Flying areas paging, XP history context and dialog sizing, Steam hours by simulator and help view. Four additive migrations (`20261201100000` to `20261201130000`), see CURRENT_STATUS.
 

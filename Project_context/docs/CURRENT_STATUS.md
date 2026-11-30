@@ -1,9 +1,17 @@
+## Latest: motor diagnostics, Betaflight 4.5.0 to 4.5.4 candidates (2026-11-30; owner-instructed commit, push, deploy:live)
+- Exact pairs 4.5.0 to 4.5.4 with API 1.46 added next to 4.5.5, all CANDIDATE, none SUPPORTED, no hardware validation. Source comparison showed protocol, blackbox and field-definition files byte-identical to 4.5.5 and every extracted fact equal (mask bits 7/10/12/13, gyroUnfilt, MOTOR_TEST, MSP_SET_MOTOR case, DShot 5/6/7), so one mask table is shared. Matching is still exact; other 4.5.x, wrong API, 4.4.3 and unknown versions fail closed. Report: `docs/MOTOR_DIAGNOSTICS_MSP_COMPARISON.md`.
+- Verified: focused motor/preflight/bench suites 17/17 (with the real-source check against the downloaded tags), `test:unit` all pass, `test:release` all pass (438 s), `deploy:check` passed. Deploy result is recorded in the next entry once done.
+
 ## Latest: UX polish and pagination (2026-11-30; NOT deployed, 4 migrations NOT applied)
 - Trip Funds Ledger/Requests/member ledgers paged 30 (keyset), trip-panel label/value spacing fixed (`.tf-kv`, main CSS); My sessions in four sections (Upcoming, Awaiting closure, Closed, Cancelled collapsed) 15 per page with status chips; Flying areas discovery 15 per page with snapshot cursor; XP history dialog 75% height with source context; Steam card 'Hours by simulator' and '?' help view.
 - Additive migrations, apply in this order before the frontend: `20261201100000_sessions_my_page`, `20261201110000_trip_funds_pagination`, `20261201120000_xp_history_context`, `20261201130000_community_area_explorer_cursor`. Details, tests, deviations: `docs/notes/ux-polish-{sessions,tripfunds,areas,xp-steam}.md`.
 - Verified here: `npm run test:unit` all pass except 7 region-data suites (baseline, missing `public/data`); forks' browser suites pass except the baseline 'zone data did not load' check; `vite build` ok with and without `VITE_TRIP_FUNDS`. Not run: full `npm test`, `steam`/`progression`/`areas-explorer` browser suites (need Supabase env). No hosted DB or live-site check.
 
-## Latest: notifications and Activity bell unread dot (2026-11-30; migration APPLIED to production, frontend deployed)
+## Latest: sessions, Trip Funds, Flying areas and XP history paging DEPLOYED (2026-11-30; owner-approved migrations and deploy:live)
+- Pulled `main` to `ea13caa`. Migrations `20261201100000` to `20261201130000` applied to production with `db push --remote --skip-vault --yes` (dry run listed exactly those four; follow-up dry run up to date). Then `npm run deploy:live` with nothing typed in front: check-dist ok, preflight 33 regions, 0 added, 0 removed; `Published`.
+- Verified: `index.html` SHA-256 equals `dist/index.html` and the live page references `main-nUbJjGrx.js`, which is the bundle in `dist/`. Not run: signed-in click-through on production.
+
+## Earlier: notifications and Activity bell unread dot (2026-11-30; migration APPLIED to production, frontend deployed)
 - Owner approved a new notification backend (none existed) and the work. Migration `20261130120000_notifications.sql`, `src/notifications.js`, bell dot in `src/shell/nav.js`, inbox rows in `src/shell/activity.js`, Trip Funds hooks in the four request functions. Record and tests: Trip Funds backlog section 16. Unit 137/137; browser shell, friends, party, tripfunds pass.
 - Frontend deployed (gh-pages `5acc08ad9ceb`, bundle `main-rL49nZXV.js`). Migration applied with `db push --remote --skip-vault --yes` on the owner's instruction after a dry run that listed only it; follow-up dry run up to date; anonymous calls refused (401). Live signed-in notification flow not yet confirmed.
 

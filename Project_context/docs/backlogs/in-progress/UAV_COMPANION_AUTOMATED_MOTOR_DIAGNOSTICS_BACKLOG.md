@@ -598,26 +598,26 @@ Constraints: read-only messages only; no CLI; no write; no reflashing; the expor
 
 ## 19. Firmware support table [DEC]
 
-The allowlist is by exact tested firmware version and API pair, not a range. Rows are candidates until source verification, the five-aircraft inventory and a supervised hardware check on at least one FC family. Candidate versions are 4.5.5, 2025.12.5 and 2026.6.2; none is "supported" yet.
+The allowlist is by exact tested firmware version and API pair, not a range. Rows are candidates until source verification, the five-aircraft inventory and a supervised hardware check on at least one FC family. Candidate versions are 4.5.0, 4.5.1, 4.5.2, 4.5.3, 4.5.4, 4.5.5 (each with API 1.46), 2025.12.5 and 2026.6.2; none is "supported" yet. 4.5.0 to 4.5.4 were added 2026-11-30 after the source comparison showed the protocol, blackbox and field-definition files byte-identical to 4.5.5 (no hardware check).
 
-**Source-verified** (read in code from tags `4.3.2`, `4.4.3`, `4.5.5`, `2025.12.5`, `2026.6.2`, master `09b90997`; not run on hardware):
+**Source-verified** (read in code from tags `4.3.2`, `4.4.3`, `4.5.0` to `4.5.5`, `2025.12.5`, `2026.6.2`, master `09b90997`; not run on hardware):
 
 | Firmware | API (F17) | `MOTOR_TEST` logging (F5, F6) | CLI `blackbox_mode` (F6) | `fields_disabled_mask` in `MSP_BLACKBOX_CONFIG` (F7) | Dedicated `gyroUnfilt` (F8) | Initial status |
 | --- | --- | --- | --- | --- | --- | --- |
 | 4.3.2 (4.3.x) | 1.44 | present | not checked | no (12-byte reply) | no (needs `GYRO_SCALED` debug) | Unsupported |
 | 4.4.3 (4.4.x) | 1.45 | present | yes | yes (13-byte reply) | no (needs `GYRO_SCALED` debug) | Unsupported initially |
-| 4.5.5 | 1.46 | present | yes | yes | yes | **Candidate**, hardware pending |
+| 4.5.0, 4.5.1, 4.5.2, 4.5.3, 4.5.4, 4.5.5 | 1.46 | present | yes | yes | yes | **Candidate**, hardware pending (each exact version with API 1.46) |
 | 2025.12.5 | 1.47 | present | yes | yes | yes | **Candidate**, hardware pending |
 | 2026.6.2 | 1.48 | present | yes | yes | yes | **Candidate**, hardware pending |
 | master / pre-release / RC | 1.49 | | | | | Unsupported |
-| other 4.5.x | | | | | | Unsupported until each tag is checked |
+| any 4.5.x not listed above (for example 4.5.6) | | | | | | Unsupported until that tag is checked |
 
 **Phase 1 comparison result (2026-11-16, source only; produced by `scripts/motor-msp-compare.mjs`, [full report](../../MOTOR_DIAGNOSTICS_MSP_COMPARISON.md)):**
 
-- `fields_disabled_mask` bit positions differ per tag. `GYRO` is 7 in all; `MOTOR` 10 (4.3.2 to 4.5.5) and 11 (2025.12.5, 2026.6.2); `RPM` 12 (4.5.5) and 13; `GYROUNFILT` 13 (4.5.5) and 14. The Phase 0 reading (11, 13, 14) holds only from 2025.12.5. The mask is tested as `mask & (1 << field)` in every tag (a set bit disables the group). Readiness uses the per-tag table in `src/preflight/versions.js`.
+- `fields_disabled_mask` bit positions differ per tag. `GYRO` is 7 in all; `MOTOR` 10 (4.3.2 to 4.5.5, every 4.5.x identical) and 11 (2025.12.5, 2026.6.2); `RPM` 12 (4.5.5) and 13; `GYROUNFILT` 13 (4.5.5) and 14. The Phase 0 reading (11, 13, 14) holds only from 2025.12.5. The mask is tested as `mask & (1 << field)` in every tag (a set bit disables the group). Readiness uses the per-tag table in `src/preflight/versions.js`.
 - `MSP_FC_VERSION` changes meaning at API 1.47: year minus 2000, month, patch, then a version string. Earlier tags send major, minor, patch.
 - `MSP_MOTOR_CONFIG` is 10 bytes in all tags; from 2025.12.5 the first field (`minthrottle`) is sent as 0. `MSP_ADVANCED_CONFIG` is 20 bytes in all tags with the same offsets for protocol (3) and debug mode (18); some fields are renamed or zeroed from 2025.12.5. `MSP_ANALOG` (9 bytes) and `MSP_MOTOR_TELEMETRY` (1 + 13 per motor) are identical in all five tags. `MSP_BLACKBOX_CONFIG` is 7 bytes in 4.3.2 and 11 bytes from 4.4.3.
-- DShot values of the motor protocol (5, 6, 7 for 150, 300, 600) are identical in all tags. The CLI tokens are `"NORMAL", "MOTOR_TEST", "ALWAYS"` in all tags. `MOTOR_TEST` logging exists in all tags; a dedicated `gyroUnfilt` field exists from 4.5.5.
+- DShot values of the motor protocol (5, 6, 7 for 150, 300, 600) are identical in all tags. The CLI tokens are `"NORMAL", "MOTOR_TEST", "ALWAYS"` in all tags. `MOTOR_TEST` logging exists in all tags; a dedicated `gyroUnfilt` field exists from 4.5.0.
 
 **Still unresolved or hardware-dependent (never assume):**
 
