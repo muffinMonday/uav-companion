@@ -34,7 +34,7 @@
 ## 0.1 Owner decisions 2026-11-17: automatic ESC identification and the workspace redesign [DEC]
 - **4-way identification is a default powered step** (after the powered-zero check, before any nonzero output): read-only, through Betaflight's 4-way interface, original implementation in `src/fourway/`. Design, protocol evidence, prohibited commands, supported families, restoration proof and hazards: `docs/MOTOR_DIAGNOSTICS_FOURWAY_IDENTIFICATION.md`.
 - **Failure policy:** identification unavailable with ordinary MSP proven restored = prominent warning plus explicit acknowledgement, the test may continue if every other gate passes, and the result records it. 4-way exit or MSP restoration not proven = blocking safety fault ("Disconnect the flight battery now.", marker kept, fresh connection required).
-- **Manual ESC family selector and model/version input are removed** (UI, state, validation, stored records). The allowlist matches the flight controller identity and protocol only; the old ESC text survives as informational `referenceEscFamily` and `referenceEscNote`. A reported firmware target or layout is not necessarily the retail model.
+- **Manual ESC family selector and model/version input are removed** (UI, state, validation, stored records). The allowlist matched the flight controller identity and protocol only (superseded 2026-11-30: it now matches the firmware and API pair only); the old ESC text survives as informational `referenceEscFamily` and `referenceEscNote`. A reported firmware target or layout is not necessarily the retail model.
 - **Workflow is nine steps:** connect, readiness, safety checklist, battery and zero check, ESC identification, restore and re-check, motor tests, stop check, result.
 - **UI:** the workspace and the engineering lab mount the same components, built from the main app's own stylesheet and tokens (`src/styles.css`, `src/preflight/ui-parts.js`); no diagnostics theme.
 - **Status:** implemented and synthetic-tested, **not enabled for real hardware**: by source reading Betaflight 2025.12.5 leaves the motor outputs off after 4-way exit, so the restoration proof would fail closed. Build switch `VITE_BENCH_FOURWAY` (default off; `synthetic` enables it for the simulated flight controller only). Owner to run one supervised check before it is enabled (identification doc, section 2). Blackbox stays deferred.
@@ -128,7 +128,7 @@ The feature must identify repeatable anomalies, explain the supporting evidence,
 Before exposing active controls, the app must verify (sources and versions in sections 19 and 20):
 
 - a supported desktop or Android transport is available and permission was granted by a user gesture;
-- the connected device identifies as `BTFL` with an exact firmware version and MSP API pair on the allowlist (section 19); anything else fails closed;
+- the connected device identifies as `BTFL` with an exact firmware version and MSP API pair on the approved-firmware list (section 19; not board-keyed since 2026-11-30); anything else fails closed;
 - the mixer has exactly four motors;
 - the motor protocol is DShot with working bidirectional RPM telemetry (the flag is a hint; working RPM is proven by live RPM);
 - 3D/reversible mode is off;
@@ -598,7 +598,7 @@ Constraints: read-only messages only; no CLI; no write; no reflashing; the expor
 
 ## 19. Firmware support table [DEC]
 
-The allowlist is by exact tested firmware version and API pair, not a range. Rows are candidates until source verification, the five-aircraft inventory and a supervised hardware check on at least one FC family. Candidate versions are 4.5.0, 4.5.1, 4.5.2, 4.5.3, 4.5.4, 4.5.5 (each with API 1.46), 2025.12.5 and 2026.6.2; none is "supported" yet. 4.5.0 to 4.5.4 were added 2026-11-30 after the source comparison showed the protocol, blackbox and field-definition files byte-identical to 4.5.5 (no hardware check).
+The version table is by exact firmware version and API pair, not a range. **Authorization for motor tests (2026-11-30, owner) is a separate reviewed list of exact source-verified pairs, not a per-board allowlist** (`APPROVED_FIRMWARE` in `src/benchtest/allowlist.js`; rules in `docs/MOTOR_DIAGNOSTICS_MSP_COMPARISON.md` section 8): 4.5.0 to 4.5.5 (API 1.46) and 2025.12.5 (API 1.47) are approved; 2026.6.2 stays a table candidate and is not approved. The board and target are recorded but never matched; each session still needs every readiness gate, interlock and the powered-zero verification. Older wording below: rows were candidates until source verification, the five-aircraft inventory and a supervised hardware check on at least one FC family. Candidate versions are 4.5.0, 4.5.1, 4.5.2, 4.5.3, 4.5.4, 4.5.5 (each with API 1.46), 2025.12.5 and 2026.6.2; none is "supported" yet. 4.5.0 to 4.5.4 were added 2026-11-30 after the source comparison showed the protocol, blackbox and field-definition files byte-identical to 4.5.5 (no hardware check).
 
 **Source-verified** (read in code from tags `4.3.2`, `4.4.3`, `4.5.0` to `4.5.5`, `2025.12.5`, `2026.6.2`, master `09b90997`; not run on hardware):
 

@@ -8,7 +8,7 @@ import { sanitizeEscObservation } from '../fourway/scan-result.js';
 import { sanitizeElectronics } from './electronics.js';
 import { sanitizeCombined } from './combined.js';
 
-// The identity used by the allowlist, and nothing else. The aircraft-profile integration is not mature, so this FC/ESC
+// The aircraft identity recorded with a result (board included; it is history, not an authorization key). Nothing else. The aircraft-profile integration is not mature, so this FC/ESC
 // identity is the temporary association (a clean adapter point: replace `association` here, nothing else changes).
 export function identityForRecord(identity) {
   const i = identity || {};
@@ -16,7 +16,8 @@ export function identityForRecord(identity) {
   // fcFingerprint is a derived, non-reversible 12-hex digest (fingerprint.js); the raw UID never reaches a record. The ESC is
   // not part of the identity any more: scanned ESC metadata is stored separately as observation (escObservation).
   const fp = typeof i.fcFingerprint === 'string' && /^[0-9a-f]{12}$/.test(i.fcFingerprint) ? i.fcFingerprint : null;
-  return { variant: pick('variant'), firmware: pick('firmware'), api: pick('api'), targetName: pick('targetName'), boardId: pick('boardId'), motorProtocol: pick('motorProtocol'), fcFingerprint: fp };
+  // buildDate, buildTime and gitRevision are recorded for evidence only; they are not part of the association key below and never authorize anything.
+  return { variant: pick('variant'), firmware: pick('firmware'), api: pick('api'), targetName: pick('targetName'), boardId: pick('boardId'), motorProtocol: pick('motorProtocol'), buildDate: pick('buildDate', 11), buildTime: pick('buildTime', 8), gitRevision: pick('gitRevision', 7), fcFingerprint: fp };
 }
 export function associationOf(identity) {
   const i = identityForRecord(identity);

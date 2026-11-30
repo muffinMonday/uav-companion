@@ -28,7 +28,7 @@ const DSHOT_WHY = Object.freeze({
 
 // Phase 3 readiness policy over a Phase 2 report (src/preflight/readiness.js).
 // The Phase 2 gates are the evidence. Policy: no gate may be 'fail' or 'unknown'. 'warn' (candidate firmware, attested items,
-// flag-only bidirectional DShot) is acceptable ONLY because the allowlist match and the live checks later in the flow
+// flag-only bidirectional DShot) is acceptable ONLY because the approved-firmware match and the live checks later in the flow
 // carry the real decision. The report's own `eligibleForActiveTest` is always false and is never consulted.
 export function phase3Policy({ report, combo, mode, unlocked, transportKind }) {
   const blockers = [];
@@ -54,9 +54,9 @@ export function phase3Policy({ report, combo, mode, unlocked, transportKind }) {
   const comboOk = !!(combo && combo.entry);
   return Object.freeze({
     gatesOk,
-    stopValidationOk: gatesOk, // external 1000 only; allowed without an allowlist entry
-    nonzeroOk: gatesOk && comboOk, // nonzero output needs an exact allowlist entry too
-    comboReason: comboOk ? '' : (combo && combo.reason) || 'This combination is not on the owner-approved test allowlist.',
+    stopValidationOk: gatesOk, // external 1000 only; allowed without an approved-firmware entry
+    nonzeroOk: gatesOk && comboOk, // nonzero output needs an exact approved firmware and API pair too (the board is not a key)
+    comboReason: comboOk ? '' : (combo && combo.reason) || 'This firmware and MSP API pair is not on the reviewed approved-firmware list for motor tests.',
     blockers: Object.freeze(blockers),
   });
 }

@@ -1,6 +1,8 @@
-// Motor diagnostics: firmware allowlist as data. Backlog section 19.
-// The allowlist is by EXACT firmware version and MSP API pair. No row is "supported" yet:
-// candidates need the five-aircraft inventory and a supervised hardware check first.
+// Motor diagnostics: the firmware version table as data. Backlog section 19.
+// Lookup is by EXACT firmware version and MSP API pair. No row is "supported" (hardware-promoted) yet. This table is the
+// readiness and field-mask reference only: whether a pair may receive a motor command is decided by the separate reviewed
+// APPROVED_FIRMWARE list in the bench module (allowlist.js), which also requires an entry here with recorded mask bits.
+// A row here (2026.6.2, for example) does NOT authorize anything.
 //
 // Field-mask bit positions come from scripts/motor-msp-compare.mjs (docs/MOTOR_DIAGNOSTICS_MSP_COMPARISON.md),
 // read from each tag's source, NOT from hardware. They differ between tags (4.5.x vs 2025.12.5 and later),
@@ -24,7 +26,7 @@ export const VERSION_TABLE = Object.freeze([
 export function lookupVersion(firmware, api) {
   const r = VERSION_TABLE.find((x) => x.firmware === firmware && x.api === api);
   if (r) return r;
-  return Object.freeze({ firmware, api, status: STATUS.UNSUPPORTED, hasGyroUnfilt: false, maskBits: null, note: 'Not on the allowlist (exact version and API pair required).' });
+  return Object.freeze({ firmware, api, status: STATUS.UNSUPPORTED, hasGyroUnfilt: false, maskBits: null, note: 'Not in the version table (exact version and API pair required).' });
 }
 
 // The CLI-compatible Blackbox mode tokens. ALWAYS_ON is the internal C enum name and is NEVER a token.

@@ -6,6 +6,7 @@ import { attachFourWay } from '../src/fourway/mock-fourway-fc.js';
 import { STATE } from '../src/benchtest/state-machine.js';
 import { createMarkerStore } from '../src/benchtest/recovery-marker.js';
 import { CHECKLIST_ITEMS, EXPECTED_POSITIONS } from '../src/benchtest/constants.js';
+import { APPROVED_FIRMWARE } from '../src/benchtest/allowlist.js';
 
 export class FakeClock {
   constructor() { this.t = 1_000_000; this.timers = []; this.seq = 0; }
@@ -40,8 +41,9 @@ export function memoryStorage(opts = {}) {
 }
 
 
-// A fully formed TEST fixture for a real-hardware allowlist entry (identity of the synthetic aircraft plus reviewed evidence). Never in src.
-export const REAL_ENTRY = Object.freeze({ variant: 'BTFL', firmware: '2025.12.5', api: '1.47', targetName: 'SYNTH', boardId: 'SYN1', motorProtocol: 'DSHOT600', approvedBy: 'test owner', approvedOn: '2026-12-02', stopValidatedOn: '2026-12-01', stopValidatedBy: 'test owner', stopValidationTraceSha256: 'a'.repeat(64), externalStopValue: 1000, poweredStopValidated: true });
+// A fully formed TEST fixture for a real approved-firmware entry (the exact 2025.12.5 / 1.47 row of the shipped table, re-reviewed by a test owner).
+// It carries no board identity: the board is not an authorization key. Never in src.
+export const REAL_ENTRY = Object.freeze({ ...APPROVED_FIRMWARE.find((e) => e.firmware === '2025.12.5'), reviewedBy: 'test owner', reviewedOn: '2026-12-02' });
 
 export async function makeHarness({ fc = {}, storage = memoryStorage(), allowlist, transportOpts, diagStorage, fourway = null } = {}) {
   const clock = new FakeClock();

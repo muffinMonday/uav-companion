@@ -4,7 +4,7 @@
 
 Labels: **VERIFIED-SOURCE** = extracted from the tagged source text (not run on hardware); **HARDWARE-DEPENDENT** = depends on target or board; **UNRESOLVED** = not settled by this script. Extraction is textual and a person still reads the cited code before a row is promoted.
 
-Tags: 4.3.2, 4.4.3, 4.5.0, 4.5.1, 4.5.2, 4.5.3, 4.5.4, 4.5.5, 2025.12.5, 2026.6.2. Candidates only: 4.5.0 to 4.5.5, 2025.12.5, 2026.6.2. 4.3.2 and 4.4.3 are compared as unsupported references. Reference master `09b90997` is not part of this run unless listed.
+Tags: 4.3.2, 4.4.3, 4.5.0, 4.5.1, 4.5.2, 4.5.3, 4.5.4, 4.5.5, 2025.12.5, 2026.6.2. Diagnostic-table candidates: 4.5.0 to 4.5.5, 2025.12.5, 2026.6.2 (only 4.5.0 to 4.5.5 and 2025.12.5 are approved for motor tests, section 8). 4.3.2 and 4.4.3 are compared as unsupported references. Reference master `09b90997` is not part of this run unless listed.
 
 ## Key findings (computed)
 
@@ -243,6 +243,13 @@ Bit semantics (set = disabled, tested as "fields_disabled_mask & (1 << field)" i
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `PERMANENT_ID_BOXARM` | UNRESOLVED | UNRESOLVED | UNRESOLVED | UNRESOLVED | UNRESOLVED | UNRESOLVED | UNRESOLVED | UNRESOLVED | UNRESOLVED | UNRESOLVED | VERIFIED-SOURCE (id only) |
 | `MSP_SET_MOTOR` writes `motor_disarmed` | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | VERIFIED-SOURCE |
+| `MSP_SET_MOTOR` stores `motorConvertFromExternal(u16)` per motor | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | VERIFIED-SOURCE |
+| `motorConvertFromExternal` dispatches to the protocol converter | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | VERIFIED-SOURCE |
+| DShot motor device registers `dshotConvertFromExternal` as `convertExternalToMotor` | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | VERIFIED-SOURCE |
+| External scale `PWM_RANGE_MIN`..`PWM_RANGE_MAX` | 1000..2000 | 1000..2000 | 1000..2000 | 1000..2000 | 1000..2000 | 1000..2000 | 1000..2000 | 1000..2000 | 1000..2000 | 1000..2000 | VERIFIED-SOURCE |
+| DShot throttle range `DSHOT_MIN_THROTTLE`..`DSHOT_MAX_THROTTLE` | 48..2047 | 48..2047 | 48..2047 | 48..2047 | 48..2047 | 48..2047 | 48..2047 | 48..2047 | 48..2047 | 48..2047 | VERIFIED-SOURCE |
+| External 1000 is `DSHOT_CMD_MOTOR_STOP` (non-3D); 1001..2000 scale to throttle | yes | yes | yes | yes | yes | yes | yes | yes | yes | no | VERIFIED-SOURCE |
+| 3D mode: the stop is the external midpoint, so 1000 is NOT a stop there (the app refuses 3D mode) | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | VERIFIED-SOURCE |
 
 The bit index of ARM inside the flight-mode flags of `MSP_STATUS_EX` depends on which boxes are active on the board, so it must be mapped at runtime with `MSP_BOXIDS` plus the status flags: **HARDWARE-DEPENDENT**. The readiness gate does not rely on a fixed bit.
 
@@ -260,3 +267,19 @@ The bit index of ARM inside the flight-mode flags of `MSP_STATUS_EX` depends on 
 | `MSP_ANALOG` voltage scale and presence of a battery divider | HARDWARE-DEPENDENT | Board specific (measurement M3). |
 | Dataflash size and free space | HARDWARE-DEPENDENT | Per board (measurement M7). |
 | Android phone behaviour | HARDWARE-DEPENDENT | See the Android spike notes. |
+
+## 8. Use for motor-test authorization (firmware-based, 2026-11-30)
+
+Motor-test authorization is by EXACT firmware version and MSP API pair, from the reviewed `APPROVED_FIRMWARE` list in `allowlist.js` in the bench module. The target name and board id are collected and recorded but are not authorization keys. Approved pairs: 4.5.0, 4.5.1, 4.5.2, 4.5.3, 4.5.4, 4.5.5 (API 1.46) and 2025.12.5 (API 1.47). 2026.6.2 and every other version are not approved.
+
+A tag may be added to that list only by a reviewed code change, and only when this report shows for that tag:
+
+1. its exact MSP API (section 1);
+2. every consumed MSP layout verified or explicitly implemented (sections 2 and 3);
+3. `MSP_SET_MOTOR` storing `motorConvertFromExternal` and external 1000 as `DSHOT_CMD_MOTOR_STOP` outside 3D mode (section 6);
+4. the DShot enum (section 5), the telemetry message layouts and the Blackbox field-mask bits (section 4) recorded in `src/preflight/versions.js`;
+5. focused regression tests passing (`tests/bench-firmware-authorization-unit.mjs`, `tests/motor-msp-compare-unit.mjs`).
+
+This is **source-verified firmware compatibility**, not a statement about any aircraft. Each session still has to pass every readiness gate and runtime interlock, and a per-session powered-zero verification, before any nonzero command. Earlier supervised hardware traces are kept as engineering evidence (`HARDWARE_EVIDENCE`); a separate powered-stop trace per board is no longer required for firmware authorization.
+
+Review notes for the tags approved on 2026-11-30: `msp.c`, `msp_protocol.h`, `blackbox.c`, `blackbox.h`, `blackbox_fielddefs.h`, `drivers/dshot.c`, `drivers/motor.h`, `drivers/motor_types.h` and `cli/settings.c` are byte-identical across 4.5.0 to 4.5.5; `drivers/motor.c` differs only in `motorShutdown` (shutdown delay for PWM protocols, and a bitbang reboot condition) and not in the command or stop conversion. 2025.12.5 differs in layouts and mask bits (kept in its own `versions.js` row); its stop conversion is textually unchanged. 2026.6.2 moved the DShot throttle scaling into helper functions (the stop pattern in this script no longer matches), so it is not approved.

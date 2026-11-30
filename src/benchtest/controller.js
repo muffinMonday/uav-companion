@@ -16,7 +16,7 @@ import { buildEvidenceExport, buildHistoryRecord, approxBytes } from './history.
 import { combinedEligibility, createCombinedRecorder, summarizeCombined } from './combined.js';
 import { buildAircraftElectronics } from './electronics.js';
 import { deleteAll as deleteStoredDiagnostics, listRecords as listStoredDiagnostics, saveRecord as saveStoredDiagnostic, approxSize as storedDiagnosticsSize } from '../aircraft-diag-data.js';
-import { OWNER_APPROVED, SYNTHETIC_ALLOWLIST, matchAllowlist } from './allowlist.js';
+import { APPROVED_FIRMWARE, SYNTHETIC_ALLOWLIST, matchAllowlist } from './allowlist.js';
 import { MotorBoundary } from './motor-control.js';
 import { fourwayEnabledFor } from './flag.js';
 import { deriveFingerprint } from './fingerprint.js';
@@ -31,7 +31,7 @@ const n = BENCH_TIMINGS;
 export function createBenchController(opts = {}) {
   const clock = opts.clock || realClock;
   const marker = opts.marker || createMarkerStore();
-  const lists = opts.allowlist ? { mock: opts.allowlist, real: opts.allowlist } : { mock: SYNTHETIC_ALLOWLIST, real: OWNER_APPROVED };
+  const lists = opts.allowlist ? { mock: opts.allowlist, real: opts.allowlist } : { mock: SYNTHETIC_ALLOWLIST, real: APPROVED_FIRMWARE };
   const mstatus = marker.status();
   const machine = createMachine({ markerPresent: mstatus === 'present', markerAvailable: mstatus !== 'unavailable', fourway: opts.fourway || fourwayEnabledFor });
 
@@ -425,10 +425,12 @@ export function createBenchController(opts = {}) {
   // ---- transport and readiness
   function identity() {
     const r = (name) => (snapshot && snapshot.reads[name] && snapshot.reads[name].ok ? snapshot.reads[name].value : null);
-    const api = r('MSP_API_VERSION'), fv = r('MSP_FC_VERSION'), vr = r('MSP_FC_VARIANT'), bi = r('MSP_BOARD_INFO'), adv = r('MSP_ADVANCED_CONFIG'), uid = r('MSP_UID');
+    const api = r('MSP_API_VERSION'), fv = r('MSP_FC_VERSION'), vr = r('MSP_FC_VARIANT'), bi = r('MSP_BOARD_INFO'), adv = r('MSP_ADVANCED_CONFIG'), uid = r('MSP_UID'), bd = r('MSP_BUILD_INFO');
     return {
       variant: vr && vr.variant, firmware: fv && fv.text, api: api && api.text, targetName: bi && bi.targetName, boardId: bi && bi.boardId,
       motorProtocol: adv ? PROTOCOL_NAMES[adv.motorProtocol] : null, fcFingerprint: fingerprint,
+      // build metadata: recorded and exported with every result, never matched (authorization is by firmware and API only)
+      buildDate: bd && bd.buildDate, buildTime: bd && bd.buildTime, gitRevision: bd && bd.gitRevision,
     };
   }
   // The raw UID is used here, in memory, only to notice a different board after a reconnect or a scan. It is never part of identity(), the view, a record or an export.

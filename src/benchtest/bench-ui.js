@@ -227,7 +227,7 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
         const ul = el('ul');
         for (const t of ['A compatible Betaflight flight controller, four motors, DShot with bidirectional DShot (RPM telemetry).', 'A supported USB browser: Chrome or Edge on desktop, or a recent Chrome on Android.', 'The propellers removed, the aircraft clamped on a bench, a smoke stopper on the battery lead, and the battery plug within reach.', 'Nothing here changes any flight-controller or ESC setting.']) ul.append(el('li', '', t));
         s.append(ul);
-      } else s.append(el('p', '', 'The synthetic mode is the default. Real hardware is read-only until it is unlocked in this session and every readiness gate and the owner allowlist pass.'));
+      } else s.append(el('p', '', 'The synthetic mode is the default. Real hardware is read-only until it is unlocked in this session and every readiness gate passes and the firmware is on the reviewed list.'));
       s.append(connectButtons());
       body.append(s);
       drawResult(body, { controller, form }); // the last session's observations stay readable until the next connection
@@ -325,9 +325,9 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
       const ok = !!(pol.nonzeroOk || (pol.gatesOk && !pol.comboReason));
       const matched = !pol.comboReason;
       extraChecks.push({
-        id: 'approved-aircraft', title: 'Approved aircraft', status: matched ? 'passed' : 'action',
-        text: matched ? 'This flight controller configuration is on the owner-approved list for motor tests.' : `This flight controller configuration is not on the owner-approved list for motor tests. ${pol.comboReason}`,
-        evidence: [['Aircraft detected', [i.variant, i.firmware, i.targetName && `${i.targetName}${i.boardId ? ' / ' + i.boardId : ''}`, i.motorProtocol].filter(Boolean).join(' · ') || 'not read'], ['Approval covers', 'Betaflight variant, firmware, API, target, board and DShot protocol. The ESCs are identified automatically later and are not part of the match.'], ['Match', ok ? 'yes' : 'no']],
+        id: 'approved-aircraft', title: 'Firmware compatibility', status: matched ? 'passed' : 'action',
+        text: matched ? 'Source-verified firmware compatibility: this Betaflight version and MSP API pair is on the reviewed list for motor tests. This is not a statement about this aircraft; the checks below decide that.' : `This Betaflight version and MSP API pair is not on the reviewed list for motor tests. ${pol.comboReason}`,
+        evidence: [['Aircraft detected', [i.variant, i.firmware, i.targetName && `${i.targetName}${i.boardId ? ' / ' + i.boardId : ''}`, i.motorProtocol].filter(Boolean).join(' · ') || 'not read'], ['Listing covers', 'The exact Betaflight firmware version and MSP API pair only, checked against the official source. The board, target name and ESCs are recorded but do not decide this check.'], ['Still required for this aircraft', 'every readiness gate and safety interlock, and a successful powered-zero verification in this session before any motor command'], ['Match', ok ? 'yes' : 'no']],
       });
     }
     const aircraft = el('p', 'hint'); aircraft.id = 'bt-identity';

@@ -23,9 +23,8 @@ function startVite(port, env2) {
 
 // canned responses for the fake serial port: id -> bytes
 const fc = { ...defaultFc(), target: 'REALFAKE', motors: [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000] };
-const canned = {};
-for (const [name, id] of Object.entries(ALLOWED_REQUESTS)) { const p = payloadFor(name, fc); if (p) canned[id] = Array.from(encodeResponseV1(id, p)); }
-const FAKE_SERIAL = `(() => {
+const cannedFor = (f) => { const c = {}; for (const [name, id] of Object.entries(ALLOWED_REQUESTS)) { const p = payloadFor(name, f); if (p) c[id] = Array.from(encodeResponseV1(id, p)); } return c; };
+const fakeSerial = (canned) => `(() => {
   const canned = ${JSON.stringify(canned)};
   window.__written = [];
   let ctl;
@@ -42,6 +41,9 @@ const FAKE_SERIAL = `(() => {
   };
   Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => port, getPorts: async () => [], addEventListener() {} } });
 })();`;
+const FAKE_SERIAL = fakeSerial(cannedFor(fc));
+// a firmware that is NOT on the approved list (2026.6.2 / API 1.48 is a diagnostic-table candidate only)
+const FAKE_SERIAL_UNLISTED = fakeSerial(cannedFor({ ...fc, firmware: '2026.6.2', api: '1.48' }));
 
 const on = await startVite(5190, { VITE_BENCH_PHASE3: '1' });
 const off = await startVite(5191, {});
@@ -335,8 +337,8 @@ try {
   ok(await r.locator('#btn-unlock').count() === 1 && await r.locator('#btn-stopval').isDisabled(), 'the phrase without the acknowledgement does not unlock');
   await r.check('#bt-unlock-ack'); await r.click('#btn-unlock');
   await r.waitForSelector('.dg-unlocked');
-  ok(await r.locator('#btn-proceed').isDisabled(), 'unlocked, but no FC/ESC combination is on the owner allowlist: no nonzero path');
-  ok(/allowlist/i.test(await text(r, '#bt-needs')), 'the allowlist reason is displayed');
+  ok(!(await r.locator('#btn-proceed').isDisabled()), 'unlocked, and the firmware is on the approved list (the board is not a key): the continue action is available');
+  ok(/Source-verified firmware compatibility/.test(await r.locator('#bt-readiness').textContent()) && /REALFAKE/.test(await text(r, '#bt-identity')), 'the card says source-verified firmware compatibility and the board is still shown');
   ok(!(await r.locator('#btn-stopval').isDisabled()), 'stop validation (external 1000 only) becomes available');
   await r.click('#btn-stopval');
   await waitState(r, 'STOP_VALIDATION_ONLY');
@@ -350,6 +352,23 @@ try {
   await waitState(r, 'READ_ONLY_READINESS');
   ok((await r.locator('.dg-unlocked').count()) === 0 && (await r.locator('#bt-unlock-phrase').count()) === 1, 'a reload removes the session unlock');
   ok(rerrs.length === 0, 'no page errors in real mode' + (rerrs.length ? ': ' + rerrs[0] : ''));
+
+  // ---------- real hardware whose firmware is NOT on the approved list stays blocked even when unlocked
+  {
+    const uctx = await b.newContext({ viewport: { width: 1000, height: 900 } });
+    const u = await uctx.newPage();
+    await u.addInitScript(FAKE_SERIAL_UNLISTED);
+    await u.goto(U, { waitUntil: 'networkidle' });
+    await u.click('#btn-connect-real');
+    await waitState(u, 'READ_ONLY_READINESS');
+    await u.check('[data-attest="armSwitchOff"]'); await u.check('[data-attest="throttleMin"]'); await u.check('[data-attest="batteryDisconnected"]');
+    await u.fill('#bt-unlock-phrase', 'UNLOCK BENCH TEST'); await u.check('#bt-unlock-ack'); await u.click('#btn-unlock');
+    await u.waitForSelector('.dg-unlocked');
+    ok(await u.locator('#btn-proceed').isDisabled(), 'unlocked, but the firmware is not on the approved list: no nonzero path');
+    ok(/approved/i.test(await text(u, '#bt-needs')), 'the approved-firmware reason is displayed');
+    ok((await u.evaluate(() => window.__written.filter((w) => w[4] === 214).length)) === 0, 'no motor frame was written');
+    await uctx.close();
+  }
 
   // ---------- flag OFF
   const p2 = await (await b.newContext()).newPage();

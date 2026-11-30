@@ -24,17 +24,17 @@ export function evaluateReadiness({ snapshot, attestations = {}, transportKind =
     transportKind, 'web-serial (desktop or Android Chrome) or an approved bridge', 'A supported transport must be granted by a user action.',
     transportKind === 'mock' ? 'Synthetic data: not a real aircraft.' : 'Connect over USB with a supported browser.'));
 
-  // 2 firmware identity and allowlist
+  // 2 firmware identity: an exact version and API pair from the diagnostic table (src/preflight/versions.js). Motor-test authorization is a separate, reviewed list.
   if (!variant || !fv || !api) {
-    gates.push(gate('firmware', 'Firmware', 'unknown', 'not read', 'BTFL with an allowlisted version and API', 'Unknown firmware fails closed.', 'Check the USB connection and retry.'));
+    gates.push(gate('firmware', 'Firmware', 'unknown', 'not read', 'BTFL with a version and API pair in the diagnostic table', 'Unknown firmware fails closed.', 'Check the USB connection and retry.'));
   } else if (variant.variant !== 'BTFL') {
     gates.push(gate('firmware', 'Firmware', 'fail', `${variant.variant} ${fv.text} (API ${api.text})`, 'BTFL (Betaflight)', 'Only Betaflight is in scope.', 'This flight controller is not supported.'));
   } else if (row.status === STATUS.SUPPORTED) {
-    gates.push(gate('firmware', 'Firmware', 'pass', `BTFL ${fv.text} (API ${api.text})`, 'allowlisted version and API pair', '', ''));
+    gates.push(gate('firmware', 'Firmware', 'pass', `BTFL ${fv.text} (API ${api.text})`, 'a version and API pair in the diagnostic table', '', ''));
   } else if (row.status === STATUS.CANDIDATE) {
-    gates.push(gate('firmware', 'Firmware', 'warn', `BTFL ${fv.text} (API ${api.text})`, 'a version marked supported', 'This version is a candidate only: no hardware check has promoted it to supported.', 'No action. This is expected until hardware checks are done.', { hardwareUnverified: true }));
+    gates.push(gate('firmware', 'Firmware', 'warn', `BTFL ${fv.text} (API ${api.text})`, 'a version in the diagnostic table', 'This version is a candidate in the diagnostic table; no hardware check has promoted it to supported. Whether it may be motor-tested is decided separately by the reviewed approved-firmware list.', 'No action. A listed version still has to pass every check for this aircraft in the session.', { hardwareUnverified: true }));
   } else {
-    gates.push(gate('firmware', 'Firmware', 'fail', `BTFL ${fv.text} (API ${api.text})`, 'a version on the allowlist (4.5.0 to 4.5.5, 2025.12.5, 2026.6.2 are candidates)', row.note, 'Update firmware in the Betaflight App yourself if you want this aircraft checked. UAV Companion never changes firmware.'));
+    gates.push(gate('firmware', 'Firmware', 'fail', `BTFL ${fv.text} (API ${api.text})`, 'a version in the diagnostic table (candidates: 4.5.0 to 4.5.5, 2025.12.5, 2026.6.2; the exact pair is required)', row.note, 'Update firmware in the Betaflight App yourself if you want this aircraft checked. UAV Companion never changes firmware.'));
   }
 
   // 3 motor count

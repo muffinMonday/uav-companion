@@ -6,7 +6,7 @@ import { createBenchController } from '../src/benchtest/controller.js';
 import { benchFcTransport } from '../src/benchtest/mock-bench-fc.js';
 import { MotorBoundary, MotorCommandRefused, buildMotorFrame, parseMotorFrame } from '../src/benchtest/motor-control.js';
 import { BATTERY_INSTRUCTION, BENCH_TIMINGS, CHECKLIST_ITEMS, DSHOT_STATS, MOTOR, RECOVERY_KEY } from '../src/benchtest/constants.js';
-import { EVIDENCE_FIELDS, OWNER_APPROVED, REQUIRED_FIELDS, SYNTHETIC_ALLOWLIST, isCalendarDate, matchAllowlist, validateEntry } from '../src/benchtest/allowlist.js';
+import { APPROVED_FIRMWARE, REQUIRED_FIELDS, SYNTHETIC_ALLOWLIST, VERIFIED_FACT_FIELDS, isCalendarDate, matchAllowlist, validateEntry } from '../src/benchtest/allowlist.js';
 import { dshotStatus, startInterlocks } from '../src/benchtest/interlocks.js';
 import { STATE, createMachine } from '../src/benchtest/state-machine.js';
 import { createMarkerStore } from '../src/benchtest/recovery-marker.js';
@@ -418,74 +418,76 @@ const unavailable = [10000, 10000, 10000, 10000];
 }
 
 // ======================================================================================================
-// FINDING 4: stop-validation evidence is bound to every real allowlist entry
+// FINDING 4 (revised 2026-11-30): a real entry is a reviewed SOURCE-VERIFICATION record bound to an exact firmware and API pair
 // ======================================================================================================
 {
   const id = { variant: 'BTFL', firmware: '2025.12.5', api: '1.47', targetName: 'SYNTH', boardId: 'SYN1', escFamily: 'Bluejay', escModel: 'synthetic', motorProtocol: 'DSHOT600' };
-  assert.equal(OWNER_APPROVED.length, 2, 'OWNER_APPROVED holds the two reviewed entries');
-  assert.deepEqual([...EVIDENCE_FIELDS], ['stopValidatedOn', 'stopValidatedBy', 'stopValidationTraceSha256', 'externalStopValue', 'poweredStopValidated']);
-  assert.ok(![...REQUIRED_FIELDS, ...EVIDENCE_FIELDS].some((f) => /uid/i.test(f)), 'no raw flight-controller UID field');
+  assert.equal(APPROVED_FIRMWARE.length, 7, 'APPROVED_FIRMWARE holds the seven reviewed entries');
+  assert.ok(![...REQUIRED_FIELDS, ...VERIFIED_FACT_FIELDS].some((f) => /uid|targetName|boardId/i.test(f)), 'no raw UID and no board field in an entry');
   assert.equal(validateEntry(REAL_ENTRY), null, 'the fully formed fixture is valid');
-  assert.ok(matchAllowlist(id, 'web-serial', [REAL_ENTRY]).entry, 'the fully formed fixture matches the exact identity');
+  assert.ok(matchAllowlist(id, 'web-serial', [REAL_ENTRY]).entry, 'the fully formed fixture matches the exact firmware and API');
 
-  // identity-only real entries no longer match
-  const identityOnly = Object.fromEntries(REQUIRED_FIELDS.map((f) => [f, REAL_ENTRY[f]]));
+  // incomplete entries never match
+  const identityOnly = Object.fromEntries(['variant', 'firmware', 'api'].map((f) => [f, REAL_ENTRY[f]]));
   assert.notEqual(validateEntry(identityOnly), null);
   assert.equal(matchAllowlist(id, 'web-serial', [identityOnly]).entry, null, 'an identity-only real entry never matches');
-  for (const f of EVIDENCE_FIELDS) {
+  for (const f of [...REQUIRED_FIELDS, ...VERIFIED_FACT_FIELDS]) {
     const e = { ...REAL_ENTRY }; delete e[f];
     assert.equal(matchAllowlist(id, 'web-serial', [e]).entry, null, `a real entry without ${f} never matches`);
     assert.equal(matchAllowlist(id, 'web-serial', [{ ...REAL_ENTRY, [f]: null }]).entry, null);
     assert.equal(matchAllowlist(id, 'web-serial', [{ ...REAL_ENTRY, [f]: '' }]).entry, null);
   }
-  // malformed dates, digest, stop value, flag
+  // malformed dates, flags, tags and version text
   const bad = (over) => matchAllowlist(id, 'web-serial', [{ ...REAL_ENTRY, ...over }]).entry;
   for (const d of ['2026-13-01', '2026-02-30', '2026-1-5', '20261201', 'yesterday', '2026-12-01T00:00:00Z', 20261201, true]) {
-    assert.equal(bad({ stopValidatedOn: d }), null, `stopValidatedOn ${String(d)} fails closed`);
-    assert.equal(bad({ approvedOn: d }), null, `approvedOn ${String(d)} fails closed`);
+    assert.equal(bad({ sourceVerifiedOn: d }), null, `sourceVerifiedOn ${String(d)} fails closed`);
+    assert.equal(bad({ reviewedOn: d }), null, `reviewedOn ${String(d)} fails closed`);
   }
-  assert.equal(bad({ stopValidatedOn: '2026-12-03' }), null, 'evidence reviewed after the approval date fails closed');
-  assert.ok(bad({ stopValidatedOn: '2026-12-02' }), 'the same day is fine');
-  for (const h of ['a'.repeat(63), 'a'.repeat(65), 'A'.repeat(64), 'g'.repeat(64), ' ' + 'a'.repeat(63), 'sha256:' + 'a'.repeat(64), 123, true]) assert.equal(bad({ stopValidationTraceSha256: h }), null, `digest ${String(h).slice(0, 12)} fails closed`);
-  for (const v of [0, 1, 1020, 1100, 999, 1001, '1000', NaN, 1000.5, true]) assert.equal(bad({ externalStopValue: v }), null, `externalStopValue ${String(v)} fails closed`);
-  assert.equal(bad({ externalStopValue: MOTOR.stopValue }) !== null, true);
-  for (const v of [false, 'true', 1, 0, undefined, null]) assert.equal(bad({ poweredStopValidated: v }), null, `poweredStopValidated ${String(v)} fails closed`);
-  assert.equal(bad({ stopValidatedBy: '   ' }), null);
+  assert.equal(bad({ reviewedOn: '2026-11-29' }), null, 'a review before the source comparison fails closed');
+  for (const f of VERIFIED_FACT_FIELDS) for (const v of [false, 'true', 1, 0, undefined, null]) assert.equal(bad({ [f]: v }), null, `${f} ${String(v)} fails closed`);
+  assert.equal(bad({ sourceTag: '2025.12.4' }), null, 'a source tag that is not the firmware fails closed');
+  for (const fw of ['4.5.x', '4.5', '2025.12.5-rc1', '2025.12.5 ', '>=4.5.0', '*', '4.5.5+dirty']) assert.equal(bad({ firmware: fw, sourceTag: fw }), null, `firmware ${fw} is not an exact release`);
+  assert.equal(bad({ api: '1.x' }), null);
+  assert.equal(bad({ reviewedBy: '   ' }), null);
+  assert.equal(bad({ variant: 'INAV' }), null, 'Betaflight only');
+  assert.equal(bad({ firmware: '4.4.3', api: '1.45', sourceTag: '4.4.3' }), null, 'a pair that the version table marks unsupported cannot be listed');
+  assert.equal(bad({ firmware: '9.9.9', api: '9.9', sourceTag: '9.9.9' }), null, 'a pair that is not in the version table cannot be listed');
   assert.equal(bad({ synthetic: 'true' }), null, 'a truthy-but-not-true synthetic flag on a real entry is malformed');
   assert.ok(isCalendarDate('2026-02-28') && !isCalendarDate('2026-02-29') && isCalendarDate('2028-02-29'));
-  pass('allowlist evidence: identity-only real entries, missing or malformed evidence, dates, digest, stop value and flag all fail closed; the fixture matches the exact identity; no raw UID field');
+  pass('approved-firmware entries: identity-only, missing or malformed verification records, dates, flags, tags and non-exact version text all fail closed; no raw UID or board field');
 
-  // synthetic entries never authorize a real transport and never satisfy the evidence requirement
+  // synthetic entries never authorize a real transport
   assert.ok(matchAllowlist(id, 'mock', SYNTHETIC_ALLOWLIST).entry);
   assert.equal(matchAllowlist(id, 'web-serial', SYNTHETIC_ALLOWLIST).entry, null);
-  assert.ok(SYNTHETIC_ALLOWLIST.every((e) => e.synthetic === true && EVIDENCE_FIELDS.every((f) => !(f in e))), 'synthetic entries carry no evidence');
-  assert.equal(matchAllowlist(id, 'web-serial', [{ ...SYNTHETIC_ALLOWLIST[0], ...Object.fromEntries(EVIDENCE_FIELDS.map((f) => [f, REAL_ENTRY[f]])) }]).entry, null, 'a synthetic entry with copied evidence still never authorizes a real transport');
+  assert.ok(SYNTHETIC_ALLOWLIST.every((e) => e.synthetic === true && VERIFIED_FACT_FIELDS.every((f) => !(f in e))), 'synthetic entries carry no verification record');
+  assert.equal(matchAllowlist(id, 'web-serial', [{ ...SYNTHETIC_ALLOWLIST[0], ...Object.fromEntries(VERIFIED_FACT_FIELDS.map((f) => [f, true])) }]).entry, null, 'a synthetic entry with copied facts still never authorizes a real transport');
   assert.equal(matchAllowlist(id, 'web-serial', [{ ...REAL_ENTRY, synthetic: true }]).entry, null);
   assert.equal(matchAllowlist(id, 'mock', [REAL_ENTRY]).entry, null, 'a real entry never authorizes the mock');
   const e2 = { ...REAL_ENTRY, synthetic: false }; assert.equal(validateEntry(e2), null); assert.ok(matchAllowlist(id, 'web-serial', [e2]).entry);
-  pass('a synthetic entry never authorizes a real transport and cannot satisfy the evidence requirement');
+  pass('a synthetic entry never authorizes a real transport');
 
-  // changing any identity field prevents a match
-  for (const f of ['variant', 'firmware', 'api', 'targetName', 'boardId', 'motorProtocol']) {
-    assert.equal(matchAllowlist({ ...id, [f]: id[f] + 'x' }, 'web-serial', [REAL_ENTRY]).entry, null, `a different ${f} does not match`);
-    assert.equal(matchAllowlist({ ...id, [f]: '' }, 'web-serial', [REAL_ENTRY]).entry, null);
+  // the firmware and API decide; the board and the ESCs do not, but the board must be collected
+  for (const f of ['variant', 'firmware', 'api']) assert.equal(matchAllowlist({ ...id, [f]: id[f] + 'x' }, 'web-serial', [REAL_ENTRY]).entry, null, `a different ${f} does not match`);
+  for (const f of ['targetName', 'boardId']) {
+    assert.ok(matchAllowlist({ ...id, [f]: id[f] + 'x' }, 'web-serial', [REAL_ENTRY]).entry, `a different ${f} still matches`);
+    assert.equal(matchAllowlist({ ...id, [f]: '' }, 'web-serial', [REAL_ENTRY]).entry, null, `an unread ${f} is blocked`);
   }
-  // the evidence fields are not part of the identity: they cannot be supplied by the aircraft
-  assert.ok(matchAllowlist({ ...id, stopValidationTraceSha256: 'b'.repeat(64) }, 'web-serial', [REAL_ENTRY]).entry, 'identity matching ignores evidence fields; they only gate the entry');
+  assert.equal(matchAllowlist({ ...id, motorProtocol: 'PWM' }, 'web-serial', [REAL_ENTRY]).entry, null, 'only DShot150/300/600');
+  assert.equal(matchAllowlist({ ...id, motorProtocol: '' }, 'web-serial', [REAL_ENTRY]).entry, null);
   // a malformed entry before a good one does not hide the good one, and a good entry does not rescue a bad one
-  assert.ok(matchAllowlist(id, 'web-serial', [{ ...REAL_ENTRY, externalStopValue: 0 }, REAL_ENTRY]).entry);
-  assert.equal(matchAllowlist(id, 'web-serial', [{ ...REAL_ENTRY, externalStopValue: 0 }]).entry, null);
-  pass('changing any identity field prevents a match; a bad entry is skipped');
+  assert.ok(matchAllowlist(id, 'web-serial', [{ ...REAL_ENTRY, layoutsVerified: false }, REAL_ENTRY]).entry);
+  assert.equal(matchAllowlist(id, 'web-serial', [{ ...REAL_ENTRY, layoutsVerified: false }]).entry, null);
+  pass('only the firmware and API pair decide; the board is collected but not matched; a bad entry is skipped');
 }
 {
   // end to end through the controller: a real transport with an identity-only entry cannot proceed; with evidence it can (after the unlock)
-  const identityOnly = Object.fromEntries(REQUIRED_FIELDS.map((f) => [f, REAL_ENTRY[f]]));
+  const identityOnly = Object.fromEntries(['variant', 'firmware', 'api'].map((f) => [f, REAL_ENTRY[f]]));
   const a = await makeHarness({ allowlist: [identityOnly] }); a.t.kind = 'web-serial'; await a.toReadiness(); a.c.unlock('UNLOCK BENCH TEST', true);
   assert.equal(a.caps().policy.nonzeroOk, false); assert.equal(a.c.proceed().ok, false);
-  assert.match(a.caps().policy.comboReason, /evidence/);
+  assert.match(a.caps().policy.comboReason, /approved-firmware/);
   const b = await makeHarness({ allowlist: [REAL_ENTRY] }); b.t.kind = 'web-serial'; await b.toReadiness(); b.c.unlock('UNLOCK BENCH TEST', true);
   assert.equal(b.caps().policy.nonzeroOk, true);
-  pass('through the controller: an identity-only real entry blocks the nonzero path; an entry with reviewed evidence enables it after the unlock');
+  pass('through the controller: an identity-only real entry blocks the nonzero path; a fully verified firmware entry enables it after the unlock');
 }
 
 // the marker key is unchanged (storage protocol note: the marker is written before power and removed only when confirmed absent)

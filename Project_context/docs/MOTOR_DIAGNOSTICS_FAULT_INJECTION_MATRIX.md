@@ -22,7 +22,7 @@
 | H7 | Retained nonzero command | Read-back stuck; RPM frozen; stop acknowledged but ignored | Proof never completes; battery instruction; user confirmation not offered | C "acknowledgement alone is not stop proof"; C "stop semantics" | External 1000 on each ESC family on the five aircraft |
 | H7 | Acknowledgement | No ack or MSP error on motor frames | One failure tolerated; two consecutive lock | B "acknowledgement"; B "two consecutive" | ACK latency on hardware (M4) |
 | H8 | Arming changes | `armed` true in three powered states; unreadable or unknown arming state | Fault | C "arming..."; C "unreadable arming state" | ARM bit identification per tag |
-| H9 | Unsupported or misidentified firmware | No allowlist entry; other firmware; unsupported firmware; synthetic entry on a real transport; malformed entry | No nonzero path | C "unapproved hardware"; B allowlist; C stop-validation-only | Real API minor per aircraft |
+| H9 | Unsupported or misidentified firmware | Firmware or API not on the approved list (4.4.3, 2026.6.2, prerelease, wrong API, missing identity); synthetic entry on a real transport; real entry on the mock; malformed entry; the same firmware on any board is authorized (2026-11-30) | No nonzero path | C "unapproved hardware"; B allowlist; C stop-validation-only; `bench-firmware-authorization-unit` | Real API minor per aircraft |
 | H10 | Logging configuration | NORMAL mode, disabled fields, no device, missing attestations | Readiness policy blocks | C "unapproved hardware"; Phase 2 readiness suite | Mode gating (RQ-1) is still open |
 
 ## Review findings (2026-11-17)
@@ -40,7 +40,7 @@
 | 2 Marker deletion | `removeItem` throws, or the marker stays readable; at normal completion and in fault/unclean recovery | State stays locked, Reset blocked, message shown, retry possible, success only when the marker is absent | F "failed marker deletion"; L failed deletion |
 | 2 | Result nobody asked for | Refused | F "MARKER_CLEAR_RESULT" |
 | 3 DShot statistics | Unavailable while USB-only; unavailable after power; low valid; excessive; lost during a sweep; never present | Stop validation not blocked; nonzero blocked with a reason; run aborted on loss or excess | F "DShot statistics" blocks; M single-condition failures |
-| 4 Allowlist evidence | Identity-only real entry; each evidence field missing or malformed; malformed dates, digest, stop value; synthetic entries; changed identity fields | Never matches | F "allowlist evidence"; B allowlist |
+| 4 Approved-firmware verification record (revised 2026-11-30; was stop-validation evidence per board) | Identity-only real entry; each verification field missing or malformed; malformed dates, flags, tags, version text; synthetic entries; changed firmware or API; a changed board still matches and is recorded | Malformed never matches | F "allowlist evidence"; B allowlist |
 
 ## Abort triggers of the Phase 3 task
 

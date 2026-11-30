@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { MotorBoundary, MotorCommandRefused, MSP_SET_MOTOR_ID, buildMotorFrame, parseMotorFrame } from '../src/benchtest/motor-control.js';
 import { MockTransport, Transport } from '../src/preflight/transport.js';
-import { OWNER_APPROVED, REQUIRED_FIELDS, SYNTHETIC_ALLOWLIST, matchAllowlist, validateEntry } from '../src/benchtest/allowlist.js';
+import { APPROVED_FIRMWARE, REQUIRED_FIELDS, SYNTHETIC_ALLOWLIST, matchAllowlist, validateEntry } from '../src/benchtest/allowlist.js';
 import { createMarkerStore } from '../src/benchtest/recovery-marker.js';
 import { BENCH_TIMINGS, MOTOR, RECOVERY_KEY } from '../src/benchtest/constants.js';
 import { STATE, createMachine } from '../src/benchtest/state-machine.js';
@@ -127,30 +127,30 @@ const mkBoundary = (authorize = permissive, tOpts = {}) => {
   pass('two consecutive acknowledgement failures lock the session; one does not');
 }
 
-// ---------- allowlist
+// ---------- approved firmware (the board is collected, not matched)
 {
-  assert.equal(OWNER_APPROVED.length, 2, 'exactly the two owner-approved real combinations (2026-11-17, 2026-11-30)');
-  assert.equal(validateEntry(OWNER_APPROVED[0]), null, 'the approved entry is valid');
-  assert.ok(Object.isFrozen(OWNER_APPROVED) && Object.isFrozen(SYNTHETIC_ALLOWLIST));
+  assert.equal(APPROVED_FIRMWARE.length, 7, 'exactly the seven approved firmware and API pairs');
+  for (const e of APPROVED_FIRMWARE) assert.equal(validateEntry(e), null, `${e.firmware} is a valid entry`);
+  assert.ok(Object.isFrozen(APPROVED_FIRMWARE) && Object.isFrozen(SYNTHETIC_ALLOWLIST));
   const id = { variant: 'BTFL', firmware: '2025.12.5', api: '1.47', targetName: 'SYNTH', boardId: 'SYN1', escFamily: 'Bluejay', escModel: 'synthetic', motorProtocol: 'DSHOT600' };
   assert.ok(matchAllowlist(id, 'mock', SYNTHETIC_ALLOWLIST).entry, 'the synthetic entry matches the mock');
   assert.equal(matchAllowlist(id, 'web-serial', SYNTHETIC_ALLOWLIST).entry, null, 'a synthetic entry never authorizes a real transport');
-  assert.equal(matchAllowlist(id, 'web-serial').entry, null, 'the owner list does not approve a different combination');
-  assert.equal(matchAllowlist(id, 'mock').entry, null);
+  assert.ok(matchAllowlist(id, 'web-serial').entry, 'the approved firmware authorizes a real transport on any board');
+  assert.equal(matchAllowlist(id, 'mock').entry, null, 'a real entry never authorizes the mock');
   for (const f of ['variant', 'firmware', 'api', 'targetName', 'boardId', 'motorProtocol']) {
-    assert.equal(matchAllowlist({ ...id, [f]: f === 'firmware' ? '2026.6.2' : 'other' }, 'mock', SYNTHETIC_ALLOWLIST).entry, null, `a different ${f} does not match`);
+    assert.equal(matchAllowlist({ ...id, [f]: f === 'firmware' ? '2026.6.2' : 'other' }, 'mock', SYNTHETIC_ALLOWLIST).entry, null, `a different ${f} does not match the synthetic fixture`);
     assert.equal(matchAllowlist({ ...id, [f]: '' }, 'mock', SYNTHETIC_ALLOWLIST).entry, null, `an unknown ${f} does not match`);
+    assert.equal(matchAllowlist({ ...id, [f]: '' }, 'web-serial').entry, null, `a real aircraft with unknown ${f} is blocked`);
   }
-  const real = { ...id, targetName: 'REAL', boardId: 'REAL', approvedBy: 'owner', approvedOn: '2026-12-01' };
-  const entry = { ...REAL_ENTRY, targetName: 'REAL', boardId: 'REAL', escModel: 'x' };
+  const entry = { ...REAL_ENTRY };
   assert.equal(validateEntry(entry), null);
-  assert.ok(matchAllowlist({ ...id, targetName: 'REAL', boardId: 'REAL', escModel: 'x' }, 'web-serial', [entry]).entry, 'an owner entry matches exactly');
-  assert.equal(matchAllowlist({ ...id, targetName: 'REAL', boardId: 'REAL', escModel: 'x' }, 'mock', [entry]).entry, null, 'a real entry never authorizes the mock');
+  const other = { ...id, targetName: 'REAL', boardId: 'REAL', escModel: 'x' };
+  assert.ok(matchAllowlist(other, 'web-serial', [entry]).entry, 'an approved-firmware entry matches whatever the board is');
+  assert.equal(matchAllowlist(other, 'mock', [entry]).entry, null, 'a real entry never authorizes the mock');
   for (const f of REQUIRED_FIELDS) assert.notEqual(validateEntry({ ...entry, [f]: '' }), null, `an entry without ${f} is invalid`);
-  assert.notEqual(validateEntry({ ...entry, approvedOn: 'yesterday' }), null);
-  assert.equal(matchAllowlist({ ...id, targetName: 'REAL', boardId: 'REAL', escModel: 'x' }, 'web-serial', [{ ...entry, approvedBy: '' }]).entry, null, 'a malformed entry never matches');
-  void real;
-  pass('allowlist: empty by default; exact match on eight identity fields; synthetic entries are mock-only; malformed entries never match');
+  assert.notEqual(validateEntry({ ...entry, reviewedOn: 'yesterday' }), null);
+  assert.equal(matchAllowlist(other, 'web-serial', [{ ...entry, reviewedBy: '' }]).entry, null, 'a malformed entry never matches');
+  pass('approved firmware: seven exact pairs; the board is not a key; synthetic entries are mock-only; malformed entries never match');
 }
 
 // ---------- recovery marker

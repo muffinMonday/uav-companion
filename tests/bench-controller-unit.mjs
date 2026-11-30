@@ -70,9 +70,9 @@ const reach = {
   pass('unapproved or unready hardware (no allowlist entry, other firmware, unsupported firmware, 3 motors, 3D, no bidirectional DShot, PWM, armed, missing attestations; a missing Blackbox device is no longer a blocker) never reaches a motor command');
 }
 
-// ---------- stop-validation-only mode on a "real" transport kind without an allowlist
+// ---------- stop-validation-only mode on a "real" transport kind whose firmware is not on the approved list (empty list injected)
 {
-  const h = await makeHarness(); h.t.kind = 'web-serial';
+  const h = await makeHarness({ allowlist: [] }); h.t.kind = 'web-serial';
   await h.toReadiness();
   assert.equal(h.caps().mode, 'real');
   assert.equal(h.caps().policy.gatesOk, false, 'real hardware starts locked');
@@ -82,7 +82,7 @@ const reach = {
   assert.equal(h.caps().unlocked, false);
   assert.equal(h.c.unlock(UNLOCK_PHRASE, true).ok, true);
   assert.equal(h.caps().unlocked, true);
-  assert.equal(h.caps().policy.nonzeroOk, false, 'no real combination is approved');
+  assert.equal(h.caps().policy.nonzeroOk, false, 'no firmware is approved in this harness');
   assert.equal(h.caps().canProceed, false);
   assert.equal(h.c.proceed().ok, false);
   assert.equal(h.state(), STATE.READ_ONLY_READINESS);
@@ -100,15 +100,15 @@ const reach = {
   assert.equal(h.caps().usbStopValidated, true);
   pass('stop-validation-only: needs the unlock, sends only external 1000 (permission ceiling 1000), completes with the four-part proof; no nonzero path exists');
 
-  // a real-transport entry on the allowlist is honoured only after the unlock
+  // an approved-firmware entry is honoured only after the unlock
   const entry = { ...REAL_ENTRY };
   const g = await makeHarness({ allowlist: [entry] }); g.t.kind = 'web-serial'; await g.toReadiness();
   assert.equal(g.c.proceed().ok, false, 'locked first');
   g.c.unlock(UNLOCK_PHRASE, true);
-  assert.equal(g.caps().policy.nonzeroOk, true, 'an exact owner entry plus the unlock plus the gates enable the path');
+  assert.equal(g.caps().policy.nonzeroOk, true, 'an exact approved firmware entry plus the unlock plus the gates enable the path');
   const synthOnly = await makeHarness({ allowlist: [{ ...entry, synthetic: true }] }); synthOnly.t.kind = 'web-serial'; await synthOnly.toReadiness(); synthOnly.c.unlock(UNLOCK_PHRASE, true);
   assert.equal(synthOnly.caps().policy.nonzeroOk, false, 'a synthetic entry never authorizes a real transport');
-  pass('an owner allowlist entry works only on the exact combination, after the unlock; synthetic entries never work on a real transport');
+  pass('an approved firmware entry works only for its exact firmware and API pair, after the unlock; synthetic entries never work on a real transport');
 }
 
 // ---------- session unlock expires on reload, reconnect, fault and page loss

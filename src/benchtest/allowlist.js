@@ -1,77 +1,88 @@
-// Motor bench test (Phase 3): the explicit owner-approved test allowlist.
-// A flight controller + ESC combination may receive a NONZERO motor output only if it matches an entry exactly.
-// OWNER_APPROVED is EMPTY. No real combination is approved by default and a candidate firmware is never promoted by code.
-// To approve the first combination the owner supplies the identity fields in REQUIRED_FIELDS and the reviewed evidence in
-// EVIDENCE_FIELDS (see the Phase 3 handoff), and a reviewed commit adds one frozen entry below. Nothing else can add an entry
-// at run time.
+// Motor bench test (Phase 3): the reviewed APPROVED-FIRMWARE table. Motor-test authorization is by FIRMWARE, not by board.
 //
-// Every REAL entry carries the reviewed stop-validation evidence: proof that external 1000 was validated with the ESCs
-// powered, a stable SHA-256 of the trace file that shows it, who reviewed it and when. An entry without valid evidence
-// never matches. No raw flight-controller UID is stored: the digest identifies the trace file only.
+// A real aircraft may be considered for a NONZERO motor output only when its Betaflight firmware version and MSP API version
+// are one exact pair in APPROVED_FIRMWARE. The flight controller target name and board id are still read, shown, recorded and
+// exported, but they are NOT matched: requiring a separate approval for every firmware x board x protocol permutation does not
+// scale, and the per-board powered-stop trace never proved anything about another board.
 //
-// Synthetic entries exist only for the mock transport: they are rejected for any other transport kind, and they carry no
-// evidence, so they can never satisfy the real-hardware evidence requirement.
-import { STOP_EXTERNAL_VALUE } from '../preflight/constants.js';
+// What this table claims, and what it does not:
+//   - It claims SOURCE-VERIFIED firmware compatibility: the official tagged source was compared with the comparison script
+//     (scripts/motor-msp-compare.mjs, report docs/MOTOR_DIAGNOSTICS_MSP_COMPARISON.md) and every message layout the diagnostic
+//     consumes, the MSP_SET_MOTOR behaviour, the external-1000 stop semantics, the DShot enum and the telemetry path matched.
+//   - It does NOT claim that any aircraft is safe, certified or hardware-validated. Whether THIS aircraft may be tested is decided
+//     per session by the readiness gates, the physical and runtime interlocks and the powered-zero verification
+//     (src/benchtest/interlocks.js, state-machine.js). An aircraft that cannot prove a required runtime fact stays blocked.
+//
+// Rules for a new firmware entry (a reviewed code change only; nothing adds an entry at run time):
+//   1. The official tagged source was compared and its exact MSP API is recorded.
+//   2. Every MSP layout the diagnostic consumes is verified, or explicitly implemented in src/preflight/msp-codec.js.
+//   3. MSP_SET_MOTOR and the external-1000 stop semantics (DSHOT_CMD_MOTOR_STOP, non-3D) are verified.
+//   4. The DShot enum, the telemetry path and the Blackbox field-mask bits are recorded in src/preflight/versions.js.
+//   5. Focused regression tests pass.
+// Matching is exact: no wildcard, no "4.5.x", no "or newer", no pre-release, no modified version string.
+//
+// Synthetic entries exist only for the mock transport: they are rejected for any other transport kind, and a real entry never
+// authorizes the mock transport, so the two worlds stay apart.
+import { lookupVersion, STATUS } from '../preflight/versions.js';
+
+// Per-session facts that are NOT in this table and always apply: see interlocks.js (startInterlocks) for the full list.
+export const PER_SESSION_REQUIREMENTS = Object.freeze([
+  'every existing read-only readiness gate',
+  'every physical and runtime safety interlock',
+  'a successful per-session powered-zero verification before any nonzero motor command',
+]);
 
 export const REQUIRED_FIELDS = Object.freeze([
-  'variant', // MSP_FC_VARIANT, e.g. "BTFL"
+  'variant', // MSP_FC_VARIANT, "BTFL"
   'firmware', // MSP_FC_VERSION text, e.g. "2025.12.5"
   'api', // MSP_API_VERSION text, e.g. "1.47"
-  'targetName', // MSP_BOARD_INFO target name
-  'boardId', // MSP_BOARD_INFO four-letter board id
-  'motorProtocol', // DSHOT150 | DSHOT300 | DSHOT600
-  'approvedBy', // owner name or handle
-  'approvedOn', // calendar date, YYYY-MM-DD
+  'sourceTag', // the official Betaflight Git tag that was compared; must equal firmware
+  'sourceVerifiedOn', // calendar date (YYYY-MM-DD) the comparison report was produced
+  'reviewedBy', // owner name or handle who reviewed the comparison
+  'reviewedOn', // calendar date (YYYY-MM-DD) of the review; not before sourceVerifiedOn
 ]);
 
-// Optional, informational ESC description recorded when the combination was approved. NEVER matched and never a gate: since the
-// automatic read-only 4-way scan replaced the manual ESC entry (2026-11-17), eligibility is decided by the flight controller
-// identity alone. These notes only let the scan result say "differs from the ESC family this approval was recorded with".
-export const REFERENCE_FIELDS = Object.freeze(['referenceEscFamily', 'referenceEscNote']);
-
-// Reviewed evidence of the powered stop validation. Required on every real entry, never on a synthetic one.
-export const EVIDENCE_FIELDS = Object.freeze([
-  'stopValidatedOn', // calendar date (YYYY-MM-DD) the owner reviewed the evidence; not after approvedOn
-  'stopValidatedBy', // owner name or handle who reviewed it
-  'stopValidationTraceSha256', // 64 lowercase hex characters: SHA-256 of the exact downloaded trace file
-  'externalStopValue', // number; must equal the external stop constant (1000)
-  'poweredStopValidated', // boolean true: the validation included the powered ESC state (battery connected)
+// Every one must be boolean true on a real entry: these are the facts the source comparison establishes.
+export const VERIFIED_FACT_FIELDS = Object.freeze([
+  'apiRecorded', // the exact MSP API of the tag
+  'layoutsVerified', // every MSP reply layout the diagnostic consumes
+  'motorWriteVerified', // MSP_SET_MOTOR stores motorConvertFromExternal(u16) per motor
+  'externalStopVerified', // external 1000 is DSHOT_CMD_MOTOR_STOP (non-3D); 1001..2000 scale to DSHOT_MIN_THROTTLE..DSHOT_MAX_THROTTLE
+  'dshotEnumVerified', // DSHOT150/300/600 = 5/6/7
+  'telemetryVerified', // MSP_MOTOR_TELEMETRY and MSP_STATUS_EX semantics used by the live checks
+  'fieldMasksRecorded', // Blackbox field-mask bits recorded in versions.js
 ]);
 
-// Owner-approved real combinations. Each entry is frozen and reviewed; the owner approved this one on 2026-11-17 after the
-// powered stop validation (trace SHA-256 below; the raw trace stays in the owner's records, not in the repository).
-export const OWNER_APPROVED = Object.freeze([
+const SOURCE_REPORT = 'docs/MOTOR_DIAGNOSTICS_MSP_COMPARISON.md';
+const entry = (firmware, api, sourceVerifiedOn, note) => Object.freeze({
+  variant: 'BTFL', firmware, api, sourceTag: firmware, sourceVerifiedOn, sourceReport: SOURCE_REPORT,
+  reviewedBy: 'muffinMonday', reviewedOn: sourceVerifiedOn,
+  apiRecorded: true, layoutsVerified: true, motorWriteVerified: true, externalStopVerified: true, dshotEnumVerified: true, telemetryVerified: true, fieldMasksRecorded: true,
+  note,
+});
+
+// The approved firmware. Exactly these seven pairs (comparison run 2026-11-30). 2026.6.2 and every other version are NOT in the
+// list: 2026.6.2 is in the diagnostic version table as a candidate for readiness display only and is never authorized.
+export const APPROVED_FIRMWARE = Object.freeze([
+  ...['4.5.0', '4.5.1', '4.5.2', '4.5.3', '4.5.4', '4.5.5'].map((fw) => entry(fw, '1.46', '2026-11-30',
+    'msp.c, msp_protocol.h, blackbox files, dshot.c and the DShot registration are byte-identical or fact-identical across 4.5.0 to 4.5.5; motor.c differs only in the shutdown delay and a bitbang reboot condition.')),
+  entry('2025.12.5', '1.47', '2026-11-30', 'Layouts and mask bits differ from 4.5.x (versions.js keeps its own row); the external-stop conversion is unchanged.'),
+]);
+
+// Historical hardware-validation evidence. ENGINEERING EVIDENCE ONLY: it is never matched, never required, and it does not widen
+// or narrow authorization. It records what the owner ran (supervised, ESCs powered) before firmware-based authorization existed.
+// No raw flight-controller UID is stored: the digest identifies the trace file only.
+export const HARDWARE_EVIDENCE = Object.freeze([
   Object.freeze({
-    variant: 'BTFL',
-    firmware: '2025.12.5',
-    api: '1.47',
-    targetName: 'STM32F7X2',
-    boardId: 'F722',
-    referenceEscFamily: 'BLHeli_32', // typed by the owner at approval; a scan warning compares against it, nothing more
+    variant: 'BTFL', firmware: '2025.12.5', api: '1.47', targetName: 'STM32F7X2', boardId: 'F722', motorProtocol: 'DSHOT600',
     referenceEscNote: 'Flycolor Raptor 5, BLHeli_32 Rev31.x prototype sample (Proto 31.10.1), as typed by the owner on 2026-11-17',
-    motorProtocol: 'DSHOT600',
-    approvedBy: 'muffinMonday',
-    approvedOn: '2026-11-17',
-    stopValidatedBy: 'muffinMonday',
-    stopValidatedOn: '2026-11-17',
-    stopValidationTraceSha256: '902e5935046d02a5a010db1ba224bd49923a0258d52a73d5a9940675eba29225',
-    externalStopValue: 1000,
-    poweredStopValidated: true,
+    validatedBy: 'muffinMonday', validatedOn: '2026-11-17',
+    stopValidationTraceSha256: '902e5935046d02a5a010db1ba224bd49923a0258d52a73d5a9940675eba29225', externalStopValue: 1000, poweredStopValidated: true,
   }),
   Object.freeze({
-    variant: 'BTFL',
-    firmware: '4.5.2',
-    api: '1.46',
-    targetName: 'AT32F435G',
-    boardId: 'A435',
-    motorProtocol: 'DSHOT600',
-    approvedBy: 'muffinMonday',
-    approvedOn: '2026-11-30',
-    stopValidatedBy: 'muffinMonday',
-    stopValidatedOn: '2026-11-30',
-    stopValidationTraceSha256: '081cdb0f69c70b9a46d233a51446dfe559d1846815997035b832bee6144a2c23',
-    externalStopValue: 1000,
-    poweredStopValidated: true,
+    variant: 'BTFL', firmware: '4.5.2', api: '1.46', targetName: 'AT32F435G', boardId: 'A435', motorProtocol: 'DSHOT600',
+    validatedBy: 'muffinMonday', validatedOn: '2026-11-30',
+    stopValidationTraceSha256: '081cdb0f69c70b9a46d233a51446dfe559d1846815997035b832bee6144a2c23', externalStopValue: 1000, poweredStopValidated: true,
   }),
 ]);
 
@@ -84,10 +95,14 @@ export const SYNTHETIC_ALLOWLIST = Object.freeze([
 ]);
 
 const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
-// What an entry is matched on: the flight controller identity and the motor protocol only. The ESC is not a matching input.
-// Documented limitation: the approval's powered stop validation ran with one ESC set; a different ESC set behind the same
-// flight controller now matches. The 4-way scan result, and a visible warning when the reported family differs, compensate.
-const IDENTITY_FIELDS = Object.freeze(['variant', 'firmware', 'api', 'targetName', 'boardId', 'motorProtocol']);
+// What a REAL entry is matched on: the Betaflight variant and the exact firmware and API pair. Nothing else.
+const REAL_MATCH_FIELDS = Object.freeze(['variant', 'firmware', 'api']);
+// What a SYNTHETIC (mock-only) entry is matched on: the fixture's full identity, as before.
+const SYNTHETIC_MATCH_FIELDS = Object.freeze(['variant', 'firmware', 'api', 'targetName', 'boardId', 'motorProtocol']);
+// Identity that must be PRESENT (collected) for any match, although the board is not a matching key. The DShot protocol must be
+// one of the three the bench supports; the readiness protocol gate enforces the same set independently.
+const COLLECTED_FIELDS = Object.freeze(['variant', 'firmware', 'api', 'targetName', 'boardId', 'motorProtocol']);
+export const BENCH_DSHOT_PROTOCOLS = Object.freeze(['DSHOT150', 'DSHOT300', 'DSHOT600']);
 
 // A real calendar date in YYYY-MM-DD form (2026-02-30 and 2026-13-01 are rejected).
 export function isCalendarDate(v) {
@@ -96,37 +111,46 @@ export function isCalendarDate(v) {
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v;
 }
 
-// Returns null when valid, else the reason. A synthetic entry (synthetic: true) is identity-only and mock-only; any other
-// entry is a real-hardware entry and needs the identity, the approval and every evidence field.
+// Returns null when valid, else the reason. A synthetic entry (synthetic: true) is identity-only and mock-only; any other entry is
+// a real firmware entry and needs the identity, the source-verification record and every verified fact. A malformed entry never matches.
 export function validateEntry(e) {
   if (!e || typeof e !== 'object') return 'entry is not an object';
-  for (const f of REQUIRED_FIELDS) if (!nonEmpty(e[f])) return `missing ${f}`;
-  if (!isCalendarDate(e.approvedOn)) return 'approvedOn must be a calendar date, YYYY-MM-DD';
-  for (const f of REFERENCE_FIELDS) if (e[f] !== undefined && !nonEmpty(e[f])) return `${f} must be a non-empty string when present`;
-  if (e.synthetic === true) return null;
+  if (e.synthetic === true) {
+    for (const f of SYNTHETIC_MATCH_FIELDS.concat(['approvedBy', 'approvedOn'])) if (!nonEmpty(e[f])) return `missing ${f}`;
+    if (!isCalendarDate(e.approvedOn)) return 'approvedOn must be a calendar date, YYYY-MM-DD';
+    return null;
+  }
   if (e.synthetic !== undefined && e.synthetic !== false) return 'synthetic must be absent, false or true';
-  for (const f of EVIDENCE_FIELDS) if (e[f] === undefined || e[f] === null || e[f] === '') return `missing ${f}`;
-  if (!nonEmpty(e.stopValidatedBy)) return 'stopValidatedBy must name the reviewer';
-  if (!isCalendarDate(e.stopValidatedOn)) return 'stopValidatedOn must be a calendar date, YYYY-MM-DD';
-  if (e.stopValidatedOn > e.approvedOn) return 'the evidence must be reviewed on or before the approval date';
-  if (typeof e.stopValidationTraceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(e.stopValidationTraceSha256)) return 'stopValidationTraceSha256 must be 64 lowercase hex characters';
-  if (e.externalStopValue !== STOP_EXTERNAL_VALUE) return `externalStopValue must be ${STOP_EXTERNAL_VALUE}`;
-  if (e.poweredStopValidated !== true) return 'poweredStopValidated must be true';
+  for (const f of REQUIRED_FIELDS) if (!nonEmpty(e[f])) return `missing ${f}`;
+  if (e.variant !== 'BTFL') return 'only Betaflight (BTFL) is in scope';
+  if (!isCalendarDate(e.sourceVerifiedOn)) return 'sourceVerifiedOn must be a calendar date, YYYY-MM-DD';
+  if (!isCalendarDate(e.reviewedOn)) return 'reviewedOn must be a calendar date, YYYY-MM-DD';
+  if (e.reviewedOn < e.sourceVerifiedOn) return 'the review cannot precede the source comparison';
+  if (e.sourceTag !== e.firmware) return 'sourceTag must be the exact tag of the firmware';
+  // exact version text only: no wildcard, range, pre-release or modified string
+  if (!/^(\d+\.\d+\.\d+)$/.test(e.firmware) || !/^\d+\.\d+$/.test(e.api)) return 'firmware must be an exact release number and api an exact major.minor pair';
+  for (const f of VERIFIED_FACT_FIELDS) if (e[f] !== true) return `${f} must be true`;
+  // the diagnostic version table must know the pair, with its mask bits recorded (rule 4)
+  const row = lookupVersion(e.firmware, e.api);
+  if (row.status === STATUS.UNSUPPORTED || !row.maskBits) return 'the pair is not in the diagnostic version table with recorded field masks';
   return null;
 }
 
 // identity: { variant, firmware, api, targetName, boardId, motorProtocol } read from the flight controller. Extra keys are ignored.
+// A REAL entry is matched on variant, firmware and API only; targetName and boardId must be present (collected) but are never compared.
 // Returns { entry } on an exact match, else { entry: null, reason }.
-export function matchAllowlist(identity, transportKind, list = OWNER_APPROVED) {
+export function matchAllowlist(identity, transportKind, list = APPROVED_FIRMWARE) {
   if (!identity) return { entry: null, reason: 'no identity' };
-  for (const f of IDENTITY_FIELDS) {
+  for (const f of COLLECTED_FIELDS) {
     if (!nonEmpty(identity[f])) return { entry: null, reason: `${f} is not known` };
   }
+  if (!BENCH_DSHOT_PROTOCOLS.includes(identity.motorProtocol)) return { entry: null, reason: 'the motor protocol is not DSHOT150, DSHOT300 or DSHOT600' };
   for (const e of list) {
-    if (validateEntry(e)) continue; // a malformed entry, or a real entry without valid evidence, never matches
+    if (validateEntry(e)) continue; // a malformed or incomplete entry never matches
     if (e.synthetic === true && transportKind !== 'mock') continue; // synthetic entries are mock-only
     if (e.synthetic !== true && transportKind === 'mock') continue; // a real entry never authorizes the mock either (keeps the two worlds apart)
-    if (IDENTITY_FIELDS.every((f) => e[f] === identity[f])) return { entry: e };
+    const fields = e.synthetic === true ? SYNTHETIC_MATCH_FIELDS : REAL_MATCH_FIELDS;
+    if (fields.every((f) => e[f] === identity[f])) return { entry: e };
   }
-  return { entry: null, reason: 'this combination is not on the owner-approved test allowlist (or its entry lacks valid reviewed stop-validation evidence)' };
+  return { entry: null, reason: 'this firmware and MSP API pair is not on the reviewed approved-firmware list for motor tests' };
 }

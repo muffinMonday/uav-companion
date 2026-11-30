@@ -228,11 +228,11 @@ export function createMachine(opts = {}) {
       UNLOCK: T(SELF, (p) => (ctx.mode !== 'real' ? 'mock mode needs no unlock' : p.phrase === UNLOCK_PHRASE && p.acknowledged === true ? true : 'the unlock phrase and acknowledgement are required'),
         () => { ctx.unlocked = true; recomputePolicy(); return []; }),
       LOCK: T(SELF, null, () => { ctx.unlocked = false; recomputePolicy(); return []; }),
-      READINESS_OK: T(S.SAFE_STATE_INIT, () => (ctx.policy && ctx.policy.nonzeroOk ? true : 'readiness or the allowlist is not satisfied'), () => { ctx.flow = 'bench'; return [{ type: 'start-safe-state' }]; }),
+      READINESS_OK: T(S.SAFE_STATE_INIT, () => (ctx.policy && ctx.policy.nonzeroOk ? true : 'readiness or the approved-firmware check is not satisfied'), () => { ctx.flow = 'bench'; return [{ type: 'start-safe-state' }]; }),
       // USB-only stop validation (battery attested disconnected): an FC command and read-back check, not proof of a physical stop
       ENTER_STOP_VALIDATION: T(S.STOP_VALIDATION_ONLY, () => (ctx.policy && ctx.policy.stopValidationOk ? true : 'readiness gates are not satisfied'), () => { ctx.stop = freshStop(); ctx.flow = 'usb-stopval'; return [{ type: 'start-stop-validation' }]; }),
       // Powered stop validation: the full physical-safety flow (safe state, fresh checklist, final hold, verified marker, ready to connect power).
-      // Needs the USB-only validation first and no allowlist entry (the entry itself needs this evidence); it can never reach MOTOR_READY.
+      // Needs the USB-only validation first; it needs no approved-firmware entry and can never reach MOTOR_READY.
       ENTER_POWERED_STOP_VALIDATION: T(S.SAFE_STATE_INIT, () => {
         if (!(ctx.policy && ctx.policy.stopValidationOk)) return 'readiness gates are not satisfied';
         if (ctx.usbStopValidated !== true) return 'complete the USB-only stop validation first';

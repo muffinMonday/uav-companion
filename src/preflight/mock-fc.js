@@ -36,7 +36,7 @@ export function payloadFor(name, fc) {
     case 'MSP_BOARD_INFO': {
       const a = (x) => [...x].map((c) => c.charCodeAt(0));
       const t = a(fc.target || 'SYNTH');
-      const base = [...a('SYN1'), 0, 0, 0, 1, t.length, ...t];
+      const base = [...a(fc.boardId || 'SYN1'), 0, 0, 0, 1, t.length, ...t];
       if (fc.mcuTypeId === undefined && !fc.manufacturer && !fc.boardName) return base;
       const bn = a(fc.boardName || ''), mf = a(fc.manufacturer || '');
       return [...base, bn.length, ...bn, mf.length, ...mf, ...Array(32).fill(0), fc.mcuTypeId ?? 0];

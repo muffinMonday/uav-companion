@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { OWNER_APPROVED, SYNTHETIC_ALLOWLIST } from '../src/benchtest/allowlist.js';
+import { APPROVED_FIRMWARE, HARDWARE_EVIDENCE, SYNTHETIC_ALLOWLIST } from '../src/benchtest/allowlist.js';
 import { BENCH_TIMINGS, MOTOR } from '../src/benchtest/constants.js';
 import { DISCLAIMER } from '../src/benchtest/result.js';
 import { benchEnabled, overrideBenchFlagForTests } from '../src/benchtest/flag.js';
@@ -132,10 +132,12 @@ overrideBenchFlagForTests(false); assert.equal(benchEnabled(), false); overrideB
 assert.ok(!/localStorage|sessionStorage|cookie|location\.|URLSearchParams/.test(code(path.join(ROOT, 'src/benchtest/flag.js'))));
 pass('the Phase 3 flag defaults off; the override is an explicit in-memory call; nothing is stored or read from the URL');
 
-// 8. the allowlist: exactly one owner-approved real combination; the synthetic fixture stays mock-only
-assert.equal(OWNER_APPROVED.length, 2); // 2025.12.5 STM32F722 (2026-11-17) and 4.5.2 AT32F435G (2026-11-30)
+// 8. the approved-firmware list: exactly seven exact firmware and API pairs, no board keys; the synthetic fixture stays mock-only
+assert.deepEqual(APPROVED_FIRMWARE.map((e) => `${e.firmware}/${e.api}`), ['4.5.0/1.46', '4.5.1/1.46', '4.5.2/1.46', '4.5.3/1.46', '4.5.4/1.46', '4.5.5/1.46', '2025.12.5/1.47']);
+assert.ok(APPROVED_FIRMWARE.every((e) => !('targetName' in e) && !('boardId' in e)), 'no board key in an approved-firmware entry');
+assert.equal(HARDWARE_EVIDENCE.length, 2); // 2025.12.5 STM32F722 (2026-11-17) and 4.5.2 AT32F435G (2026-11-30): history only
 assert.ok(SYNTHETIC_ALLOWLIST.every((e) => e.synthetic === true && e.targetName === 'SYNTH'));
-pass('exactly two real FC/ESC combinations are owner-approved; the synthetic fixture stays mock-only');
+pass('exactly seven firmware and API pairs are approved, with no board key; two hardware records are history only; the synthetic fixture stays mock-only');
 
 // 9. wording: no safety claim, no health verdict, in strings of the bench code or page
 const CLAIM = /safe to fly|airworth|certified|fault[- ]free|guarantee/i;
