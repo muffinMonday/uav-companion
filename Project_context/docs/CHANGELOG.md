@@ -1,3 +1,6 @@
+## 2026-11-30 - UX polish and pagination (unreleased)
+- Trip Funds paging and summary spacing, My sessions sections/status chips/paging, Flying areas paging, XP history context and dialog sizing, Steam hours by simulator and help view. Four additive migrations (`20261201100000` to `20261201130000`), see CURRENT_STATUS.
+
 ## 2026-11-29 - Trip Funds completed (phases 0 to 7)
 - Opt-in common fund bookkeeping for shared trips is live and part of the standard production build (`VITE_TRIP_FUNDS=1` in `scripts/deploy-config.js`): requests, confirmations, expenses with exact splits, reversals, closing; phase 7 added the controls on the trip page, a manager and remaining-fund line on trip cards, "Everyone in party" requests (one atomic idempotent call), a per-member balance chart and a read-only member ledger. Migrations `20261129100000` to `20261129130000` and `20261130100000`; commits `c4cd718` to `43d78c5`; gh-pages `20cc614b3f0c`. Record: `docs/backlogs/completed/trip-funds/TRIP_FUNDS_BACKLOG.md`. Residual risks: no real parallel-connection concurrency test; account-deletion name anonymisation undecided.
 
