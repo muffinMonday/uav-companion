@@ -1848,3 +1848,10 @@ dialog.area-dialog::backdrop{background:rgba(0,0,0,.4)}
 
 /* dark mode while the native dark tile source is unavailable (quota or outage): the standard tiles, inverted; only the base layer carries .base-tiles */
 :root[data-theme="dark"] .base-tiles-inverted{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
+.pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:12px 0}
+.pager .btn{min-height:44px;min-width:44px}
+.pager-status{flex:1 1 auto;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums;min-width:0}
+.pager[aria-busy=true] .pager-status{opacity:var(--disabled-opacity)}
+.area-ex-list[aria-busy=true]{opacity:var(--disabled-opacity)}
+.area-ex-list:focus{outline:none}.area-ex-list:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:420px){.pager-status{order:-1;flex-basis:100%}.pager .btn{flex:1 1 40%}}
