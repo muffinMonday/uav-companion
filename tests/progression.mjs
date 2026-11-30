@@ -113,7 +113,7 @@ await p.waitForSelector('#prog-dialog[open] .prog-hist-row', { timeout: 3000 });
 const rows = await p.$$eval('#prog-dialog .prog-hist-row', (rs) => rs.map((r) => r.textContent));
 ok(rows.length === 11 && /\+75 XP/.test(rows[0]) && /Adjusted by an administrator: A welcome bonus/.test(rows[0]) && rows.slice(1).every((t) => /\+10 XP.*Simulator playtime/.test(t)), 'the XP history lists every change newest first, and the adjustment shows its reason');
 ok(await p.locator('#prog-dialog .btn-row button', { hasText: 'Show more' }).isHidden(), 'with no "show more" when it all fits');
-await p.click('#prog-dialog .btn-row button:last-child'); await p.waitForTimeout(300);
+await p.click('#prog-dialog .prog-close'); await p.waitForTimeout(300);
 
 // ---------- other people, in the profile popover
 const popFor = async (name) => {

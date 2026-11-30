@@ -104,3 +104,14 @@ ok(api.peek('friend', 'id204')?.visible === true && api.peek('friend', 'id0') ==
   ok(thrown === 'boom', 'a database error is thrown for the caller to ignore');
   ok((await createProgression({ rpc: async () => ({ data: 'junk', error: null }) }).many('member', ['x'])).get('x').visible === false, 'an answer that is not a list leaves everyone hidden');
 }
+
+// ---------- XP history context (names resolved by the database; none = generic text, never a guess)
+{
+  const c = cleanHistory({ items: [{ id: 3, amount: 10, source: 'sim', created_at: 'x', context: { names: ['Liftoff', 'Uncrashed'] } }, { id: 2, amount: 5, source: 'attendance', created_at: 'x', context: { names: [7, '', 'Sunday freestyle'] } }, { id: 1, amount: 10, source: 'sim', created_at: 'x' }, { id: 0, amount: 1, source: 'sim', context: { names: 'nope' } }] });
+  ok(c.items[0].names.join() === 'Liftoff,Uncrashed' && c.items[1].names.join() === 'Sunday freestyle' && c.items[2].names.length === 0 && c.items[3].names.length === 0, 'history names are kept only when they are non-empty text');
+  ok(cleanHistory({ items: [{ id: 1, amount: 1, source: 'sim', context: { names: Array.from({ length: 20 }, () => 'x'.repeat(200)) } }] }).items[0].names.length === 6, 'and bounded');
+  ok(describeHistory(c.items[0]).context === 'Playtime synced from Liftoff, Uncrashed' && describeHistory(c.items[0]).detail === 'Simulator playtime', 'a simulator row names the simulators');
+  ok(describeHistory(c.items[2]).context === '' && describeHistory(c.items[2]).detail === 'Simulator playtime', 'a simulator row without attribution stays generic');
+  ok(describeHistory(c.items[1]).context === 'Sunday freestyle' && describeHistory({ amount: 70, source: 'hosting', names: ['Field day'] }).context === 'Field day' && describeHistory({ amount: 50, source: 'community_area', names: ['Quarry'] }).context === 'Quarry', 'sessions and areas are named');
+  ok(describeHistory({ amount: -5, source: 'attendance', names: [] }).detail === 'Flight session attendance removed' && describeHistory({ amount: 5, source: 'admin', reason: 'r', names: ['x'] }).context === '', 'a reversal is worded as one; an administrator adjustment never takes a name');
+}

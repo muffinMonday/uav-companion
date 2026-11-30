@@ -20,6 +20,20 @@ export function cleanApps(rows) {
   return Array.isArray(rows) ? rows.filter((a) => a && Number.isFinite(Number(a.app_id)) && typeof a.name === 'string' && a.name).map((a) => ({ id: Number(a.app_id), name: a.name.slice(0, 80) })).slice(0, 50) : [];
 }
 
+/** my_steam_apps as [{ id, name, minutes }]: the caller's own total recorded minutes (what Steam last reported, all time) per approved simulator. */
+export function cleanSimulators(rows) {
+  return Array.isArray(rows) ? rows.filter((a) => a && Number.isFinite(Number(a.app_id)) && typeof a.name === 'string' && a.name).map((a) => ({ id: Number(a.app_id), name: a.name.slice(0, 80), minutes: int(a.minutes) })).slice(0, 50) : [];
+}
+
+/** "none", "35 min", "2 h", "12.5 h" for a number of minutes. */
+export function hoursText(minutes) {
+  const m = int(minutes);
+  if (m === 0) return 'none';
+  if (m < 60) return `${m} min`;
+  const h = Math.round((m / 60) * 10) / 10;
+  return `${Number.isInteger(h) ? h : h.toFixed(1)} h`;
+}
+
 /** "a few seconds", "5 minutes" until `iso`, or '' when it is not in the future. */
 export function waitText(iso, now = Date.now()) {
   const s = Math.ceil((Date.parse(iso) - +now) / 1000);
@@ -63,6 +77,8 @@ export function createSteam(client) {
   return {
     async status() { return cleanSteam(await rpc('my_steam')); },
     async apps() { return cleanApps(await rpc('list_steam_apps')); },
+    /** Recorded minutes per approved simulator for the caller (my_steam_apps). */
+    async simulators() { return cleanSimulators(await rpc('my_steam_apps')); },
     unlink: () => rpc('unlink_steam'),
     /** The Steam sign-in address for a person who wants to link; `returnUrl` is where Steam sends them back (it must be an origin the project allows). */
     async startLink(returnUrl) { const d = await invoke('steam-link', { return: returnUrl }); if (!isSteamSignIn(d?.url)) throw new Error('Steam linking is not available right now.'); return d.url; },

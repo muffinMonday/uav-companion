@@ -125,7 +125,7 @@ await sql(`select public.award_xp($1, 50, 'attendance', 'session:private', 'a pr
 let h = await one(B, 'public.my_xp_history()');
 ok(h.items.length === 8 && h.next === null && h.items[0].source === 'admin' && h.items[0].amount === -300 && h.items[0].reason === 'Corrected a duplicate', 'my history lists every change newest first, and an administrator adjustment shows its reason');
 ok(h.items.filter((x) => x.source === 'attendance').every((x) => x.reason === null && x.amount === 50), 'other kinds show no reason');
-ok(h.items.every((x) => Object.keys(x).sort().join() === 'amount,created_at,id,reason,source'), 'and nothing else about the row (no actor, no reference)');
+ok(h.items.every((x) => Object.keys(x).sort().join() === 'amount,context,created_at,id,reason,source'), 'and nothing else about the row (no actor, no reference; context holds only resolved names)');
 ok(h.items.every((x, i, a) => i === 0 || a[i - 1].id > x.id), 'in newest-first order');
 const p1 = await one(B, 'public.my_xp_history(null, 3)');
 ok(p1.items.length === 3 && p1.next === p1.items[2].id, 'a page of 3 says where the next one starts');

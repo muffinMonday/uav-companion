@@ -1,5 +1,5 @@
 // The app side of Steam (src/steam.js): validation of what the database returns, the wording, reading the result Steam's sign-in leaves in the address, and the calls. No browser, no network.
-import { cleanSteam, cleanApps, waitText, returnResult, withoutResult, isSteamSignIn, createSteam, RESULT_TEXT } from '../src/steam.js';
+import { cleanSteam, cleanApps, cleanSimulators, hoursText, waitText, returnResult, withoutResult, isSteamSignIn, createSteam, RESULT_TEXT } from '../src/steam.js';
 const ok = (c, m) => console.log((c ? 'PASS' : 'FAIL') + '  ' + m);
 
 // ---------- cleaning
@@ -64,3 +64,10 @@ reply = new Error('permission denied');
 err = null; try { await api.status(); } catch (e) { err = e.message; }
 ok(err === 'permission denied', 'a database error is thrown with its message');
 ok(!calls.some((c) => JSON.stringify(c).includes('playtime') || JSON.stringify(c).includes('minutes')), 'the app never sends playtime anywhere');
+
+// ---------- hours by simulator
+ok(JSON.stringify(cleanSimulators([{ app_id: 410340, name: 'Liftoff', minutes: 125 }, { app_id: 'x', name: 'bad', minutes: 5 }, { app_id: 1, name: '', minutes: 5 }, null, { app_id: '641780', name: 'DRL', minutes: -4 }, { app_id: 2, name: 'N', minutes: 'lots' }])) === JSON.stringify([{ id: 410340, name: 'Liftoff', minutes: 125 }, { id: 641780, name: 'DRL', minutes: 0 }, { id: 2, name: 'N', minutes: 0 }]) && cleanSimulators('nope').length === 0, 'the per-simulator rows drop bad entries and bad minutes read as 0');
+ok(cleanSimulators(Array.from({ length: 80 }, (_, i) => ({ app_id: i + 1, name: 'n', minutes: 1 }))).length === 50, 'and are bounded');
+ok(hoursText(0) === 'none' && hoursText(35) === '35 min' && hoursText(60) === '1 h' && hoursText(120) === '2 h' && hoursText(200) === '3.3 h' && hoursText(59.9) === '59 min' && hoursText(null) === 'none' && hoursText(-5) === 'none', 'hours read as none, minutes, or hours with one decimal');
+reply = [{ app_id: 410340, name: 'Liftoff', minutes: 90 }];
+{ const r = await api.simulators(); ok(r[0].minutes === 90 && calls.at(-1)[1] === 'my_steam_apps' && calls.at(-1)[2] === undefined, 'simulators reads my_steam_apps with no arguments (the database knows the caller)'); }
