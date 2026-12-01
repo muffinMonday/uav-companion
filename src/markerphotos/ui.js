@@ -1,0 +1,198 @@
+// Marker photo journal UI (only in a build with VITE_MARKER_PHOTOS=1, see gate.js). One collapsed-by-default "Photos (n/5)" disclosure per marker, for
+//   * a marker of a SHARED trip (every joined member adds and sees photos, sees who checked in; the uploader and the trip owner delete), and
+//   * a Home marker (owner-only gallery; never shared, never earns XP).
+// Nothing is fetched until a person opens the disclosure (no automatic image loads); photo bytes come through the marker-photo function with the person's own session and are
+// shown from short-lived object URLs. All text is set with textContent. The server decides everything (membership, limits, XP); this file only presents it.
+import './markerphotos.css';
+import { createMarkerPhotosApi, isUuid, explain } from './api.js';
+import { prepareMarkerPhoto, MARKER_PHOTO } from './image.js';
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const msg = (e) => (e?.code && e?.message ? e.message : explain(e).message); // api.js already turned database words into plain text
+const dateLabel = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }); };
+const timeLabel = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`; };
+
+export const RULES_TEXT = [
+  'Shared trip photos: every joined party member can add up to five photos per marker and see them. You can delete your own; the trip owner can delete any.',
+  'Check-in XP needs a photo on the marker and at least two joined party members when you check in: +30 for a main stop, +10 for a Side Quest. Each member checks in once, and a check-in is permanent.',
+  'Each of the first five photos ever added to a marker earns its uploader +10 XP. Deleting the last photo takes the check-in XP back until another photo is added; the upload XP stays.',
+];
+
+/** Which gallery a marker belongs to: { scope: 'shared', trip } | { scope: 'home' } | null (not offered). */
+export function scopeOf(item, store) {
+  if (!item) return null;
+  if (item.type === 'residence') return { scope: 'home' };
+  const t = item.tripId ? store.getTrip(item.tripId) : null;
+  return t?.shared ? { scope: 'shared', trip: t.id } : null;
+}
+
+export function createMarkerPhotos({ getClient, store, toast = () => {}, confirmLast = null }) {
+  let api = null, apiFor = null, feature = null, featureAt = 0;
+  const A = () => { const c = getClient?.(); if (!c) return null; if (c !== apiFor) { apiFor = c; api = createMarkerPhotosApi(c); feature = null; } return api; };
+  const urls = new Map(); // photo id -> object URL (small LRU: at most 40 images at 300 KB)
+  const remember = (id, url) => { urls.set(id, url); if (urls.size > 40) { const [k, v] = urls.entries().next().value; URL.revokeObjectURL(v); urls.delete(k); } };
+  async function imageUrl(id) { if (urls.has(id)) return urls.get(id); const blob = await A().fetchPhoto(id); const u = URL.createObjectURL(blob); remember(id, u); return u; }
+  const forget = (id) => { const u = urls.get(id); if (u) { URL.revokeObjectURL(u); urls.delete(id); } };
+
+  async function enabled() { // the server switch, asked at most once a minute
+    const a = A(); if (!a) return false;
+    if (feature === null || Date.now() - featureAt > 60000) { try { feature = (await a.feature()).enabled === true; } catch { feature = false; } featureAt = Date.now(); }
+    return feature;
+  }
+
+  // ---- the shared check-in hook for checkin-ui.js: which shared markers this person already checked in at (from the server), and recording a new one
+  const done = new Set(), listeners = new Set(), countsAt = new Map();
+  const changed = () => { for (const f of listeners) { try { f(); } catch { /* a listener failed: ignore */ } } };
+  async function loadCounts(trip) {
+    if (Date.now() - (countsAt.get(trip) ?? 0) < 60000) return;
+    countsAt.set(trip, Date.now());
+    try { const c = await A().checkinCounts(trip); let any = false; for (const [id, v] of Object.entries(c || {})) if (v?.mine && !done.has(id)) { done.add(id); any = true; } if (any) changed(); } catch { countsAt.delete(trip); }
+  }
+  const hook = {
+    handles: (item) => { const sc = scopeOf(item, store); if (sc?.scope !== 'shared' || feature !== true) return false; loadCounts(sc.trip); return true; },
+    done: (id) => done.has(id),
+    async record(item, fix) {
+      const sc = scopeOf(item, store); if (!sc || sc.scope !== 'shared' || !A()) return { ok: false, message: 'Shared check-ins need a connection.' };
+      try {
+        const r = await A().checkin(sc.trip, item.id, fix);
+        done.add(item.id); changed();
+        toast(r.status === 'already_checked_in' ? 'You had already checked in here.' : !r.eligible ? 'Checked in. Fewer than two party members had joined, so this check-in earns no XP.' : r.active ? `Checked in · +${r.xp} XP` : `Checked in · +${r.award} XP once this marker has a photo`, 6000);
+        if (r.xp > 0) document.dispatchEvent(new CustomEvent('markerphotos:xp'));
+        return { ok: true, at: r.checked_in_at };
+      } catch (e) { return { ok: false, message: msg(e) }; }
+    },
+  };
+  enabled().then((on) => { if (on) changed(); });
+
+  /** The gallery for one marker, or null when it has none to offer. Everything inside loads lazily. */
+  function section(item, { onChange = () => {} } = {}) {
+    const sc = scopeOf(item, store);
+    if (!sc || !A()) return null;
+    const box = el('details', 'mp'); box.dataset.scope = sc.scope;
+    const sum = el('summary', '', 'Photos'); box.append(sum);
+    const body = el('div', 'mp-body'); body.hidden = true; box.append(body);
+    const status = el('p', 'mp-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+    const grid = el('ul', 'mp-grid');
+    const actions = el('div', 'mp-actions');
+    const file = el('input', 'mp-file'); file.type = 'file'; file.accept = 'image/jpeg,image/png,image/webp,image/heic,image/heif'; file.tabIndex = -1; file.setAttribute('aria-hidden', 'true');
+    const add = el('button', 'btn', 'Add photo'); add.type = 'button';
+    actions.append(add, file);
+    const roster = el('div', 'mp-roster-box'); roster.hidden = true;
+    const help = el('details', 'mp-help'); help.append(el('summary', '', sc.scope === 'home' ? 'Who can see this' : 'How photos and XP work'));
+    if (sc.scope === 'home') help.append(el('p', '', 'Only you can see these photos. A Home marker is never shared and photos here never earn XP.'));
+    else for (const t of RULES_TEXT) help.append(el('p', '', t));
+    body.append(status, grid, actions, roster, help);
+
+    let data = null, loaded = false, busy = false, token = null, opened = false;
+    const setStatus = (text, err = false) => { status.textContent = text; status.classList.toggle('err', !!err); status.hidden = !text; if (err) status.setAttribute('role', 'alert'); else status.setAttribute('role', 'status'); };
+    const label = () => { sum.textContent = data ? `Photos (${data.count}/${data.max})` : 'Photos'; };
+    label();
+
+    async function load() {
+      setStatus('Loading…');
+      try {
+        if (!(await enabled())) { box.hidden = true; return; }
+        data = await A().list(sc.scope, sc.trip, item.id);
+        let ck = null;
+        if (sc.scope === 'shared') { try { ck = await A().checkinStatus(sc.trip, item.id); } catch { ck = null; } }
+        loaded = true; setStatus(''); paint(ck);
+      } catch (e) { setStatus(msg(e), true); }
+    }
+    function paint(ck) {
+      label(); grid.replaceChildren();
+      if (!data.photos.length) setStatus(data.can_add ? 'No photos yet.' : ''); else if (!busy || status.textContent === 'No photos yet.') setStatus('');
+      const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { for (const en of es) if (en.isIntersecting) { io.unobserve(en.target); en.target.__load?.(); } }) : null;
+      data.photos.forEach((p, i) => {
+        const li = el('li', 'mp-cell'); const b = el('button', 'mp-thumb'); b.type = 'button';
+        b.setAttribute('aria-label', `Photo ${i + 1} of ${data.photos.length}${p.caption ? ': ' + p.caption : ''}, by ${p.uploader_name}. Open`);
+        const img = el('img'); img.alt = p.caption || `Photo ${i + 1}`; img.decoding = 'async'; img.width = 88; img.height = 88; b.append(img);
+        b.__load = async () => { try { img.src = await imageUrl(p.id); } catch { b.disabled = true; b.title = 'This photo is not available'; } };
+        if (io) io.observe(b); else b.__load();
+        b.addEventListener('click', () => viewer(i, b));
+        li.append(b, el('span', 'mp-by', `${p.uploader_name} · ${dateLabel(p.created_at)}`));
+        grid.append(li);
+      });
+      add.hidden = !data.can_add; add.disabled = busy;
+      if (!data.can_add && data.count >= data.max) setStatus(`This marker has ${data.max} photos. Delete one to add another.`);
+      roster.replaceChildren(); roster.hidden = !ck;
+      if (ck) {
+        roster.append(el('p', 'mp-sub', `Party check-ins (${ck.roster.length})`));
+        if (!ck.roster.length) roster.append(el('p', 'mp-status', 'Nobody has checked in here yet.'));
+        else { const ul = el('ul', 'mp-roster'); for (const r of ck.roster) { const li = el('li', r.mine ? 'me' : ''); li.append(el('span', '', r.mine ? `${r.name} (you)` : r.name), el('span', '', timeLabel(r.checked_in_at))); ul.append(li); } roster.append(ul); }
+        if (ck.mine) roster.append(el('p', 'mp-status', ck.mine.eligible ? (ck.mine.active ? `Your check-in earned +${ck.mine.xp} XP.` : `Your check-in earns +${ck.mine.award} XP once this marker has a photo.`) : `Your check-in was recorded when fewer than ${ck.min_party} party members had joined, so it earns no XP.`));
+        else roster.append(el('p', 'mp-status', ck.party_size >= ck.min_party ? `Check in at the marker to earn +${ck.award} XP (needs a photo).` : `Check-in XP needs at least ${ck.min_party} joined party members.`));
+      }
+      sc.last = ck;
+    }
+    async function refresh() { try { data = await A().list(sc.scope, sc.trip, item.id); const ck = sc.scope === 'shared' ? await A().checkinStatus(sc.trip, item.id).catch(() => null) : null; paint(ck); onChange(data); } catch (e) { setStatus(msg(e), true); } }
+
+    box.addEventListener('toggle', () => { body.hidden = !box.open; if (box.open && !opened) { opened = true; load(); } });
+    add.addEventListener('click', () => file.click());
+    file.addEventListener('change', async () => {
+      const f = file.files?.[0]; file.value = '';
+      if (!f || busy) return;
+      busy = true; add.disabled = true; setStatus('Optimizing the photo…');
+      try {
+        const prep = await prepareMarkerPhoto(f);
+        if (!prep.ok) { setStatus(prep.message, true); return; }
+        setStatus('Uploading…');
+        token = token || crypto.randomUUID();
+        let res;
+        try { res = await A().upload({ scope: sc.scope, trip: sc.trip, marker: item.id, blob: prep.blob, idem: token }); token = null; }
+        catch (e) { if (e?.code !== 'network') token = null; throw e; } // keep the token only when no answer arrived (a retry must not add a second photo)
+        setStatus('');
+        const xpBits = [];
+        if (res?.xp > 0) xpBits.push(`+${res.xp} XP`);
+        if (res?.checkins_activated > 0) xpBits.push(`${res.checkins_activated} check-in${res.checkins_activated === 1 ? '' : 's'} now earn XP`);
+        toast('Photo added' + (xpBits.length ? ' · ' + xpBits.join(' · ') : ''), 5000);
+        await refresh();
+        if (sc.scope === 'shared') document.dispatchEvent(new CustomEvent('markerphotos:xp'));
+      } catch (e) { setStatus(e?.message || msg(e), true); }
+      finally { busy = false; add.disabled = !data?.can_add; }
+    });
+
+    // ---- full-screen viewer: the whole photo (object-fit: contain), previous / next, delete with confirmation, Escape to close, focus returns
+    function viewer(start, opener) {
+      let i = start;
+      const ov = el('div', 'mp-viewer'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Photo viewer');
+      const stage = el('div', 'mp-viewer-stage'); const img = el('img'); stage.append(img);
+      const bar = el('div', 'mp-viewer-bar'); const meta = el('div', 'mp-viewer-meta'); meta.setAttribute('aria-live', 'polite');
+      const prev = el('button', '', '‹ Prev'), next = el('button', '', 'Next ›'), del = el('button', 'danger', 'Delete'), close = el('button', '', 'Close');
+      for (const b of [prev, next, del, close]) b.type = 'button';
+      const confirmBox = el('div', 'mp-viewer-meta'); confirmBox.hidden = true;
+      bar.append(prev, next, meta, del, close); ov.append(stage, confirmBox, bar);
+      const show = async () => {
+        const p = data.photos[i]; if (!p) { done(); return; }
+        meta.textContent = `${i + 1} of ${data.photos.length} · ${p.uploader_name} · ${timeLabel(p.created_at)}${p.caption ? ' · ' + p.caption : ''}`;
+        prev.disabled = i === 0; next.disabled = i >= data.photos.length - 1; del.hidden = !p.can_delete; confirmBox.hidden = true;
+        img.alt = p.caption || `Photo ${i + 1}`; img.removeAttribute('src');
+        try { const u = await imageUrl(p.id); if (data.photos[i]?.id === p.id) img.src = u; } catch { meta.textContent += ' · not available'; }
+      };
+      const done = () => { document.removeEventListener('keydown', key, true); ov.remove(); (opener?.isConnected ? opener : add).focus?.(); };
+      const key = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!confirmBox.hidden) { confirmBox.hidden = true; del.focus(); } else done(); }
+        else if (e.key === 'ArrowLeft' && !prev.disabled) { i--; show(); } else if (e.key === 'ArrowRight' && !next.disabled) { i++; show(); }
+        else if (e.key === 'Tab') { const f = [...ov.querySelectorAll('button:not([hidden]):not(:disabled)')]; if (!f.length) return; const first = f[0], last = f[f.length - 1]; if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } }
+      };
+      prev.addEventListener('click', () => { i--; show(); }); next.addEventListener('click', () => { i++; show(); }); close.addEventListener('click', done);
+      del.addEventListener('click', () => {
+        const last = data.photos.length === 1 && sc.scope === 'shared' && (sc.last?.roster?.length ?? 0) > 0;
+        confirmBox.replaceChildren(el('span', '', last ? 'Delete the last photo? Check-in XP for this marker is taken back until another photo is added.' : 'Delete this photo for everyone?'));
+        const yes = el('button', 'danger', 'Delete'), no = el('button', '', 'Cancel'); yes.type = no.type = 'button';
+        no.addEventListener('click', () => { confirmBox.hidden = true; del.focus(); });
+        yes.addEventListener('click', async () => {
+          yes.disabled = no.disabled = true;
+          const p = data.photos[i];
+          try { await A().remove(p.id); forget(p.id); toast('Photo deleted', 4000); await refresh(); if (sc.scope === 'shared') document.dispatchEvent(new CustomEvent('markerphotos:xp')); if (i >= data.photos.length) i = data.photos.length - 1; if (i < 0) done(); else show(); }
+          catch (e) { confirmBox.replaceChildren(el('span', '', e?.message || 'That did not work. Try again.')); }
+        });
+        confirmBox.append(yes, no); confirmBox.hidden = false; no.focus();
+      });
+      document.addEventListener('keydown', key, true);
+      document.body.append(ov); show(); close.focus();
+    }
+    return box;
+  }
+
+  return { section, enabled, hook: () => hook, onChange: (f) => { listeners.add(f); return () => listeners.delete(f); }, scopeOf: (item) => scopeOf(item, store), forget, RULES_TEXT, MARKER_PHOTO, isUuid };
+}

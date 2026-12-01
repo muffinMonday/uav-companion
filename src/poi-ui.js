@@ -1139,8 +1139,10 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
     markerHost?.isOpen() && markerHost.layout();
   }
 
+  let markerPhotos = null; // the photo journal (only in a build with VITE_MARKER_PHOTOS=1, see markerphotos/gate.js): a gallery disclosure in the marker window and the shared check-in
   // the content builder lives in marker-content.js; the host only hosts it
   const content = createMarkerContent({
+    photos: () => markerPhotos,
     store, cin, elev, toast, checkPoint, zoneSummary, weatherButton, showWeather, tripOf, iconOf, sigOf, eyeLabel, renderDist, renderStats, addVisit, convert, remove, openPopup, selectMarker, setDetails, setWindowMode, goTo,
     detailsOn: () => detailsOn, expanded: () => expanded, markers: () => markers, visitMap: () => visitMap, sideMap: () => sideMap, subParent: () => subParent,
     newTripHandler: () => newTripHandler, setWxLine: (line) => { wxLine = line; },
@@ -1523,6 +1525,8 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
     closeWindow,
     externalHost,
     checkin: cin,
+    /** Late-bound by main.js once the account is available and the build has the photo journal: the gallery and the shared check-in. */
+    setMarkerPhotos(mp) { markerPhotos = mp; cin.setShared(mp?.hook() ?? null); mp?.onChange(() => { cin.sync(); }); },
     fitTrip,
     /** The trip shown on its own on the map (Trips tab), or null; set it (null clears), and hear about changes. */
     getTripView: () => tripViewId, setTripView, onTripViewChange: (fn) => viewListeners.add(fn),

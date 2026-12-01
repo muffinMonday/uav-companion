@@ -40,6 +40,12 @@ export function createMarkerPhotosApi(client) {
     feature: () => rpc('marker_photos_feature', {}),
     /** { scope, marker_id, max, count, can_add, photos: [{ id, uploader_name, mine, created_at, width, height, caption, can_delete }] } */
     list: (scope, trip, marker) => rpc('list_marker_photos', { p_scope: scope, p_trip: trip ?? null, p_marker: marker }),
+    /** The caller's own check-in, the roster of current members (names and times only) and the rules: see marker_checkin_status. */
+    checkinStatus: (trip, marker) => rpc('marker_checkin_status', { p_trip: trip, p_marker: marker }),
+    /** Records a shared check-in. -> { status: 'checked_in' | 'already_checked_in', eligible, xp, active, needs_photo, ... } */
+    checkin: (trip, marker, fix) => rpc('marker_checkin', { p_trip: trip, p_marker: marker, p_lat: fix.lat, p_lon: fix.lon, p_accuracy: fix.accuracy, p_fix_age_seconds: Math.max(0, Math.round((Date.now() - (fix.t ?? Date.now())) / 1000)) }),
+    /** { markerId: { n, mine } } for the list headers. */
+    checkinCounts: (trip) => rpc('marker_checkin_counts', { p_trip: trip }),
     /** { markerId: count } for the markers that have photos. */
     counts: (scope, trip) => rpc('marker_photo_counts', { p_scope: scope, p_trip: trip ?? null }),
     /** Uploads one optimized JPEG. `idem` is a fresh uuid per photo, reused when the same photo is retried. -> { photo_id, status, ... } */

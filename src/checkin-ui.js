@@ -11,6 +11,8 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 
 export function createCheckin({ store, panel, toast }) {
   let fix = null, watchId = null, status = 'off'; // off | waiting | ready | denied | unavailable
+  let shared = null;                               // the marker photo journal's hook (only in a build with VITE_MARKER_PHOTOS=1): { handles(item), done(id), record(item, fix) -> Promise<{ ok, at?, message? }> }
+  const pending = new Set();                       // markers whose shared check-in is on its way to the server
   const subs = new Set();
   const bound = new Map(); // namespace -> Set of refresh functions of the cells now on screen
   const emit = () => { for (const fn of subs) { try { fn(); } catch (e) { log.error('checkin', 'a listener failed', e); } } for (const set of bound.values()) for (const fn of set) fn(); };
@@ -52,14 +54,31 @@ export function createCheckin({ store, panel, toast }) {
     enabled,
     /** What this position says about a marker, with the watcher's status. */
     state: (item) => ({ ...checkinState(fix, item), status }),
-    /** Saves a check-in on the marker if the position allows it. Returns true if it did. */
+    /** Shared-trip markers check in on the SERVER (permanent, no Clear); everything else is the personal, local check-in as before. */
+    setShared(hook) { shared = hook; emit(); },
+    isShared: (item) => !!shared?.handles(item),
+    sharedDone: (id) => !!shared?.done(id),
+    isPending: (id) => pending.has(id),
+    /** Saves a check-in on the marker if the position allows it. Returns true if it did (for a shared marker: true once the request has started). */
     record(id) {
       const item = store.get(id);
       if (!item || item.type === 'residence' || !fix) return false;
       if (!checkinState(fix, item).can) return false;
+      if (shared?.handles(item)) {
+        if (pending.has(id)) return true;
+        const sent = { ...fix };
+        pending.add(id); emit();
+        shared.record(item, sent).then((r) => {
+          pending.delete(id);
+          if (r?.ok) store.update(id, { checkin: { at: r.at || new Date().toISOString(), lat: sent.lat, lon: sent.lon, acc: Math.round(sent.accuracy) } });
+          else toast?.(r?.message || 'The check-in could not be recorded. Try again.', 6000);
+          emit();
+        }, () => { pending.delete(id); toast?.('The check-in could not be recorded. Try again.', 6000); emit(); });
+        return true;
+      }
       return !!store.update(id, { checkin: { at: new Date().toISOString(), lat: fix.lat, lon: fix.lon, acc: Math.round(fix.accuracy) } }).item;
     },
-    clear(id) { return !!store.update(id, { checkin: null }).item; },
+    clear(id) { const it = store.get(id); if (it && shared?.handles(it)) return false; return !!store.update(id, { checkin: null }).item; }, // a shared check-in is permanent
     onChange(fn) { subs.add(fn); },
     /** Another screen that shows check-in buttons says when it is on show (fn returns true), and calls sync() when that changes. */
     also(fn) { extra.push(fn); },
@@ -83,16 +102,23 @@ export function checkinCell({ cin, store, id, ns }) {
     const it = store.get(id);
     if (!it) return;
     const units = getDistanceSettings().units;
-    if (it.checkin) {
-      if (shape !== 'done:' + it.checkin.at) {
-        shape = 'done:' + it.checkin.at;
+    const sharedMarker = cin.isShared(it);
+    if (sharedMarker ? cin.sharedDone(id) : it.checkin) {
+      const when = it.checkin?.at ?? 'shared';
+      if (shape !== 'done:' + when) {
+        shape = 'done:' + when;
         wrap.replaceChildren();
         // Just a green tick: the time is in the tooltip and in the marker window, where the check-in can also be cleared.
         const done = el('span', 'checkin-done', '✓');
-        if (Date.now() - Date.parse(it.checkin.at) < 3000) done.classList.add('pop'); // just recorded: a short pop
-        const from = it.checkin.acc !== undefined ? ` (GPS accuracy about ${fmtDistance(it.checkin.acc, units)})` : '';
-        done.title = `Checked in ${checkinLabel(it.checkin)} at ${it.checkin.lat.toFixed(5)}, ${it.checkin.lon.toFixed(5)}${from}`;
-        done.setAttribute('role', 'img'); done.setAttribute('aria-label', 'Checked in ' + checkinLabel(it.checkin));
+        if (it.checkin && Date.now() - Date.parse(it.checkin.at) < 3000) done.classList.add('pop'); // just recorded: a short pop
+        if (sharedMarker || !it.checkin) { // a shared check-in is the party's record: permanent, and no position is shown
+          done.title = 'Checked in with the party. This check-in is permanent.';
+          done.setAttribute('role', 'img'); done.setAttribute('aria-label', 'Checked in with the party');
+        } else {
+          const from = it.checkin.acc !== undefined ? ` (GPS accuracy about ${fmtDistance(it.checkin.acc, units)})` : '';
+          done.title = `Checked in ${checkinLabel(it.checkin)} at ${it.checkin.lat.toFixed(5)}, ${it.checkin.lon.toFixed(5)}${from}`;
+          done.setAttribute('role', 'img'); done.setAttribute('aria-label', 'Checked in ' + checkinLabel(it.checkin));
+        }
         wrap.append(done);
         btn = null;
       }
@@ -108,7 +134,7 @@ export function checkinCell({ cin, store, id, ns }) {
       btn.addEventListener('click', (e) => { e.stopPropagation(); cin.record(id); });
       wrap.append(btn);
     }
-    btn.disabled = !st.can;
+    btn.disabled = !st.can || cin.isPending(id);
     btn.classList.toggle('near', st.can); // within reach: the one state that should stand out
     btn.title = checkinTitle(st, units, st.status);
   };
@@ -123,7 +149,9 @@ export function checkinCell({ cin, store, id, ns }) {
  */
 export function checkinStamp({ cin, store, id }) {
   const it = store.get(id);
-  if (!it?.checkin) return null;
+  const sharedMarker = it && cin.isShared(it);
+  if (sharedMarker ? !cin.sharedDone(id) : !it?.checkin) return null;
+  if (sharedMarker) return el('div', 'pop-checkin', '✓ Checked in with the party' + (it.checkin ? ' ' + checkinLabel(it.checkin) : '') + ' (permanent)');
   const line = el('div', 'pop-checkin', '✓ Checked in ' + checkinLabel(it.checkin) + ' ');
   const clear = el('button', 'icon-btn checkin-clear', '✕'); clear.type = 'button';
   clear.setAttribute('aria-label', 'Clear the check-in of ' + it.name); clear.title = 'Clear this check-in';

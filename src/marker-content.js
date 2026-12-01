@@ -166,6 +166,8 @@ export function createMarkerContent(d) {
         }
       }
 
+      { const gallery = d.photos?.()?.section(it); if (gallery) root.append(gallery); } // photo journal (flagged build only): collapsed until opened
+
       root.append(disclaimer());
 
       // previous / next stop of the trip, in itinerary order, pinned to the bottom of the window
