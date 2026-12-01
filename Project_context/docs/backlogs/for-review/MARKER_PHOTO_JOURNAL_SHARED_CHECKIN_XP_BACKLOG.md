@@ -1,6 +1,6 @@
 # Marker Photo Journal and Shared Check-in XP — Implementation Backlog
 
-**Status:** Approved product design; implementation NOT started. **Scope:** authenticated shared-trip markers plus owner-only private Home galleries. **Source of truth:** repository code and migrations; validate all integration assumptions in Phase 0. **Deployment:** separate owner approval; this document authorizes planning, not migrations or release.
+**Status:** IN IMPLEMENTATION on `main` (owner-authorized autonomous run, Phases 0-6; see section 12 for per-phase status, commits and deviations). NOT deployed, NO hosted migration, NO bucket, NO function deployed. **Scope:** authenticated shared-trip markers plus owner-only private Home galleries. **Source of truth:** repository code and migrations; validate all integration assumptions in Phase 0. **Deployment:** separate owner approval; this document authorizes planning, not migrations or release.
 
 ## 1. Goals and non-goals
 
@@ -175,4 +175,42 @@ PGlite tests plus true parallel PostgreSQL connections where available; Edge fun
 
 The feature is complete only when: all approved behaviors above work, no shared check-in can be undone by ordinary users, shared photo access follows current membership, five-photo/300 KB limits are enforced on server, reversible check-in XP reconciles, upload XP cannot be farmed by deletion, Home photos remain private, trip deletion retains earned XP, and deployment has documented migration order and rollback. Maintain per-phase commits, tests and deviation log in this file. Ask the owner only for decisions that materially affect data retention, authorization or irreversible migration behavior.
 
-**Current status:** Planning document only. No SQL, bucket, Edge Function, application code or production deployment has been created by this backlog.
+**Current status:** see section 12 (implementation record).
+
+## 12. Implementation record (autonomous run, started 2026-12-01)
+
+Authorization for this run (owner, 2026-12-01): implement Phases 0-6, commit and push to `main` after each phase, **no** hosted migration, bucket, Edge Function deployment, `gh-pages` change, `deploy:live`, production flag change or production credential. Everything is prepared and left unapplied. The file stays in `for-review/` (lifecycle move is not part of the approved task; AGENTS.md rule 10).
+
+### 12.1 Phase 0 - validated architecture and decisions (2026-12-01)
+
+**Findings from the code (source beats this document's section 3-4 wording):**
+
+| Topic | Finding |
+|---|---|
+| Marker identity | A marker is an element of `shared_trips.doc->'items'` (JSONB), `id` is a client string (<= 64 chars, `newId()`), there is no SQL marker row. Shared docs exclude `type='residence'` (Home) and the `checkin` field (`check_trip_doc`, `buildSharedDoc`). Side Quest = `isSub === true`, everything else is a main stop. |
+| Check-ins today | Purely local (`checkin` on the local marker, lat/lon/acc), 300 m / 150 m rule in `src/checkin.js`, never synced. A shared check-in is therefore a new, separate server record; the local one is untouched. |
+| Trip deletion | `delete_shared_trip` and `leave_all_trips` (account deletion, owner without successor) delete the `shared_trips` row; members and versions cascade. Each former member keeps a **local private copy** of the trip and markers (same marker ids). The server cannot see those copies. |
+| Ownership transfer | Only through account deletion (`leave_all_trips`: first joined member becomes owner). Gallery and check-ins hang off the trip, so they follow it automatically. |
+| XP | `award_xp` (latest body in `20261127130000`) whitelists sources and refuses negative amounts except admin / `attendance` `session:%:rev` / `hosting` `session:%:adj:%`; clamps to the user's total; **a clamped amount of 0 would violate the ledger check**; calls `evaluate_achievements`. Peak tier is a high-water mark. |
+| Storage / Edge | `area-photos` private bucket, no storage policy, only service-role Edge handlers (`_shared/area-photo-handlers.js`, Node-testable with PGlite + in-memory store). `inspectJpeg` hard-codes a 200-2000 px rule; community-area rules (1 MB) must stay unchanged. |
+| Hosted gating | `deploy-config.js` refuses any unapproved `VITE_` variable and a bundle check; a new flag `VITE_MARKER_PHOTOS` (same pattern as `VITE_TRIP_FUNDS`) is therefore never in a production build. |
+| Test infra | `tests/lib-db.mjs` applies every migration to PGlite; `tests/run.mjs` lists suites (new suites must be registered in `UNIT`/`BROWSER`). `psql` client exists locally; no Postgres server was found, so true parallel connections are decided in Phase 6. |
+
+**Decisions (resolving the explicit blockers and minor ambiguities):**
+
+1. **Location identity.** `marker_photo_locations` row per shared marker. Unique key for shared scope is **`marker_id` alone** (partial unique index, `scope='shared'`), not `(trip_id, marker_id)`: a marker that is removed from one shared trip and appears in another is re-bound to the existing row (check-ins, reward slots and entitlements follow, so moving cannot create a second XP identity). A marker that is still active in a different trip is refused (`marker_in_other_trip`). Home/private rows are unique per `(owner_user_id, marker_id)`.
+2. **Server validates the marker** against the authoritative `shared_trips.doc` under a `FOR SHARE` lock on the trip row (`save_shared_trip` takes `FOR UPDATE`, so edits and photo/check-in operations serialize). Residence markers are refused. Kind (main/side) is read from the document, never from the caller. **Lock order everywhere: trip row -> location row -> `user_xp` row.**
+3. **Check-in record stores no coordinates.** The client sends lat/lon/accuracy/fix age; the server applies the existing 300 m / 150 m rule plus a max fix age (60 s, a setting), stores only distance and accuracy as integers. Rosters show names and times only. (Position is still client-supplied and spoofable; no anti-fraud claim.)
+4. **XP entitlement model (reversal without inflation).** Per eligible check-in one entitlement `(location, user)` with `award_amount` (snapshot 30/10), `credited` (net XP currently credited, 0..award_amount), `active`, `generation`. Activate = award `award_amount - credited`; deactivate = reverse `credited`, then `credited -= applied` (the *applied*, possibly clamped, amount). Ledger refs `pc:<loc>:<user>:a<gen>` / `r<gen>` (short form of the proposed refs; the 100-char ref limit forbids the long form), `pu:<loc>:<slot>` for upload XP. If the user's total is 0 no ledger row is written (amount 0 is illegal) but state and generation still move. Activation additionally requires the user to be **currently joined** (a departed member's still-inactive entitlement is not activated; an already active one is still reversible); rejoining triggers a re-sync.
+5. **Upload XP** needs an eligible shared marker, joined uploader and a durable attachment; no party-size or check-in requirement; 5 lifetime slots per location, never released.
+6. **Marker deleted from an active shared trip** (doc save/restore): the location becomes `orphaned`, its photos are hidden and check-in XP is reversed (consistent with "last photo gone"); photo objects are kept for **14 days** so a re-added marker (merge restore, version restore) gets them and the XP back; after that they are purged. Check-in records and slots are never deleted. *Deviation note:* any editor can thereby cause reversals by deleting a marker; accepted, documented.
+7. **Trip deletion custody (owner decision applied).** For markers present in the final document ("surviving": every former member holds a private copy with the same id) location becomes `scope='private'`, **custodian = trip owner at deletion time**, photos retained, entitlements `frozen`, no further shared XP and no reversal. Other members' photos are **not deleted** but become owner-custody only; their uploaders lose view access (they still own the copy of the marker locally, but not the photo). Photos of orphaned markers are queued for deletion. Implication recorded: a non-owner's photos pass into the owner's custody.
+8. **Account deletion.** The leaving user's own uploads and Home/private photos are removed (objects queued for deletion; ordinary last-photo rules apply while a trip lives), their check-ins/entitlements/ledger go with the account, reward slots keep the slot with the uploader cleared (slot stays spent), audit rows keep the actor as null. A sweep re-queues photos whose custodian vanished (orphan backstop).
+9. **Photos limits.** Optimized JPEG only, <= 300 000 bytes, longest side <= 1600 px, short side >= 16 px (panoramas allowed; community-area limits untouched through an optional limits argument), original <= 20 MB, caption <= 120. Five active+staged (unexpired, 10 min) photos per location counted under the location lock; idempotency token per `(uploader, token)`.
+10. **Access path.** Bytes are served only by an Edge Function after a live membership/custody check (`no-store`); no signed URLs are issued, so revocation is immediate. Gallery listing and rosters use authenticated SECURITY DEFINER RPCs; mutation of photos goes through service-role RPCs only.
+11. **Feature gate.** Server: `progression_settings` key `marker_photos_enabled` ships `0`; every function refuses with `feature_disabled` until the owner sets it to 1. Client: build flag `VITE_MARKER_PHOTOS=1` (not an approved production flag).
+12. **Accepted, documented risks.** Delete-and-recreate of a marker yields a new marker (new id) and so a new reward; the approved rules explicitly allow no cross-marker proximity limit and no daily cap, so this is inherent. Geolocation spoofing is not prevented.
+
+**Blockers:** none requiring the owner. The three owner-level decisions (custodian, upload-without-check-in XP, reward slots) were answered by the owner/this backlog.
+
+**Phase 0 status:** COMPLETE (documentation only).
