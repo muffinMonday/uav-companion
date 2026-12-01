@@ -6,6 +6,8 @@
 import './markerphotos.css';
 import { createMarkerPhotosApi, isUuid, explain } from './api.js';
 import { prepareMarkerPhoto, MARKER_PHOTO } from './image.js';
+import { createPhotoUrls } from './photo-urls.js';
+import { createThumb } from './thumb.js';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const msg = (e) => (e?.code && e?.message ? e.message : explain(e).message); // api.js already turned database words into plain text
@@ -29,10 +31,10 @@ export function scopeOf(item, store) {
 export function createMarkerPhotos({ getClient, store, toast = () => {}, confirmLast = null }) {
   let api = null, apiFor = null, feature = null, featureAt = 0;
   const A = () => { const c = getClient?.(); if (!c) return null; if (c !== apiFor) { apiFor = c; api = createMarkerPhotosApi(c); feature = null; } return api; };
-  const urls = new Map(); // photo id -> object URL (small LRU: at most 40 images at 300 KB)
-  const remember = (id, url) => { urls.set(id, url); if (urls.size > 40) { const [k, v] = urls.entries().next().value; URL.revokeObjectURL(v); urls.delete(k); } };
-  async function imageUrl(id) { if (urls.has(id)) return urls.get(id); const blob = await A().fetchPhoto(id); const u = URL.createObjectURL(blob); remember(id, u); return u; }
-  const forget = (id) => { const u = urls.get(id); if (u) { URL.revokeObjectURL(u); urls.delete(id); } };
+  // Photo bytes as object URLs: one request per photo at a time, a small LRU of ready URLs (photo-urls.js).
+  const photoUrls = createPhotoUrls({ fetchPhoto: (id) => A().fetchPhoto(id) });
+  const imageUrl = (id) => photoUrls.get(id);
+  const forget = (id) => photoUrls.forget(id);
 
   // The server's answer about the feature: 'on', 'off' (the server switch is 0: a real answer) or 'error' (the check itself failed: network or RPC).
   // Only a real answer is remembered (for a minute); a failed check is never cached, so the next open or Retry asks again.
@@ -89,13 +91,19 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
     body.append(status, retry, grid, actions, roster, help);
 
     let data = null, loaded = false, busy = false, token = null;
+    // Thumbnails of the current grid. Loads start only when a frame scrolls into view and the gallery is open; closing or repainting cancels the pending ones.
+    let thumbs = [];
+    const byFrame = new Map();
+    const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { for (const en of es) if (en.isIntersecting) { io.unobserve(en.target); byFrame.get(en.target)?.start(); } }) : null;
+    const arm = () => { for (const t of thumbs) if (t.state === 'idle') { if (io) io.observe(t.frame); else t.start(); } };
+    const disarm = () => { io?.disconnect(); for (const t of thumbs) t.cancel(); };
     const setStatus = (text, err = false) => { status.textContent = text; status.classList.toggle('err', !!err); status.hidden = !text; if (err) status.setAttribute('role', 'alert'); else status.setAttribute('role', 'status'); };
     const label = () => { sum.textContent = data ? `Photos (${data.count}/${data.max})` : 'Photos'; };
     label();
     // A failure is shown as an alert; only a transient one (no answer, or an unexplained server failure) offers Retry. The disclosure itself never goes away.
     const failed = (text, e) => { setStatus(text, true); retry.hidden = !(e === 'error' || e?.code === 'network' || e?.code === 'failed'); };
     // The server switch is off: say so, and offer no gallery, upload or Retry.
-    const unavailable = (text) => { setStatus(text); actions.hidden = true; grid.replaceChildren(); roster.hidden = true; retry.hidden = true; };
+    const unavailable = (text) => { setStatus(text); actions.hidden = true; disarm(); grid.replaceChildren(); roster.hidden = true; retry.hidden = true; };
     retry.addEventListener('click', () => load(true));
 
     async function load(force = false) {
@@ -114,19 +122,24 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
       }
     }
     function paint(ck) {
-      actions.hidden = false; label(); grid.replaceChildren();
+      actions.hidden = false; label(); disarm(); thumbs = []; byFrame.clear(); grid.replaceChildren();
       if (!data.photos.length) setStatus(data.can_add ? 'No photos yet.' : ''); else if (!busy || status.textContent === 'No photos yet.') setStatus('');
-      const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { for (const en of es) if (en.isIntersecting) { io.unobserve(en.target); en.target.__load?.(); } }) : null;
       data.photos.forEach((p, i) => {
         const li = el('li', 'mp-cell'); const b = el('button', 'mp-thumb'); b.type = 'button';
-        b.setAttribute('aria-label', `Photo ${i + 1} of ${data.photos.length}${p.caption ? ': ' + p.caption : ''}, by ${p.uploader_name}. Open`);
-        const img = el('img'); img.alt = p.caption || `Photo ${i + 1}`; img.decoding = 'async'; img.width = 88; img.height = 88; b.append(img);
-        b.__load = async () => { try { img.src = await imageUrl(p.id); } catch { b.disabled = true; b.title = 'This photo is not available'; } };
-        if (io) io.observe(b); else b.__load();
-        b.addEventListener('click', () => viewer(i, b));
+        // The frame: a placeholder while pending, the image (revealed only once decoded), and a visible unavailable state with Retry when the load failed.
+        const img = el('img'); img.alt = p.caption || `Photo ${i + 1}`; img.decoding = 'async'; img.width = 88; img.height = 88;
+        const skel = el('span', 'mp-skel'); skel.setAttribute('aria-hidden', 'true');
+        const fail = el('span', 'mp-fail'); fail.setAttribute('aria-hidden', 'true'); fail.append(el('span', '', 'Photo unavailable'), el('span', 'mp-fail-action', 'Retry'));
+        b.append(skel, img, fail);
+        const name = `Photo ${i + 1} of ${data.photos.length}${p.caption ? ': ' + p.caption : ''}, by ${p.uploader_name}`;
+        b.setAttribute('aria-label', `${name}. Open`);
+        const thumb = createThumb({ frame: b, img, fetchUrl: () => imageUrl(p.id), onState: (s) => b.setAttribute('aria-label', s === 'failed' ? `${name}. Not available. Try again` : `${name}. Open`) });
+        b.addEventListener('click', () => { if (thumb.state === 'failed') thumb.retry(); else viewer(i, b); });
+        thumbs.push(thumb); byFrame.set(b, thumb);
         li.append(b, el('span', 'mp-by', `${p.uploader_name} · ${dateLabel(p.created_at)}`));
         grid.append(li);
       });
+      if (box.open) arm();
       add.hidden = !data.can_add; add.disabled = busy;
       if (!data.can_add && data.count >= data.max) setStatus(`This marker has ${data.max} photos. Delete one to add another.`);
       roster.replaceChildren(); roster.hidden = !ck;
@@ -141,7 +154,7 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
     }
     async function refresh() { try { data = await A().list(sc.scope, sc.trip, item.id); const ck = sc.scope === 'shared' ? await A().checkinStatus(sc.trip, item.id).catch(() => null) : null; paint(ck); onChange(data); } catch (e) { failed(msg(e), e); } }
 
-    box.addEventListener('toggle', () => { body.hidden = !box.open; if (box.open && !loaded) load(); });
+    box.addEventListener('toggle', () => { body.hidden = !box.open; if (!box.open) disarm(); else if (!loaded) load(); else arm(); });
     add.addEventListener('click', () => file.click());
     file.addEventListener('change', async () => {
       const f = file.files?.[0]; file.value = '';
