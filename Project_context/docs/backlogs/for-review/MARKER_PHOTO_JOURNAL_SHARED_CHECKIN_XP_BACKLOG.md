@@ -214,3 +214,10 @@ Authorization for this run (owner, 2026-12-01): implement Phases 0-6, commit and
 **Blockers:** none requiring the owner. The three owner-level decisions (custodian, upload-without-check-in XP, reward slots) were answered by the owner/this backlog.
 
 **Phase 0 status:** COMPLETE (documentation only).
+
+### 12.2 Phase 1 - database foundation (2026-12-01): COMPLETE
+- **Changed:** `supabase/migrations/20261202100000_marker_photo_foundation.sql` (new, unapplied), `tests/db-marker-photos-unit.mjs` (new; registered in `tests/run.mjs`), `supabase/README.md`, `DATABASE.md`.
+- **Deviation:** the shared-trip deletion trigger (`marker_trip_deleting`, Phase 5 scope) was pulled forward because the location FK / scope constraint would otherwise break trip deletion. Phase 5 adds the document-update (orphan) hook, account deletion and the purge job.
+- **Deviation:** `private` locations may repeat per (custodian, marker) - only `home` is unique per owner - so retention after trip deletion can never collide.
+- **Tests:** `node tests/db-marker-photos-unit.mjs` all pass (privileges on all 7 tables and 12 internal functions for visitor and signed-in users, RLS, feature gate, invalid/foreign/Home/cross-trip marker identity, immutable check-ins and photos, size and dimension constraints, no coordinate columns, trip-deletion freeze/retention/purge with no ledger row, account-deletion cascade).
+- **Limitation:** PGlite cannot exercise real multi-connection concurrency (Phase 6).
