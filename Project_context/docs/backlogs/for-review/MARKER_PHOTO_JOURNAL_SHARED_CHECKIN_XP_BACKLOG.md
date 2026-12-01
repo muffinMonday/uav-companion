@@ -1,0 +1,178 @@
+# Marker Photo Journal and Shared Check-in XP — Implementation Backlog
+
+**Status:** Approved product design; implementation NOT started. **Scope:** authenticated shared-trip markers plus owner-only private Home galleries. **Source of truth:** repository code and migrations; validate all integration assumptions in Phase 0. **Deployment:** separate owner approval; this document authorizes planning, not migrations or release.
+
+## 1. Goals and non-goals
+
+Make shared trips more social: every joined party member can contribute up to five location photos, see the shared gallery and who checked in, and earn XP for documented visits. Preserve the existing privacy-first offline/local marker experience, avoid photo bytes in JSONB documents, and limit Supabase Storage usage.
+
+Non-goals: public photo hosting, automatic proof of physical flight, leaderboard, proximity-based anti-farming between different markers, daily XP cap, monetary rewards, photo XP for Home markers, and making all private markers remotely stored.
+
+## 2. Approved product rules (normative)
+
+| Item | Decision |
+|---|---|
+| Shared photo upload | Any currently joined party member; not invited, departed, guest or stranger |
+| Shared gallery visibility | All currently joined party members; uploader identified by display name and date |
+| Photo deletion | Original uploader or trip owner; other joined members read-only |
+| Shared check-in visibility | Joined members see which members checked in and when, **not GPS coordinates** |
+| Shared check-in | Unique and permanent per user per stable marker identity; ordinary users cannot clear, repeat or edit it |
+| Check-in eligibility | Shared-trip marker, authenticated joined user, >=2 joined members including owner **at check-in time**, accepted position fix |
+| Main marker | +30 XP per qualifying member after photo requirement met |
+| Side quest | +10 XP per qualifying member after photo requirement met |
+| Photo upload | +10 XP to uploader for each of the first five lifetime rewarded successful attachments to that marker |
+| Photos | Max five active per marker; 300,000 bytes hard limit after optimization; longest side <=1600 px; preserve aspect ratio; JPEG output; strip EXIF/GPS |
+| Upload/check-in ordering | Either may occur first; a later first photo activates previously eligible recorded check-ins |
+| Last photo removed | Reverse active check-in XP, but **never delete check-in records** |
+| Subsequent photo attached | Restore eligible check-in XP without double credit |
+| Upload bonus after deletion | Previously earned upload XP remains; replacing deleted photos does not reset the five lifetime rewarded slots |
+| Daily XP cap | None |
+| Proximity between markers | No cross-marker proximity limit; retain existing check-in distance/accuracy rule |
+| Member leaves | Lose gallery and party check-in visibility; preserve their check-in and earned XP subject to last-photo reversal while trip remains active |
+| Trip deleted | Freeze previously earned check-in XP permanently; no further shared awards/reversals triggered by trip deletion |
+| Marker survives as private marker | Keep photos for authorized private owner; no further shared XP |
+| Home marker | Private owner-only photo gallery, up to five photos; no photo or check-in XP; never shared |
+| Achievements | Existing permanent achievement unlocks and peak-tier semantics remain unchanged |
+
+**Important:** Photo upload bonus does not require the uploader to check in; it does require an eligible shared marker, joined membership and a successful durable attachment. Check-in XP does not require that member to upload the photo themselves. Only the server may award/reverse XP.
+
+### Worked examples
+
+- Four joined members; A/B/C check in at a main marker, D does not. A uploads two photos and B uploads one. A +50 (30+20), B +40 (30+10), C +30, D 0. Total 120 XP.
+- A/B check in while no photo exists: check-ins recorded, no XP. C uploads first photo: C +10; A/B +30 each. A later photo removal while another remains changes no check-in XP.
+- Last active photo deleted: each active +30 check-in entitlement is reversed; uploader's +10 upload XP remains. A replacement photo restores check-in XP once; replacement photo upload XP only if fewer than five lifetime rewarded photo slots have been used.
+- A joins later and checks in at a photographed marker while >=2 joined: A earns the usual reward. Joining alone never awards XP.
+- Trip deletion does not reverse previously earned XP, even if photo objects are subsequently cleaned up.
+
+## 3. Repository-grounded architecture and integration
+
+- `src/checkin.js`: current check-in uses `RADIUS_M = 300` and `MAX_ACCURACY_M = 150`; preserve behavior unless specifically approved. Geolocation is client-supplied and spoofable; no claim of strong anti-fraud verification.
+- `src/checkin-ui.js`: currently saves `checkin` on a local marker and exposes `clear(id)`. Add a **separate shared, server-backed check-in path** and remove user Clear/Undo only for shared check-ins. Preserve private-marker local behavior and existing opt-in geolocation preference.
+- `src/sharedtrip/core.js` explicitly excludes Home markers and check-ins from shared documents; do not add GPS/check-ins/photos to the merge document.
+- `src/poi-ui.js`, `src/marker-content.js`, `src/marker-host.js`, `src/trips-ui.js`: integrate collapsed marker-list gallery, popup thumbnail/viewer, trip context and check-in status. Confirm actual render ownership before edits.
+- `src/areas/photo.js` and `supabase/functions/_shared/area-photo*.js`: reuse safe resizing, decoding, metadata stripping, private-object handling and cleanup patterns, but do **not** modify community-area 1 MB rules.
+- `supabase/migrations/20261128100000_community_area_photos.sql`: reference for private bucket, staged/attached lifecycle, service-role Edge Functions and cleanup.
+- `supabase/migrations/20261114100000_progression_core.sql` and later progression/XP migrations: `xp_ledger`, `award_xp`, `user_xp`, `progression_settings`, `xp_ledger_guard`, `rank_for`, `evaluate_achievements`; extend with new migration, preserve existing XP invariants.
+- `public.shared_trips`, `public.trip_members`, `public.profiles`, shared trip ownership-transfer/deletion RPCs: authoritative membership and owner permissions.
+- Read `Project_context/AGENTS.md`, `DATABASE.md`, `PROGRESSION.md`, `DESIGN.md`, `DEVELOPMENT.md` before implementing relevant phases; source beats stale documentation.
+
+## 4. Proposed data model (Phase 0 to validate exact keys)
+
+Use new additive migrations, RLS enabled on every new table, direct table privileges revoked, tightly granted authenticated RPCs and service-role Edge Functions for private object access. Table names provisional:
+
+1. `marker_photo_locations`: immutable `id uuid`, `marker_id` stable client marker identifier, `trip_id` nullable shared trip reference, `owner_user_id` nullable for private scope, `scope` shared/private/home, `marker_kind_snapshot` main/side, `state` active/archived, `created_at`, `archived_at`. Define unique identity and transition constraints so moving, renaming, merging or re-creating a marker never silently resets earned XP. **Phase 0 must verify how marker IDs behave across shared sync, local copies and private fallback.**
+2. `marker_photos`: `id`, `location_id`, `uploader_user_id` (privacy-safe retained identity strategy), `storage_key` opaque random, `sha256`, `mime`, `bytes`, `width`, `height`, optional caption, `status` staged/active/removing/deleted, `created_at`, `deleted_at`. Never expose storage keys in public API.
+3. `marker_party_checkins`: unique `(location_id,user_id)`, `checked_in_at`, eligibility snapshot including joined-party count and classification, server-side acceptance metadata; no precise coordinates in public responses. Immutable to ordinary users.
+4. `marker_photo_reward_slots`: location + lifetime slot number (1..5) + photo + uploader + award reference, unique slot and photo. Deletion does not release a rewarded slot.
+5. `marker_checkin_entitlements`: unique location/user, original awarded amount, eligibility snapshot, active/inactive state, transition generation and last XP reference. Reversible by state transition, not by deleting check-in.
+6. `marker_photo_cleanup_jobs`: object key, action, attempts, next retry, state and timestamps; no credentials in table.
+
+Prefer explicit FK constraints and indexes for `(location_id,status)`, `(trip_id,scope)`, `(location_id,user_id)`, XP refs, and cleanup due jobs. Check maximum object count under a location row lock; enforce all caps server-side. Avoid user-id FK cascades that silently delete another member's shared history. Define retention/anonymization explicitly.
+
+### Stable identity and migration risk
+
+Markers currently live inside versioned JSONB documents, not independent SQL rows. A server must validate that a marker belongs to the authenticated trip and is of eligible type before attaching a photo or check-in. Do not trust a caller-supplied marker ID, kind, coordinate or trip ID without comparing to the authoritative shared-trip document. Protect against a concurrent marker edit/deletion during upload or check-in (lock/transaction and version check). Do not let moving between shared/private trips create a second XP identity.
+
+### XP accounting
+
+- Add distinct ledger source(s) through additive migrations, extending every source check/validator, `award_xp` call site, history context, admin read, and achievement evaluation as needed. Configure 30/10/10 via progression settings, not client constants.
+- Use immutable event refs with a generation/sequence: `photo-upload:<location>:<slot>`, `photo-checkin:<location>:<user>:award:<generation>`, `...:reverse:<generation>`. Existing `xp_ledger` unique `(user_id,source,ref)` ensures idempotency. Keep ledger append-only.
+- Award/reverse only on a server-locked state transition; handle simultaneous photo attach/remove and check-ins; no double credit or double reversal.
+- Existing XP cannot drop below zero. Use **applied** negative amount, not requested amount, in entitlement accounting; restoration must compensate actual prior reversal so cycles cannot inflate net XP. Design and test the corner case where an administrative deduction has already lowered total XP.
+- No check-in cancellation RPC for ordinary users. Admin correction, if needed, must be a separate audited capability and not silently erase check-in history.
+- Classification and qualifying-party size are snapshots at check-in; later marker edits or party departures do not retroactively increase award value. A previously eligible check-in can become photo-eligible later while the trip is active; no retroactive award from a newly formed party for a check-in recorded when fewer than two were joined.
+- Distinguish photo deletion (may reverse) from trip deletion (freeze XP); ensure cleanup triggers do not conflate the two.
+- Existing permanent achievements and peak-tier semantics remain, even if current XP is later reduced.
+
+## 5. Storage and photo-processing contract
+
+- New private `marker-photos` Supabase Storage bucket, `public=false`, hard maximum 300000 bytes, JPEG only for optimized output. All reads/writes via authenticated Edge Functions with server-side role and ownership checks; do not grant broad direct object listing/read/write to anon/authenticated.
+- Input JPEG/PNG/WebP supported; inspect actual browser capabilities for HEIC/HEIF and show a clear unsupported-format message where decoding is unavailable. Reject excessive originals (suggest 20 MB; finalize in Phase 0 based on mobile memory testing). Validate magic bytes, decoded dimensions, file type and payload size server-side.
+- Browser resize longest side to <=1600 without upscaling; preserve aspect ratio, strip EXIF/GPS via canvas re-encode, adapt JPEG quality and resolution to <=300000 bytes. Reject if acceptable minimum quality/dimensions cannot be met; never silently crop the stored original.
+- Square/consistent thumbnails may be center-cropped by CSS `object-fit:cover`; viewer must display full uncropped image with `object-fit:contain`. Lazy-load thumbnails and avoid fetching all photos while marker sections are collapsed.
+- Stage upload with short-lived idempotency token; validate before final attach; commit metadata and XP only on confirmed durable attachment. Failed, abandoned or partially removed objects enter cleanup queue. No XP on failed/staged upload.
+- Return photo bytes or short-lived authorized URLs only after checking **current** joined membership or private ownership. Note signed URLs cannot be revoked after issuance until expiry; keep TTL short and do not cache sensitive URLs indefinitely.
+- Preserve existing community-area photo bucket, its upload limits, functions and cleanup behavior.
+- Monitor bucket size and egress; five 300 KB photos consume <=1.5 MB per fully populated location before overhead.
+
+## 6. Shared/private/Home lifecycle
+
+- **Shared:** any joined member uploads; all joined can view gallery and names/times of check-ins. Invitees, departed users and guests cannot read photo bytes or metadata. Uploader or trip owner deletes. Owner removal of a photo must be audited.
+- **Private non-Home:** Phase 0 must confirm whether photo support is desired beyond retained shared-trip markers; minimum v1 obligation is retained private photos after a shared trip deletion, with owner-only access and no new shared XP.
+- **Home:** owner-only private gallery, max five photos, no check-in/XP, no shared-trip document inclusion. Protect Home coordinates and media even when account's other trip data is shared.
+- **Trip deletion:** before deleting shared trip, atomically mark locations archived/frozen for XP and transfer retained photos of markers that survive to the appropriate private owner. If multiple former party members retain local copies, choose a single authoritative owner/retention policy in Phase 0; do not assume one owner's local marker exists on the server. No automatic XP reversal on trip deletion. If a marker does not survive, delete photos according to retention policy, still without reversing earned XP.
+- **Marker deletion:** specify shared deletion and private deletion independently; delete inaccessible/orphan photos and ensure last-photo XP reversal occurs only while active shared trip and actual photo removal. No XP reset by delete/recreate.
+- **Member departure/removal:** immediately deny photo access and new check-ins/uploads; preserve their existing check-in, XP history and uploader attribution under account-deletion policy.
+- **Account deletion:** reconcile anonymization and retained shared history with current privacy policy; remove personally owned Home/private photos, retain shared photos only where legitimate and anonymize attribution where required. No orphan storage.
+- **Trip owner transfer:** keep gallery and check-in state attached to trip; new owner gains moderation authority; former owner no longer has it unless still joined.
+- **Offline:** personal check-ins remain local. Shared XP check-ins require server acknowledgement; do not pretend an offline local check-in has been accepted for XP. If queuing offline submissions is introduced, validate location freshness and party eligibility and never grant retroactively without policy approval.
+
+## 7. UI/UX acceptance
+
+- Marker tab: collapsed-by-default `Photos (n/5)` disclosure per marker, responsive thumbnail grid, uploader name/time, Add Photo (when permitted), deletion confirmation and progress/error feedback.
+- Map marker popup: photo preview thumbnails and accessible full-screen viewer; no automatic large image loads for every marker.
+- Shared check-in row: party member names and check-in times; read-only once recorded. Existing shared check-in button becomes `Checked in` permanently, with no Clear/Undo; no unintended changes to private marker controls.
+- Home: owner-only gallery with no XP affordance.
+- Explain eligibility: photo required, >=2 joined at check-in, one check-in per member, 30 main/10 side, +10 upload per rewarded photo; photo deletion may reverse check-in XP.
+- Show upload XP and check-in XP as separate, contextualized XP history entries. Last-photo removal and restoration must be understandable.
+- Preserve light/dark tokens, keyboard and touch accessibility, 320/375/768 px, mobile keyboard focus, empty/loading/error states and photo permission privacy defaults.
+
+## 8. Phased implementation backlog
+
+### Phase 0 — architecture validation and decision gate
+Inspect actual marker ID creation, shared merge/deletion, private fallback, trip ownership transfer, account deletion, XP source constraints, Storage/Edge setup, check-in privacy and current deployment configuration. Produce a concise schema/API plan, data-flow diagram and list of blockers. **Explicit blockers:** authoritative private owner on trip deletion with multiple local copies; definition of a surviving marker; whether photo-upload XP is available on shared markers with no check-in; this backlog resolves the latter as YES. Validate photo reward slot policy. No hosted changes.
+
+### Phase 1 — database foundations
+Add schema, RLS/grants, private/public scope checks, marker validation, immutable shared check-ins, membership and location indexes, lifecycle guards and audit events. Unit tests for every role and invalid marker identity. No frontend.
+
+### Phase 2 — private photo storage pipeline
+Bucket, Edge upload/read/delete, browser compression <=300 KB, EXIF removal, five-photo concurrency and cleanup. Verify shared and Home access separately; no XP yet. Reuse area-photo helpers safely.
+
+### Phase 3 — check-in and reversible XP engine
+Implement shared server check-ins and visibility; upload bonuses and entitlement transitions, last-photo reversals, restoration and frozen trip deletion. Add progression history context and extensive idempotency/concurrency tests.
+
+### Phase 4 — gallery and marker UI
+Integrate marker list disclosure, popup gallery, viewer, shared check-in roster, upload progress, deletion confirmation, Home privacy, XP explanation and accessibility. Preserve current private/local check-in UX.
+
+### Phase 5 — lifecycle hardening
+Test and implement shared marker deletion, transfer, trip deletion/private retention, account deletion, owner changes, member departures, orphan cleanup, audit and privacy copy. Ensure no accidental XP reversals on trip deletion.
+
+### Phase 6 — release readiness
+PGlite tests plus true parallel PostgreSQL connections where available; Edge function/object-store integration, cross-account browser tests, mobile and dark theme; quota/egress checks; migration dry-run and rollback plan. Document all deviations, tests and unverified cases. **Do not deploy until explicitly authorized.**
+
+## 9. Required test matrix
+
+1. Joined owner/member upload/read; invited/departed/stranger/anon denied; Home owner-only.
+2. JPEG/PNG/WebP processing, HEIC fallback, orientation/aspect ratio, 1600 px and 300000-byte cap, EXIF/GPS stripped, corrupt input refused.
+3. Concurrent fifth/sixth photo: exactly five active; retry same token: exactly one attachment/reward.
+4. Five lifetime upload XP slots remain exhausted after deleting/replacing photos; uploader bonus +10 only per qualifying slot.
+5. One shared check-in per member/marker; no clear/update API; local private check-in clear unchanged.
+6. GPS 300 m/150 m boundary, invalid/stale fix, membership and party-size eligibility at check-in time; do not claim GPS cannot be spoofed.
+7. Photo first vs check-in first; correct +30 main/+10 side for each checked-in member; no XP to unchecked-in members.
+8. Two joined minimum; invited users don't count; late joiners must check in; no party-size retroactive eligibility.
+9. Delete one of multiple photos: no reversal; delete last: each active check-in XP reversed exactly once, check-ins retained.
+10. Re-upload: restoration once, with no XP inflation after repeated cycles or clamped negative XP.
+11. Renaming, moving and reclassifying marker never duplicates XP; original award amount stays fixed.
+12. Departed member loses photo access but historical roster/XP persists as designed; ownership transfer and account deletion.
+13. Trip deletion freezes XP, does not reverse it; surviving marker retains private photos, no new shared XP.
+14. Shared-trip JSONB merge excludes Home/check-in/photo bytes and retains existing marker behavior.
+15. Storage failure, metadata failure, cleanup retry and orphan removal never create phantom photo or XP.
+16. Concurrent photo removal and check-in; concurrent upload and trip deletion; no unauthorized reads through signed URL after normal expiry.
+17. XP ledger sum, user total, entitlement state and history reconcile after every transition; achievements/peak rank semantics preserved.
+18. Browser 320/375/768, mobile keyboard, focus, gallery closed by default, popup lazy loading, viewer uncropped, accessible status.
+19. Community-area photo, sessions, Steam, Trip Funds and existing public marker functionality regressions pass.
+20. Hosted Supabase and real device tests clearly reported as verified or not verified, never assumed.
+
+## 10. Rollout and rollback
+
+1. Phase 0 decisions signed off; review new migrations, function grants, private bucket and Edge Function security.
+2. Apply additive DB migrations first (dry-run lists exactly expected files), create bucket, deploy Edge Functions and cleanup scheduler; verify denied anon access and role boundaries.
+3. Feature-gate shared UI until backend ready. Run two-account smoke: both joined, upload, photo-first/check-in-first, see each other's check-ins, delete last/reverse, replace/restore, Home private, depart/deny, trip deletion freeze.
+4. Deploy frontend with existing validated production flags; monitor errors, storage bytes, bandwidth and cleanup queue.
+5. Rollback frontend by disabling feature flag and redeploying prior bundle. Keep additive DB tables to preserve XP history. Never drop ledger/reward tables or storage bucket as an automatic rollback; dropping data is destructive and requires separate owner approval and backup.
+
+## 11. Implementation acceptance and handoff
+
+The feature is complete only when: all approved behaviors above work, no shared check-in can be undone by ordinary users, shared photo access follows current membership, five-photo/300 KB limits are enforced on server, reversible check-in XP reconciles, upload XP cannot be farmed by deletion, Home photos remain private, trip deletion retains earned XP, and deployment has documented migration order and rollback. Maintain per-phase commits, tests and deviation log in this file. Ask the owner only for decisions that materially affect data retention, authorization or irreversible migration behavior.
+
+**Current status:** Planning document only. No SQL, bucket, Edge Function, application code or production deployment has been created by this backlog.
