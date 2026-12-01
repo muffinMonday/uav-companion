@@ -49,3 +49,13 @@ verify_jwt = false
 
 [functions.area-photo-cleanup]
 verify_jwt = false
+
+# Marker photo journal (not deployed until the owner approves): upload and view need a signed-in user; the scheduled cleanup authenticates with its own secret.
+[functions.marker-photo-upload]
+verify_jwt = true
+
+[functions.marker-photo]
+verify_jwt = true
+
+[functions.marker-photo-cleanup]
+verify_jwt = false

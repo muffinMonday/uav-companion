@@ -17,12 +17,13 @@ const l24 = (b, i) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
 const ascii = (b, i, n) => String.fromCharCode(...b.subarray(i, i + n));
 const same = (b, i, s) => ascii(b, i, s.length) === s;
 
-function size(w, h) {
-  if (!Number.isInteger(w) || !Number.isInteger(h) || w < LIMITS.minSide || h < LIMITS.minSide || w > LIMITS.maxSide || h > LIMITS.maxSide) return fail('dimensions', `The photo must be between ${LIMITS.minSide} and ${LIMITS.maxSide} px on each side.`);
+function size(w, h, lim = LIMITS) {
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < lim.minSide || h < lim.minSide || w > lim.maxSide || h > lim.maxSide) return fail('dimensions', `The photo must be between ${lim.minSide} and ${lim.maxSide} px on each side.`);
   return null;
 }
 
-export function inspectJpeg(b) {
+/** `lim` (default: the community-area rules) lets another feature apply its own side limits to the same structural check. */
+export function inspectJpeg(b, lim = LIMITS) {
   const n = b.length;
   if (n < 4 || b[0] !== 0xFF || b[1] !== 0xD8) return fail('corrupt', 'Not a JPEG.');
   let i = 2, w = 0, h = 0, sof = false, sos = false;
@@ -58,7 +59,7 @@ export function inspectJpeg(b) {
     if ((m >= 0xE1 && m <= 0xEF) || m === 0xFE) { drops.push([i, end]); i = end; continue; } // EXIF, XMP, IPTC, ICC, comments: removed
     return fail('corrupt', 'The JPEG uses a feature that is not supported.');
   }
-    const bad = size(w, h); if (bad) return bad;
+    const bad = size(w, h, lim); if (bad) return bad;
   let data = null;
   if (drops.length) { const parts = []; let at = 0; for (const [a, z] of drops) { parts.push(b.subarray(at, a)); at = z; } parts.push(b.subarray(at)); data = new Uint8Array(parts.reduce((s, x) => s + x.length, 0)); let o = 0; for (const x of parts) { data.set(x, o); o += x.length; } }
   return { ok: true, mime: 'image/jpeg', ext: 'jpg', width: w, height: h, ...(data ? { data, stripped: drops.length } : {}) };
