@@ -1,8 +1,9 @@
-## Latest: Photos disclosure no longer disappears (2026-12-01; on `main` `ea7e104` and DEPLOYED with `deploy:live`, gh-pages `a2db8f3`)
+## Latest: Photos disclosure fix and upload-controls follow-up DEPLOYED (2026-12-01; `main` `ea7e104` + `d4b7d0d`, gh-pages `0ea2e51`)
 - **Cause:** `src/markerphotos/ui.js` turned every availability failure into "off" (cached for a minute) and then hid the disclosure (`box.hidden = true`) after it was opened. Now the check has three states: on, off (server switch 0: "Photos are not available yet.", no Retry), and error (network/RPC: alert plus "Try again"). A failed check is never cached; the disclosure stays in every case.
 - **Tests:** `tests/markerphotos-ui.mjs` gained seven cases (off, failure, Retry, switched off after use). Against the previous `ui.js` all seven fail; with the fix all pass. `markerphotos-ui` 47 pass; fast tier 8 suites pass.
 - **Full `npm test` (before commit):** 15 suites reported failures in a parallel run. Rerun on the original `ui.js` and serially on the fixed code: areas, areas-admin, sessions-explorer, marker-content, cloud, friends, areas-explorer fail the same way on both (pre-existing; areas-explorer `innerWidth` crash noted above). The other failures did not reproduce serially.
 - **Deployed:** `npm run deploy:live` (after `deploy:check` passed), gh-pages `a2db8f3`. Live `https://uavcompanion.com/assets/main-C4SGtCQ8.js` is byte-identical to `dist/` (SHA-256 `fae28a9f…a7062`). Rollback: the previous gh-pages commit before `a2db8f3` (`git log origin/gh-pages`).
+- **Follow-up `d4b7d0d`:** while the switch is off (or goes off during an upload) the Add photo button and gallery are hidden and the disclosure says "Photos are not available yet." Deployed; live bundle `main-xFtFecv9.js` (SHA-256 `5e1294c0…684a5d`) verified byte-identical to `dist/`.
 - **Unchanged:** `marker_photos_enabled` stays 0; no migration or function change.
 
 ## Previous: Marker Photo Journal DEPLOYED to production, server switch still OFF (2026-12-01; owner-approved gates A, B, C and F)
