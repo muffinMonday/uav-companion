@@ -2,21 +2,23 @@
 // functions (PGlite, real migrations) and the REAL Edge Function handlers over an in-memory private object store, reached through a minimal Supabase-client shape.
 // Needs the app served with VITE_MARKER_PHOTOS=1 on http://localhost:5173 (npx vite --port 5173). Screenshots: tests/out/markerphotos/.
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { handleUpload, handleView, handleCleanup } from '../supabase/functions/_shared/marker-photo-handlers.js';
 import { setup, A, B, C, T1 } from './lib-markerphotos.mjs';
 import { as } from './lib-db.mjs';
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium } = createRequire(import.meta.url)('playwright-core');
+import { CHANNEL } from './lib.mjs';
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS' : 'FAIL') + '  ' + m); if (!c) fails++; };
-const OUT = new URL('./out/markerphotos/', import.meta.url).pathname; fs.mkdirSync(OUT, { recursive: true });
+const OUT = fileURLToPath(new URL('./out/markerphotos/', import.meta.url)); fs.mkdirSync(OUT, { recursive: true });
 const S = await setup();
 const { db, fn, one } = S;
 const objects = new Map(); const log = { rpc: [], fn: [] };
 const TOK = { tA: A, tB: B, tC: C };
 const deps = { getUser: async (a) => { const id = TOK[a.replace(/^Bearer\s+/i, '')]; return id ? { id } : null; }, rpc: (n, a) => fn(n, a),
   storage: { put: async (k, b) => { objects.set(k, Uint8Array.from(b)); }, get: async (k) => (objects.has(k) ? { bytes: objects.get(k) } : null), remove: async (ks) => { for (const k of ks) objects.delete(k); } }, env: { cleanupSecret: 's' } };
-const browser = await chromium.launch({ args: ['--no-sandbox'] });
+const browser = await chromium.launch({ channel: CHANNEL, args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 375, height: 800 }, deviceScaleFactor: 1 });
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', (e) => errors.push(e.message));
