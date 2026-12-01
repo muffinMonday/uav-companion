@@ -1,8 +1,9 @@
-## Latest: Photos disclosure no longer disappears (2026-12-01; code fix on `main`, NOT deployed)
+## Latest: Photos disclosure no longer disappears (2026-12-01; on `main` `ea7e104` and DEPLOYED with `deploy:live`, gh-pages `a2db8f3`)
 - **Cause:** `src/markerphotos/ui.js` turned every availability failure into "off" (cached for a minute) and then hid the disclosure (`box.hidden = true`) after it was opened. Now the check has three states: on, off (server switch 0: "Photos are not available yet.", no Retry), and error (network/RPC: alert plus "Try again"). A failed check is never cached; the disclosure stays in every case.
 - **Tests:** `tests/markerphotos-ui.mjs` gained seven cases (off, failure, Retry, switched off after use). Against the previous `ui.js` all seven fail; with the fix all pass. `markerphotos-ui` 47 pass; fast tier 8 suites pass.
 - **Full `npm test` (before commit):** 15 suites reported failures in a parallel run. Rerun on the original `ui.js` and serially on the fixed code: areas, areas-admin, sessions-explorer, marker-content, cloud, friends, areas-explorer fail the same way on both (pre-existing; areas-explorer `innerWidth` crash noted above). The other failures did not reproduce serially.
-- **Unchanged:** `marker_photos_enabled` stays 0; no migration, function, or deploy.
+- **Deployed:** `npm run deploy:live` (after `deploy:check` passed), gh-pages `a2db8f3`. Live `https://uavcompanion.com/assets/main-C4SGtCQ8.js` is byte-identical to `dist/` (SHA-256 `fae28a9f…a7062`). Rollback: the previous gh-pages commit before `a2db8f3` (`git log origin/gh-pages`).
+- **Unchanged:** `marker_photos_enabled` stays 0; no migration or function change.
 
 ## Previous: Marker Photo Journal DEPLOYED to production, server switch still OFF (2026-12-01; owner-approved gates A, B, C and F)
 - **Hosted:** migrations `20261202100000` to `20261202130000` applied (dry run listed exactly those four; follow-up dry run up to date); `MARKER_PHOTO_CLEANUP_SECRET` set; Edge Functions `marker-photo-upload`, `marker-photo`, `marker-photo-cleanup` deployed; unauthenticated calls all 401, anonymous RPC/table calls 401/404; advisors show only the seven expected signed-in notes.
