@@ -1,0 +1,140 @@
+name: Deploy Supabase (manual, reviewed)
+
+# Changes the PRODUCTION Supabase project. Manual only (Actions > "Deploy Supabase (manual, reviewed)" > Run workflow, branch main).
+#
+#   check              read-only. Dry-runs the migrations and lists what would be applied. Changes nothing.
+#   apply-migrations   applies migrations, but only if the dry run lists EXACTLY the versions in expected_migrations (the ones you reviewed).
+#                      Anything else pending, or a reviewed version that is not pending, stops the run before anything is applied.
+#                      After the apply, a second dry run must report nothing pending.
+#   deploy-functions   deploys the named Edge Functions. verify_jwt comes from supabase/config.toml. Function SECRETS are not set here.
+#
+# Both write operations need: the typed confirm phrase APPLY-REVIEWED-PRODUCTION-CHANGES, and approval by a required reviewer of the
+# `supabase-production` environment, which is also the only place the access token and database password are available. Details: docs/DEPLOY_GITHUB_ACTIONS.md.
+# The workflow never prints a key or password: GitHub masks the secret values in the log, and the checks print only migration versions and folder names.
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'What to do'
+        type: choice
+        options: [check, apply-migrations, deploy-functions]
+        default: check
+        required: true
+      expected_migrations:
+        description: 'apply-migrations: the migration versions you reviewed as pending, comma-separated (14 digits, e.g. 20261202100000). Must match the dry run exactly.'
+        type: string
+        default: ''
+        required: false
+      functions:
+        description: 'deploy-functions: the Edge Function folder names, comma-separated (e.g. marker-photo,marker-photo-upload). Max 10.'
+        type: string
+        default: ''
+        required: false
+      confirm:
+        description: 'For apply-migrations and deploy-functions: type APPLY-REVIEWED-PRODUCTION-CHANGES exactly.'
+        type: string
+        default: ''
+        required: false
+
+permissions: {}
+
+# One production database operation at a time; never cancel a running one.
+concurrency:
+  group: production-supabase
+  cancel-in-progress: false
+
+jobs:
+  supabase:
+    name: ${{ inputs.operation }} (production)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: supabase-production
+    permissions:
+      contents: read
+    env:
+      OPERATION: ${{ inputs.operation }}
+      EXPECTED_MIGRATIONS: ${{ inputs.expected_migrations }}
+      FUNCTIONS: ${{ inputs.functions }}
+      CONFIRM: ${{ inputs.confirm }}
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+    steps:
+      - name: Refuse anything but main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Production database and function changes run from main only (this run is $GITHUB_REF)."
+            exit 1
+          fi
+
+      - name: Check out main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node.js (runs the checks and npx)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Validate the request (no credentials are used yet)
+        run: node scripts/supabase-deploy.mjs validate
+
+      - name: Link the production project
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: npx --yes supabase@3.4.0 link --project-ref "$SUPABASE_PROJECT_REF"
+
+      - name: Dry run (lists what is pending; changes nothing)
+        if: inputs.operation != 'deploy-functions'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          npx --yes supabase@3.4.0 db push --remote --skip-vault --dry-run > "$RUNNER_TEMP/dry-run-1.txt" 2>&1
+          cat "$RUNNER_TEMP/dry-run-1.txt"
+          node scripts/supabase-deploy.mjs pending "$RUNNER_TEMP/dry-run-1.txt"
+
+      - name: Compare the pending list with the reviewed list (fails on any difference)
+        if: inputs.operation == 'apply-migrations'
+        run: node scripts/supabase-deploy.mjs compare "$RUNNER_TEMP/dry-run-1.txt"
+
+      - name: Apply the reviewed migrations
+        if: inputs.operation == 'apply-migrations'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: npx --yes supabase@3.4.0 db push --remote --skip-vault --yes
+
+      - name: Verify nothing is pending afterwards
+        if: inputs.operation == 'apply-migrations'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          npx --yes supabase@3.4.0 db push --remote --skip-vault --dry-run > "$RUNNER_TEMP/dry-run-2.txt" 2>&1
+          cat "$RUNNER_TEMP/dry-run-2.txt"
+          node scripts/supabase-deploy.mjs up-to-date "$RUNNER_TEMP/dry-run-2.txt"
+
+      - name: Deploy the named Edge Functions
+        if: inputs.operation == 'deploy-functions'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -e
+          for f in $(node scripts/supabase-deploy.mjs functions); do
+            echo "Deploying $f"
+            npx --yes supabase@3.4.0 functions deploy "$f"
+          done
+
+      - name: Record the outcome
+        if: always()
+        run: |
+          {
+            echo "### Supabase: ${OPERATION}"
+            echo "- project reference: set from the repository variable SUPABASE_PROJECT_REF"
+            echo "- result: \`${{ job.status }}\`"
+            echo "- commit: \`$GITHUB_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"

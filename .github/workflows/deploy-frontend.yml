@@ -1,0 +1,87 @@
+name: Deploy frontend (GitHub Pages)
+
+# Publishes the site to uavcompanion.com through the existing, validated pipeline: `npm run deploy:check`, then `npm run deploy:live`
+# (scripts/deploy-live.js applies scripts/deploy-config.js, builds, checks the bundle and pushes to the gh-pages branch). No flags are set here.
+#
+# Runs:
+#   * manually: Actions > "Deploy frontend (GitHub Pages)" > Run workflow (branch main only);
+#   * on every push to main, ONLY when the repository variable FRONTEND_AUTO_DEPLOY is "true" (unset or any other value: disabled).
+# Pull requests never run this workflow, and it has no pull_request trigger, so untrusted code never sees the production secrets.
+# Every run waits for approval in the `production` environment (required reviewers), see docs/DEPLOY_GITHUB_ACTIONS.md.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+# Nothing by default. The one write this workflow needs (pushing gh-pages) is granted to the job alone.
+permissions: {}
+
+# One production publish at a time. A running publish is never cancelled: a cancelled push could leave gh-pages half-updated.
+concurrency:
+  group: production-frontend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and publish
+    if: github.event_name == 'workflow_dispatch' || vars.FRONTEND_AUTO_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://uavcompanion.com/
+    permissions:
+      contents: write
+    env:
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+      VITE_CARTO_API_KEY: ${{ secrets.VITE_CARTO_API_KEY }}
+    steps:
+      - name: Refuse anything but main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Production deploys run from main only (this run is $GITHUB_REF)."
+            exit 1
+          fi
+
+      - name: Check out main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check that the public settings are present (values are not printed)
+        run: |
+          missing=0
+          [ -n "$VITE_SUPABASE_URL" ] || { echo "::error::VITE_SUPABASE_URL is not set: add it as a production environment variable."; missing=1; }
+          [ -n "$VITE_SUPABASE_PUBLISHABLE_KEY" ] || { echo "::error::VITE_SUPABASE_PUBLISHABLE_KEY is not set: add it as a production environment secret."; missing=1; }
+          [ -n "$VITE_CARTO_API_KEY" ] || { echo "::error::VITE_CARTO_API_KEY is not set: add it as a production environment secret."; missing=1; }
+          exit $missing
+
+      - name: Validate the production configuration and a throwaway build
+        run: npm run deploy:check
+
+      - name: Set the commit identity for the gh-pages push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Publish to gh-pages (uavcompanion.com)
+        run: npm run deploy:live
+
+      - name: Record what was published
+        run: |
+          {
+            echo "### Frontend published"
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- site: https://uavcompanion.com/ (Pages serves the gh-pages branch; allow one to five minutes)"
+          } >> "$GITHUB_STEP_SUMMARY"
