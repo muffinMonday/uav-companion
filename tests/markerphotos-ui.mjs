@@ -22,8 +22,10 @@ const browser = await chromium.launch({ channel: CHANNEL, args: ['--no-sandbox']
 const ctx = await browser.newContext({ viewport: { width: 375, height: 800 }, deviceScaleFactor: 1 });
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+let failMsg = null; // when set, every RPC answers with this error (a network failure as the client library reports it)
 await page.exposeFunction('__rpc', async (who, name, args) => {
   log.rpc.push(name);
+  if (failMsg) return { data: null, error: { message: failMsg } };
   const uid = TOK[who]; const names = Object.keys(args);
   try { const rows = await one(uid, `public.${name}(${names.map((n, i) => `${n} => $${i + 1}`).join(', ')})`, names.map((n) => args[n])); return { data: rows, error: null }; }
   catch (e) { return { data: null, error: { message: String(e.message || e) } }; }
@@ -174,6 +176,51 @@ const clearRules = await page.evaluate(async () => {
 });
 ok(!clearRules.sharedHasClear && /permanent/.test(clearRules.sharedText) && clearRules.clearShared === false && clearRules.stillThere, 'a shared check-in shows no Clear control and cin.clear refuses it');
 ok(clearRules.privateHasClear && clearRules.clearPrivate === true && clearRules.gone, 'a private marker\'s local check-in can still be cleared, unchanged');
+
+// ---- the disclosure never disappears after it is opened. A fresh journal instance per case (its availability answer is cached for a minute).
+await page.evaluate(async () => {
+  const { createMarkerPhotos } = await import('/src/markerphotos/ui.js');
+  window.__fresh = () => { window.__unmount(); return createMarkerPhotos({ getClient: window.__client, store: { getTrip: (id) => (id === '5a1c0000-0000-4000-8000-000000000001' ? { id, shared: { owner: true } } : null) }, toast: (t) => window.__toasts.push(t) }); };
+});
+// a marker of the same trip with no photos yet (m1 already has five from the cases above)
+const M3 = { id: 'm3', type: 'photo', name: 'Marker 3', tripId: T1 };
+const rpcCount = (name) => log.rpc.filter((n) => n === name).length;
+const visibleDisclosure = () => page.locator('#mpbox details.mp').isVisible();
+// (a) the server switch is off: a successful answer, not an error -> an unavailable message, no Retry, the disclosure stays
+await S.q("update public.progression_settings set value = 0 where key = 'marker_photos_enabled'");
+await page.evaluate(() => { window.__who = 'tA'; window.__mp = window.__fresh(); });
+await mount(M3);
+const listBefore = rpcCount('list_marker_photos');
+await page.locator('#mpbox summary').first().click();
+await page.waitForFunction(() => /not available yet/.test(document.querySelector('#mpbox .mp-status')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+ok(await visibleDisclosure() && (await page.locator('#mpbox summary').first().isVisible()), 'server switch off: the Photos disclosure is still there after it is opened');
+ok(rpcCount('list_marker_photos') === listBefore && (await page.locator('#mpbox .mp-grid li').count()) === 0, 'server switch off: no photo list is requested');
+ok((await page.locator('#mpbox .mp-retry').isHidden()) && (await page.locator('#mpbox .mp-status').first().getAttribute('role')) === 'status' && /not available yet/.test(await page.locator('#mpbox .mp-status').first().textContent()), 'server switch off shows "not available yet" as a plain message (not an error) and offers no Retry');
+// (b) the availability check fails (network): the disclosure stays, the failure is an alert with a Retry control
+await S.q("update public.progression_settings set value = 1 where key = 'marker_photos_enabled'");
+failMsg = 'TypeError: Failed to fetch';
+await page.evaluate(() => { window.__unmount(); window.__mp = window.__fresh(); });
+await mount(M3);
+await page.locator('#mpbox summary').first().click();
+await page.waitForSelector('#mpbox .mp-status.err', { timeout: 5000 }).catch(() => {});
+ok(await visibleDisclosure() && (await page.locator('#mpbox summary').first().isVisible()), 'a failed availability check: the Photos disclosure is still there (it used to disappear)');
+ok((await page.locator('#mpbox .mp-status').first().getAttribute('role')) === 'alert' && (await page.locator('#mpbox .mp-retry').isVisible()), 'a failed check shows an alert and a visible Retry control');
+// (c) Retry asks the server again (nothing cached as "off") and loads the gallery once the connection is back
+const checksBefore = rpcCount('marker_photos_feature');
+failMsg = null;
+await page.locator('#mpbox .mp-retry').click({ timeout: 3000 }).catch(() => {});
+await page.waitForFunction(() => document.querySelector('#mpbox summary')?.textContent === 'Photos (0/5)', null, { timeout: 5000 }).catch(() => {});
+ok(rpcCount('marker_photos_feature') === checksBefore + 1, 'Retry makes a new availability request (the failed answer was not cached)');
+ok((await page.locator('#mpbox .mp-retry').isHidden()) && (await page.locator('#mpbox .mp-status').first().textContent()) === 'No photos yet.' && (await page.locator('#mpbox .mp-actions button', { hasText: 'Add photo' }).isVisible()), 'after Retry the gallery loads, the Retry control is gone and Add photo is back');
+// (d) the server switch is turned off AFTER a successful load: the next open says so instead of hiding the disclosure
+await S.q("update public.progression_settings set value = 0 where key = 'marker_photos_enabled'");
+await page.evaluate(() => { window.__unmount(); window.__mp = window.__fresh(); });
+await mount(M3);
+await page.locator('#mpbox summary').first().click();
+await page.waitForFunction(() => /not available yet/.test(document.querySelector('#mpbox .mp-status')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+ok(await visibleDisclosure(), 'switched off after use: the disclosure stays and says photos are not available');
+await S.q("update public.progression_settings set value = 1 where key = 'marker_photos_enabled'");
+await page.evaluate(() => { window.__unmount(); window.__who = 'tA'; window.__mp = window.__fresh(); });
 
 // ---- layout at 320 / 375 / 768, dark theme
 for (const [w, h] of [[320, 640], [375, 800], [768, 900]]) {

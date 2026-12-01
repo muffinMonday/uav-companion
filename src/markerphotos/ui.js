@@ -34,11 +34,15 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
   async function imageUrl(id) { if (urls.has(id)) return urls.get(id); const blob = await A().fetchPhoto(id); const u = URL.createObjectURL(blob); remember(id, u); return u; }
   const forget = (id) => { const u = urls.get(id); if (u) { URL.revokeObjectURL(u); urls.delete(id); } };
 
-  async function enabled() { // the server switch, asked at most once a minute
-    const a = A(); if (!a) return false;
-    if (feature === null || Date.now() - featureAt > 60000) { try { feature = (await a.feature()).enabled === true; } catch { feature = false; } featureAt = Date.now(); }
-    return feature;
+  // The server's answer about the feature: 'on', 'off' (the server switch is 0: a real answer) or 'error' (the check itself failed: network or RPC).
+  // Only a real answer is remembered (for a minute); a failed check is never cached, so the next open or Retry asks again.
+  async function availability(force = false) {
+    const a = A(); if (!a) return 'off';
+    if (!force && feature !== null && Date.now() - featureAt <= 60000) return feature ? 'on' : 'off';
+    try { const on = (await a.feature()).enabled === true; feature = on; featureAt = Date.now(); return on ? 'on' : 'off'; }
+    catch { feature = null; return 'error'; }
   }
+  async function enabled() { return (await availability()) === 'on'; }
 
   // ---- the shared check-in hook for checkin-ui.js: which shared markers this person already checked in at (from the server), and recording a new one
   const done = new Set(), listeners = new Set(), countsAt = new Map();
@@ -81,22 +85,31 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
     const help = el('details', 'mp-help'); help.append(el('summary', '', sc.scope === 'home' ? 'Who can see this' : 'How photos and XP work'));
     if (sc.scope === 'home') help.append(el('p', '', 'Only you can see these photos. A Home marker is never shared and photos here never earn XP.'));
     else for (const t of RULES_TEXT) help.append(el('p', '', t));
-    body.append(status, grid, actions, roster, help);
+    const retry = el('button', 'btn mp-retry', 'Try again'); retry.type = 'button'; retry.hidden = true;
+    body.append(status, retry, grid, actions, roster, help);
 
-    let data = null, loaded = false, busy = false, token = null, opened = false;
+    let data = null, loaded = false, busy = false, token = null;
     const setStatus = (text, err = false) => { status.textContent = text; status.classList.toggle('err', !!err); status.hidden = !text; if (err) status.setAttribute('role', 'alert'); else status.setAttribute('role', 'status'); };
     const label = () => { sum.textContent = data ? `Photos (${data.count}/${data.max})` : 'Photos'; };
     label();
+    // A failure is shown as an alert; only a transient one (no answer, or an unexplained server failure) offers Retry. The disclosure itself never goes away.
+    const failed = (text, e) => { setStatus(text, true); retry.hidden = !(e === 'error' || e?.code === 'network' || e?.code === 'failed'); };
+    retry.addEventListener('click', () => load(true));
 
-    async function load() {
-      setStatus('Loading…');
+    async function load(force = false) {
+      setStatus('Loading…'); retry.hidden = true;
+      const state = await availability(force);
+      if (state === 'off') { setStatus('Photos are not available yet.'); return; }
+      if (state === 'error') { failed('Could not check whether photos are available. Check your connection and try again.', 'error'); return; }
       try {
-        if (!(await enabled())) { box.hidden = true; return; }
         data = await A().list(sc.scope, sc.trip, item.id);
         let ck = null;
         if (sc.scope === 'shared') { try { ck = await A().checkinStatus(sc.trip, item.id); } catch { ck = null; } }
         loaded = true; setStatus(''); paint(ck);
-      } catch (e) { setStatus(msg(e), true); }
+      } catch (e) {
+        if (e?.code === 'feature_disabled') { feature = false; featureAt = Date.now(); setStatus(msg(e)); return; } // switched off since the check
+        failed(msg(e), e);
+      }
     }
     function paint(ck) {
       label(); grid.replaceChildren();
@@ -124,9 +137,9 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
       }
       sc.last = ck;
     }
-    async function refresh() { try { data = await A().list(sc.scope, sc.trip, item.id); const ck = sc.scope === 'shared' ? await A().checkinStatus(sc.trip, item.id).catch(() => null) : null; paint(ck); onChange(data); } catch (e) { setStatus(msg(e), true); } }
+    async function refresh() { try { data = await A().list(sc.scope, sc.trip, item.id); const ck = sc.scope === 'shared' ? await A().checkinStatus(sc.trip, item.id).catch(() => null) : null; paint(ck); onChange(data); } catch (e) { failed(msg(e), e); } }
 
-    box.addEventListener('toggle', () => { body.hidden = !box.open; if (box.open && !opened) { opened = true; load(); } });
+    box.addEventListener('toggle', () => { body.hidden = !box.open; if (box.open && !loaded) load(); });
     add.addEventListener('click', () => file.click());
     file.addEventListener('change', async () => {
       const f = file.files?.[0]; file.value = '';
