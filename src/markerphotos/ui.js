@@ -94,12 +94,14 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
     label();
     // A failure is shown as an alert; only a transient one (no answer, or an unexplained server failure) offers Retry. The disclosure itself never goes away.
     const failed = (text, e) => { setStatus(text, true); retry.hidden = !(e === 'error' || e?.code === 'network' || e?.code === 'failed'); };
+    // The server switch is off: say so, and offer no gallery, upload or Retry.
+    const unavailable = (text) => { setStatus(text); actions.hidden = true; grid.replaceChildren(); roster.hidden = true; retry.hidden = true; };
     retry.addEventListener('click', () => load(true));
 
     async function load(force = false) {
       setStatus('Loading…'); retry.hidden = true;
       const state = await availability(force);
-      if (state === 'off') { setStatus('Photos are not available yet.'); return; }
+      if (state === 'off') { unavailable('Photos are not available yet.'); return; }
       if (state === 'error') { failed('Could not check whether photos are available. Check your connection and try again.', 'error'); return; }
       try {
         data = await A().list(sc.scope, sc.trip, item.id);
@@ -107,12 +109,12 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
         if (sc.scope === 'shared') { try { ck = await A().checkinStatus(sc.trip, item.id); } catch { ck = null; } }
         loaded = true; setStatus(''); paint(ck);
       } catch (e) {
-        if (e?.code === 'feature_disabled') { feature = false; featureAt = Date.now(); setStatus(msg(e)); return; } // switched off since the check
+        if (e?.code === 'feature_disabled') { feature = false; featureAt = Date.now(); unavailable(msg(e)); return; } // switched off since the check
         failed(msg(e), e);
       }
     }
     function paint(ck) {
-      label(); grid.replaceChildren();
+      actions.hidden = false; label(); grid.replaceChildren();
       if (!data.photos.length) setStatus(data.can_add ? 'No photos yet.' : ''); else if (!busy || status.textContent === 'No photos yet.') setStatus('');
       const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { for (const en of es) if (en.isIntersecting) { io.unobserve(en.target); en.target.__load?.(); } }) : null;
       data.photos.forEach((p, i) => {
@@ -160,7 +162,10 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
         toast('Photo added' + (xpBits.length ? ' · ' + xpBits.join(' · ') : ''), 5000);
         await refresh();
         if (sc.scope === 'shared') document.dispatchEvent(new CustomEvent('markerphotos:xp'));
-      } catch (e) { setStatus(e?.message || msg(e), true); }
+      } catch (e) {
+        if (e?.code === 'feature_disabled') { feature = false; featureAt = Date.now(); unavailable(msg(e)); } // switched off while uploading: nothing was saved
+        else setStatus(e?.message || msg(e), true);
+      }
       finally { busy = false; add.disabled = !data?.can_add; }
     });
 

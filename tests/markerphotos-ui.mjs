@@ -195,6 +195,7 @@ await page.locator('#mpbox summary').first().click();
 await page.waitForFunction(() => /not available yet/.test(document.querySelector('#mpbox .mp-status')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
 ok(await visibleDisclosure() && (await page.locator('#mpbox summary').first().isVisible()), 'server switch off: the Photos disclosure is still there after it is opened');
 ok(rpcCount('list_marker_photos') === listBefore && (await page.locator('#mpbox .mp-grid li').count()) === 0, 'server switch off: no photo list is requested');
+ok(await page.locator('#mpbox .mp-actions').isHidden(), 'server switch off: no Add photo button is offered');
 ok((await page.locator('#mpbox .mp-retry').isHidden()) && (await page.locator('#mpbox .mp-status').first().getAttribute('role')) === 'status' && /not available yet/.test(await page.locator('#mpbox .mp-status').first().textContent()), 'server switch off shows "not available yet" as a plain message (not an error) and offers no Retry');
 // (b) the availability check fails (network): the disclosure stays, the failure is an alert with a Retry control
 await S.q("update public.progression_settings set value = 1 where key = 'marker_photos_enabled'");
@@ -212,6 +213,18 @@ await page.locator('#mpbox .mp-retry').click({ timeout: 3000 }).catch(() => {});
 await page.waitForFunction(() => document.querySelector('#mpbox summary')?.textContent === 'Photos (0/5)', null, { timeout: 5000 }).catch(() => {});
 ok(rpcCount('marker_photos_feature') === checksBefore + 1, 'Retry makes a new availability request (the failed answer was not cached)');
 ok((await page.locator('#mpbox .mp-retry').isHidden()) && (await page.locator('#mpbox .mp-status').first().textContent()) === 'No photos yet.' && (await page.locator('#mpbox .mp-actions button', { hasText: 'Add photo' }).isVisible()), 'after Retry the gallery loads, the Retry control is gone and Add photo is back');
+// (c2) the switch goes off while a photo is being uploaded: the server refuses, nothing is saved, the controls go away
+await page.evaluate(() => { window.__unmount(); window.__mp = window.__fresh(); });
+await mount(M3);
+await page.locator('#mpbox summary').first().click();
+await page.waitForFunction(() => document.querySelector('#mpbox summary')?.textContent === 'Photos (0/5)', null, { timeout: 5000 }).catch(() => {});
+await S.q("update public.progression_settings set value = 0 where key = 'marker_photos_enabled'");
+const toastsBefore = await page.evaluate(() => window.__toasts.length);
+await page.evaluate(async () => window.__pick(await window.__img(800, 600)));
+await page.waitForFunction(() => /not available yet/.test(document.querySelector('#mpbox .mp-status')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+ok(await page.locator('#mpbox .mp-actions').isHidden() && (await page.locator('#mpbox .mp-status').first().getAttribute('role')) === 'status', 'a photo refused because the switch went off: a plain "not available yet", no Add photo button');
+ok((await page.locator('#mpbox .mp-grid li').count()) === 0 && (await page.evaluate(() => window.__toasts.length)) === toastsBefore, 'and nothing was saved');
+await S.q("update public.progression_settings set value = 1 where key = 'marker_photos_enabled'");
 // (d) the server switch is turned off AFTER a successful load: the next open says so instead of hiding the disclosure
 await S.q("update public.progression_settings set value = 0 where key = 'marker_photos_enabled'");
 await page.evaluate(() => { window.__unmount(); window.__mp = window.__fresh(); });
