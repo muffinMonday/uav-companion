@@ -18,6 +18,7 @@ export const PRODUCTION_FLAGS = Object.freeze({
   VITE_BENCH_PHASE3: '1', // the motor diagnostics workspace and bench lab pages
   VITE_BENCH_FOURWAY: 'synthetic', // the four-way identification step on the simulated flight controller only
   VITE_TRIP_FUNDS: '1', // Trip Funds: the /trip-funds/ window and the Party Members section (approved for production 2026-11-29)
+  VITE_MARKER_PHOTOS: '1', // marker photo journal and shared check-in XP (approved for production 2026-12-01; the server setting marker_photos_enabled stays the kill switch)
 });
 
 /** Public values every production build needs; their absence silently turns a feature off (accounts, the dark basemap), so they are required. */
@@ -45,6 +46,7 @@ export const PROFILE_VALUE = 'production';
 export const FLAG_MARKERS = Object.freeze({
   VITE_NEW_SHELL: 'Map, Trips, Explore and Profile are along the bottom',
   VITE_TRIP_FUNDS: 'Enable Trip Funds',
+  VITE_MARKER_PHOTOS: 'How photos and XP work',
 });
 
 /** Pages that exist in dist only when their flag was on, as paths inside dist. */
