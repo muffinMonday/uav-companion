@@ -1,6 +1,6 @@
 # Marker Photo Journal and Shared Check-in XP — Implementation Backlog
 
-**Status:** IN IMPLEMENTATION on `main` (owner-authorized autonomous run, Phases 0-6; see section 12 for per-phase status, commits and deviations). NOT deployed, NO hosted migration, NO bucket, NO function deployed. **Scope:** authenticated shared-trip markers plus owner-only private Home galleries. **Source of truth:** repository code and migrations; validate all integration assumptions in Phase 0. **Deployment:** separate owner approval; this document authorizes planning, not migrations or release.
+**Status (2026-12-01):** Phases 0-6 IMPLEMENTED on `main` (owner-authorized autonomous run; per-phase status, commits, deviations and test results in section 12; final report in 12.7). **NOT deployed, NOT production-ready:** no hosted migration, no bucket, no Edge Function, no secret, no feature flag in any production build. Deployment, authorization checks, smoke test, rollback and risks: `docs/handoffs/active/MARKER_PHOTO_JOURNAL_DEPLOYMENT_HANDOFF.md`. **Scope:** authenticated shared-trip markers plus owner-only private Home galleries. **Source of truth:** repository code and migrations; validate all integration assumptions in Phase 0. **Deployment:** separate owner approval; this document authorizes planning, not migrations or release.
 
 ## 1. Goals and non-goals
 
@@ -251,3 +251,30 @@ Authorization for this run (owner, 2026-12-01): implement Phases 0-6, commit and
   3. **Marker deletion by any editor reverses others' check-in XP** while the marker is gone (restored on return within the same trip, whatever the time; photos only within 14 days).
   4. **Privacy copy (rollout step, NOT edited in the public privacy page because the feature is not live):** "Shared trip photos are stored privately and are visible only to the members currently in the trip. Photos are re-encoded in your browser, which removes location and camera metadata. Shared check-ins record that you were at a marker and when (not where) and are visible to current members. Deleting your account deletes the photos you uploaded."
 - **Not verified:** real parallel connections (Phase 6), hosted `auth.users` cascade ordering (PGlite approximates it).
+
+### 12.7 Phase 6 - release readiness and final implementation report (2026-12-01): COMPLETE (not deployed)
+**Phase commits on `main`** (each pushed and verified on the remote before the next phase): Phase 0 `fe05e66`, Phase 1 `c0ddc9b`, Phase 2 `94d7605`, Phase 3 `5679bbe`, Phase 4 `49f8f60`, Phase 5 `87cbad6`, Phase 6 = the commit titled "Phase 6 release readiness" (see `git log`).
+
+**New migrations (apply in this order, all additive):** `20261202100000_marker_photo_foundation.sql`, `20261202110000_marker_photo_pipeline.sql`, `20261202120000_marker_xp_engine.sql`, `20261202130000_marker_lifecycle.sql`. **New Edge Functions:** `marker-photo-upload`, `marker-photo`, `marker-photo-cleanup`. **Bucket:** `marker-photos` (private, 300000 bytes, image/jpeg, no policies; created by migration 2). **Secret:** `MARKER_PHOTO_CLEANUP_SECRET`. **Flags:** server `marker_photos_enabled` (ships 0), build `VITE_MARKER_PHOTOS=1` (not approved for production).
+
+**Phase 6 changes:** `tests/db-marker-parallel.mjs` (real PostgreSQL 16 server, one psql process per caller; SKIPs without server binaries; `MARKER_STRESS_OPS` scales the race), `tests/markerphotos-build-unit.mjs` (production-profile build contains nothing of the feature, flagged build does, `deploy:live` refuses the flag), `tests/lib-db.mjs` (exports `PRELUDE`), `src/markerphotos/gate.js` comment, the deployment handoff, `AGENTS.md`, `CURRENT_STATUS.md`.
+
+**Test results (this container, 2026-12-01):**
+| Suite | Result |
+|---|---|
+| `db-marker-photos-unit` (74), `db-marker-photos-pipeline-unit` (73), `db-marker-xp-unit` (80+), `db-marker-lifecycle-unit`, `marker-photo-fn-unit` (46), `markerphotos-image-unit` (23) | all pass |
+| `db-marker-parallel` (real Postgres, parallel connections): 14 parallel uploads -> exactly 5 active; same-token stagings -> 1 row; 10 parallel check-ins -> 1 record; 60 and (twice) 200 racing uploads / removals / check-ins / marker deletions -> no deadlock, only domain errors, entitlement state equals photo situation, ledger reconciles; double photo removal -> one wins; trip deletion racing uploads and removals -> no deadlock, all frozen, reconciled | all pass (3 runs) |
+| `markerphotos-build-unit` | all pass (flag off: no feature code/strings/CSS/backend calls and `checkDist` ok; flag on: present; no secret names in bundle) |
+| `markerphotos-image` (real Chromium canvas), `markerphotos-ui` (real Chromium, real handlers + migrations, 320/375/768 px, dark tokens) | all pass |
+| Community-area photo regression: `areas-photo-unit` (48), `areas-photo-fn-unit` (49), `db-areas-photos-unit` (87) | all pass (the shared `inspectJpeg` only gained an optional limits argument) |
+| All `db-*` suites (Trip Funds, trips, friends, progression, sessions, Steam, audit, account, XP context ...) | all pass |
+| `npm run test:unit` full | 138 pass; failures are exactly the 7 baseline region-data suites (`public/data` is absent here: `region-labels`, `yunnan`, `my-enr51`, `my-atz`, `vn-enr51`, `vn-ad`, `country-groups`), identical to the baseline recorded in `CURRENT_STATUS.md` |
+| `deploy-config-unit` | pass (one failure during the full run was my own comment in `gate.js` naming the config file; fixed and re-run) |
+| Browser regression with the flag OFF and ON: `checkin`, `marker-host`, `stops`, `poi1`, `marker-content` | only the baseline messages ("zone data did not load", rail/Friends needs the Supabase env, `window DOM unchanged: checked-in`; the last verified identical on stashed baseline code) |
+| `npm run build` with and without `VITE_MARKER_PHOTOS=1` | both build (inside `markerphotos-build-unit`) |
+
+**Not run / not possible here (never assumed):** the full `npm test` / `test:release` browser tiers (no `.env.development.local`, no `public/data`; they were never green in this container), hosted Supabase (Storage, CORS preflight, auth cascade, advisors), real devices, Safari/Firefox, a real two-account run through the whole app, `npm run deploy:check` (needs the real public values). **Outstanding risks:** handoff section 9 (R1-R9).
+
+**Deviations from the approved backlog text (consolidated):** location identity is the marker id alone (not trip+marker); refs are the short `pc:` / `pu:` forms; activation needs current membership; rosters show current members only; the gallery disclosure lives in the marker window, not every list row; objects of orphaned markers live 14 days; account deletion removes the person's uploads; the retained-gallery custodian is the trip owner (owner decision) and other members' retained photos become owner-custody only; trip-deletion trigger pulled into Phase 1; no scheduled workflow committed (template in the handoff); XP card does not auto-refresh.
+
+**Verdict:** feature-complete and locally verified, with no unresolved security, XP-integrity or data-loss defect found. It is **not** declared production-ready: hosted Storage behaviour, the two-account smoke test and real-device checks remain (handoff R1, R2, R9).

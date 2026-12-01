@@ -6,7 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { ROOT } from './lib.mjs';
 
 /** What Supabase provides around our tables: the three roles, auth.users, auth.uid(), and the default grants a new table gets. */
-const PRELUDE = `
+export const PRELUDE = `
   create role anon nologin;
   create role authenticated nologin;
   create role service_role nologin bypassrls;
