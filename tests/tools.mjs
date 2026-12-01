@@ -16,7 +16,7 @@ const open = async (vp, mobile, name) => {
   await p.waitForSelector('.poi-pop h3'); await p.waitForTimeout(1000);
   return { ctx, p };
 };
-// host: the action layout of the adaptive panel (Edit, Move location, Add visit, More; the rest behind More)
+// host: the action layout of the adaptive panel: ONE row, Navigate and More; Edit, Move location, Add visit and the rest are all in the More menu
 const secondary = (p) => p.$$eval('.poi-pop .pop-secondary .tool-label', (b) => b.map((x) => x.textContent.trim()));
 const overflow = async (p) => { if (!(await p.locator('.poi-pop .pop-overflow').isVisible())) await p.click('.poi-pop .pop-more'); await p.waitForTimeout(150); return p.$$eval('.poi-pop .pop-overflow [role=menuitem] .tool-label', (b) => b.map((x) => x.textContent.trim())); };
 const NAV = '.poi-pop .pop-primary a.maplink'; // the host puts Navigate in the action area
@@ -25,9 +25,9 @@ const openMore = async (p) => { if (!(await p.locator('.poi-pop .pop-overflow').
 
 // desktop
 let { ctx, p } = await open({ width: 1200, height: 800 }, false, 'Yellow Crane');
-ok((await secondary(p)).join() === 'Edit,Move location,Add visit,More', 'host: Edit, Move location, Add visit and More are text buttons in the action area: ' + (await secondary(p)).join());
+ok((await secondary(p)).join() === 'More', 'host: the action area is Navigate and More: ' + (await secondary(p)).join());
 ok((await p.locator('.poi-pop .pop-bar .btn.tool').count()) === 0, 'host: the top bar carries no action icons');
-ok((await overflow(p)).join() === 'Make Side Quest,Delete,Open details when I click a marker: on (press to turn off)', 'host: More holds Make Side Quest, Delete and the details eye: ' + (await overflow(p)).join());
+ok((await overflow(p)).join() === 'Edit,Move location,Add visit,Make Side Quest,Delete,Open details when I click a marker: on (press to turn off)', 'host: More holds Edit, Move location, Add visit, Make Side Quest, Delete and the details eye: ' + (await overflow(p)).join());
 await p.click('.poi-pop .pop-more'); await p.waitForTimeout(150);
 ok((await p.locator('.poi-pop .acts').count()) === 0, 'there is no row of action buttons at the bottom any more');
 ok((await p.locator(NAV).allTextContents()).join() === 'Navigate', 'one Navigate control on the coordinates line (its accessible name says the place and the app)');
@@ -49,15 +49,15 @@ await ctx.close();
 
 // the Home marker: no Add visit, and its buttons ask first
 ({ ctx, p } = await open({ width: 1200, height: 800 }, false, 'Flat'));
-ok((await secondary(p)).join() === 'Edit,Move location,More' && (await overflow(p)).join() === 'Delete,Open details when I click a marker: on (press to turn off)', 'host: the Home marker has Edit and Move location, and Delete behind More (no Add visit, no Side Quest): ' + (await secondary(p)).join() + ' / ' + (await overflow(p)).join());
+ok((await secondary(p)).join() === 'More' && (await overflow(p)).join() === 'Edit,Move location,Delete,Open details when I click a marker: on (press to turn off)', 'host: the Home marker has Edit, Move location and Delete in More (no Add visit, no Side Quest): ' + (await secondary(p)).join() + ' / ' + (await overflow(p)).join());
 await ctx.close();
 
 // phone
 ({ ctx, p } = await open({ width: 390, height: 780 }, true, 'Yellow Crane'));
-ok((await secondary(p)).join() === 'Edit,Move location,Add visit,More', 'host phone: Edit, Move location, Add visit and More: ' + (await secondary(p)).join());
+ok((await secondary(p)).join() === 'More', 'host phone: one row, Navigate and More: ' + (await secondary(p)).join());
 ok(!(await p.locator('.poi-pop .pop-overflow').isVisible()), 'host phone: the More menu is closed at first');
 await p.tap('.poi-pop .pop-more'); await p.waitForTimeout(250);
-ok(await p.locator('.poi-pop .pop-overflow').isVisible() && (await overflow(p)).join() === 'Make Side Quest,Delete,Open details when I click a marker: on (press to turn off)', 'host phone: tapping More shows Make Side Quest, Delete and the details eye with their names');
+ok(await p.locator('.poi-pop .pop-overflow').isVisible() && (await overflow(p)).join() === 'Edit,Move location,Add visit,Make Side Quest,Delete,Open details when I click a marker: on (press to turn off)', 'host phone: tapping More shows every action with its name');
 await p.tap('.poi-pop .pop-overflow .btn.danger'); await p.waitForTimeout(200);
 ok((await p.textContent('.poi-pop .pop-overflow .btn.danger')) === 'Confirm delete', 'host phone: Delete in the menu also asks to confirm');
 await ctx.close();

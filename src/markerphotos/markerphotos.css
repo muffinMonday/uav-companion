@@ -35,10 +35,57 @@
 .mp-roster li{display:flex;justify-content:space-between;gap:8px}
 .mp-roster .me{font-weight:var(--fw-bold)}
 .mp-sub{font-size:var(--fs-small);font-weight:var(--fw-bold);margin:2px 0 0}
-.mp-viewer{position:fixed;inset:0;z-index:var(--z-modal,2000);background:rgba(0,0,0,.88);color:#fff;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
-.mp-viewer-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:8px}
-.mp-viewer-stage img{max-width:100%;max-height:100%;object-fit:contain}
-.mp-viewer-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:8px 12px;background:rgba(0,0,0,.6)}
-.mp-viewer-bar button{min-height:44px;min-width:44px;border-radius:var(--radius-sm);border:1px solid rgba(255,255,255,.5);background:transparent;color:#fff;padding:0 12px;font:inherit;cursor:pointer}
-.mp-viewer-bar button.danger{border-color:#ff8a80;color:#ff8a80}
-.mp-viewer-meta{font-size:var(--fs-small);overflow-wrap:anywhere;flex:1 1 160px}
+/* The viewer: a compact icon toolbar on top (previous / position / next on the left, delete and close on the right), the photo (never cropped) in the middle, one metadata line
+   under it. The bar is in the layout, not on top of the photo, and the safe areas are padded. */
+.mp-viewer{position:fixed;inset:0;z-index:var(--z-modal,2000);background:rgba(0,0,0,.92);color:#fff;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.mp-viewer [hidden]{display:none!important}
+.mp-viewer-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:48px;padding:2px 4px}
+.mp-viewer-nav,.mp-viewer-tools{display:flex;align-items:center;gap:2px}
+.mp-viewer-bar button{display:grid;place-items:center;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;border:0;border-radius:50%;background:transparent;color:#fff;font:inherit;cursor:pointer}
+.mp-viewer-bar button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.mp-viewer-bar button:disabled{opacity:.35;cursor:default}
+.mp-viewer-bar button.danger{color:#ff8a80}
+@media (hover:hover){.mp-viewer-bar button:not(:disabled):hover{background:rgba(255,255,255,.14)}}
+.mp-viewer-pos{min-width:3.4em;text-align:center;font-size:var(--fs-small);font-variant-numeric:tabular-nums}
+.mp-viewer-stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:0 8px}
+.mp-viewer-stage img{max-width:100%;max-height:100%;object-fit:contain;opacity:0}
+.mp-viewer-stage img.is-ready{opacity:1}
+.mp-viewer-wait{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;display:none}
+.mp-viewer-stage[data-state=loading] .mp-viewer-wait{display:block}
+@media (prefers-reduced-motion:no-preference){.mp-viewer-wait{animation:mp-spin .8s linear infinite}.mp-viewer-stage img{transition:opacity .15s}}
+@keyframes mp-spin{to{transform:rotate(360deg)}}
+.mp-viewer-err{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:var(--fs-small)}
+.mp-viewer-stage[data-state=error] .mp-viewer-err{display:flex}
+.mp-viewer-retry{min-height:44px;padding:0 16px;border-radius:var(--radius-pill);border:1px solid rgba(255,255,255,.6);background:transparent;color:#fff;font:inherit;cursor:pointer}
+.mp-viewer-info{flex:none;padding:6px 12px 8px;font-size:var(--fs-meta);color:rgba(255,255,255,.82);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mp-viewer-meta{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;padding:6px 12px;font-size:var(--fs-small);overflow-wrap:anywhere;background:rgba(0,0,0,.6)}
+.mp-viewer-meta[hidden]{display:none}
+.mp-viewer-meta button{min-height:44px;padding:0 16px;border-radius:var(--radius-sm);border:1px solid rgba(255,255,255,.5);background:transparent;color:#fff;font:inherit;cursor:pointer}
+.mp-viewer-meta button.danger{border-color:#ff8a80;color:#ff8a80}
+.mp-viewer-meta button:disabled{opacity:.5}
+
+/* The shortcut under the action row: thumbnail (or a glyph), "Photos (N)" / "View photos" or "Add photo". One tappable element. */
+.mp-short{margin:8px 0 2px}
+.mp-short[hidden]{display:none}
+.mp-short-btn{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:6px 12px 6px 6px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-2);color:var(--fg);font:inherit;text-align:left;cursor:pointer}
+.mp-short-btn.is-static{cursor:default;color:var(--muted)}
+.mp-short-btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+@media (hover:hover){.mp-short-btn:not(.is-static):hover{border-color:var(--accent)}}
+.mp-short-thumb{position:relative;flex:none;width:44px;height:44px;border-radius:var(--radius-sm);overflow:hidden;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center}
+.mp-short-thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;opacity:0}
+.mp-short-thumb img.is-ready{opacity:1}
+.mp-short-thumb .mp-skel,.mp-short-thumb .mp-fail{display:none}
+.mp-short-thumb[data-has=photo][data-state=loading] .mp-skel,.mp-short-thumb[data-has=photo][data-state=idle] .mp-skel{display:block}
+.mp-short-thumb[data-state=failed]{border-style:dashed}
+.mp-short-glyph svg{display:block;width:22px;height:22px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mp-short-btn.is-static .mp-short-glyph svg{stroke:var(--muted)}
+.mp-short-text{display:grid;min-width:0}
+.mp-short-title{font-weight:var(--fw-bold);font-size:var(--fs-body)}
+.mp-short-sub{font-size:var(--fs-meta);color:var(--accent);font-weight:var(--fw-semibold)}
+.mp-short-btn[data-mode=add] .mp-short-title{color:var(--accent)}
+.mp-short-btn[data-mode=add] .mp-short-sub,.mp-short-btn.is-static .mp-short-sub,.mp-short-btn[data-mode=loading] .mp-short-sub{color:var(--muted);font-weight:var(--fw-regular)}
+.mp-short-note{margin:4px 2px 0;font-size:var(--fs-meta);color:var(--muted)}
+.mp-short-note.err{color:var(--danger)}
+.mp-short-note[hidden]{display:none}
+.mp-short .mp-file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+@media (prefers-reduced-motion:no-preference){.mp-short-thumb[data-state=loading] .mp-skel{animation:mp-shimmer 1.2s linear infinite}}

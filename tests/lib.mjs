@@ -34,15 +34,34 @@ export const CHINA_REGION_LABELS = JSON.parse(fs.readFileSync(`${ROOT}/public/da
 export const TILE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 export const TILE_HOSTS = /^https?:\/\/[^/]*(openstreetmap|opentopomap|cartocdn)[^/]*\/.*\.png(\?|$)/i;
 const mockTiles = (ctx) => process.env.TILES_LIVE === '1' ? Promise.resolve() : ctx.route(TILE_HOSTS, (r) => r.fulfill({ status: 200, contentType: 'image/png', headers: { 'cache-control': 'no-store' }, body: TILE_PNG }));
+/**
+ * The marker window keeps ONE row of actions, Navigate and More: Edit, Move location and Add visit live in the More menu (marker-actions.js panelLayout). A click or tap on one of
+ * those three by name opens the menu first when it is closed, so the many suites that edit a marker or add a visit keep reading as before. Nothing else is changed.
+ */
+const MENU_ACTION = /:has-text\("(Edit|Add visit|Move location)"\)/;
+async function openMoreFirst(page) {
+  const more = page.locator('#marker-host .pop-more').first();
+  if (await more.count() && await more.isVisible() && await page.locator('#marker-host .pop-overflow').first().isHidden()) await more.click();
+}
+function menuAware(page) {
+  if (page.__menuAware) return page;
+  page.__menuAware = true;
+  for (const m of ['click', 'tap']) {
+    const orig = page[m].bind(page);
+    page[m] = async (sel, ...rest) => { if (typeof sel === 'string' && MENU_ACTION.test(sel) && !/pop-overflow/.test(sel)) await openMoreFirst(page); return orig(sel, ...rest); };
+  }
+  return page;
+}
 export const chromium = {
   async launch(options) {
     const browser = await real.launch(options);
     const newContext = browser.newContext.bind(browser);
     const newPage = browser.newPage.bind(browser);
-    browser.newPage = async (opts) => { const page = await newPage(opts); await mockTiles(page.context()); return page; };
+    browser.newPage = async (opts) => { const page = await newPage(opts); await mockTiles(page.context()); return menuAware(page); };
     browser.newContext = async ({ addFolded, listFolded, hubeiView, ...opts } = {}) => {
       const ctx = await newContext({ reducedMotion: 'reduce', ...opts }); // moving elements make timing flaky; motion.mjs asks for it back
       await mockTiles(ctx);
+      const ctxNewPage = ctx.newPage.bind(ctx); ctx.newPage = async (...a) => menuAware(await ctxNewPage(...a));
       // hubeiView: start on Hubei (the suites that use its Wuhan points). A first visit now opens on Singapore.
       if (hubeiView) await ctx.addInitScript(() => { try { if (localStorage.getItem('uavzones.v1.prefs') === null) localStorage.setItem('uavzones.v1.prefs', JSON.stringify({ view: { lat: 30.6, lon: 114.3, zoom: 7 } })); } catch { /* ignore */ } });
       // (the contextual hints are marked as seen too, or a hint at the top of a pane would move what the suites click on; the discover suite starts without them)

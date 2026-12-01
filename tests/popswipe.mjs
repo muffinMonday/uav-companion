@@ -3,7 +3,7 @@
 import { chromium, CHANNEL, LATEST_SEEN } from './lib.mjs';
 // the pane that follows the finger: the host's content (the host has no bubble and no tip)
 const PANE = '.poi-pop';
-const EDIT = '.poi-pop .pop-secondary button:has-text("Edit")';
+const EDIT = '.poi-pop button.btn:has-text("Edit")';
 const ok = (c, m) => console.log((c ? 'PASS' : 'FAIL') + '  ' + m);
 const errs = [];
 const b = await chromium.launch({ channel: CHANNEL });

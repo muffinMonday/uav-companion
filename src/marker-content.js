@@ -10,6 +10,7 @@ import { el, statusEl, disclaimer, toolBar } from './cards.js';
 import { zoneExplanation } from './legends.js';
 import { onPopupSwipe } from './swipe.js';
 import { checkinStamp } from './checkin-ui.js';
+import { forgetWeatherPage } from './weather-carousel.js';
 
 export const fmt = (v) => v.toFixed(5);
 export const tripLabel = (it, trip) => [dayText(dayInfo(it, trip)), stopNo(it) !== undefined && `Stop ${stopNo(it)}`].filter(Boolean).join(' · ');
@@ -28,12 +29,13 @@ export function createMarkerContent(d) {
   const { store, cin, elev, toast, checkPoint, zoneSummary, weatherButton, showWeather, tripOf, iconOf, sigOf, eyeLabel, renderDist, renderStats, addVisit, convert, remove, openPopup, selectMarker, setDetails, setWindowMode, goTo } = d;
 
   function buildContent(id, startEditing, host) {
+    forgetWeatherPage(id); // a window opened for a marker starts on the Conditions page
     const root = el('div', 'pop poi-pop');
     let editing = false; // the edit form is up: a swipe does not close the window then
     // swipe left or right anywhere, or up or down from the top bar (with the close and collapse buttons) or the previous / next footer
     onPopupSwipe(root, { close: () => host.closeSelf(), enabled: () => !editing, vertical: host.verticalSwipe !== false, borders: (t) => !!t.closest('.pop-bar, .pop-seq, .pop-toggle, .pop-close') });
 
-    const focusEdit = () => { if (host.guardEdit) [...root.querySelectorAll('.pop-secondary .btn')].find((b) => b.textContent.trim() === 'Edit')?.focus({ preventScroll: true }); }; // host only: after the form, focus is back on Edit
+    const focusEdit = () => { if (host.guardEdit) root.querySelector('.pop-more')?.focus({ preventScroll: true }); }; // host only: after the form, focus is back on the control that led to Edit (the More button: Edit is in its menu)
     function view() {
       editing = false;
       if (host.guardEdit) host.edit = null;
@@ -102,6 +104,9 @@ export function createMarkerContent(d) {
       head.append(badge, titles);
       root.append(head);
       if (panel) root.append(panelActions({ navigate, layout: panelLayout(acts) }));
+      // photo journal (flagged build only): the gallery is built here, collapsed, for the bottom of the window; its shortcut sits right under the action row (or the heading, in the popup)
+      const gallery = d.photos?.()?.section(it) ?? null;
+      { const short = gallery ? d.photos().shortcut(gallery) : null; if (short) root.append(short); }
       const visits = d.visitMap().get(id);
       if (visits) {
         // the same place saved for other dates: each visit is a button that switches the window to it
@@ -166,7 +171,7 @@ export function createMarkerContent(d) {
         }
       }
 
-      { const gallery = d.photos?.()?.section(it); if (gallery) root.append(gallery); } // photo journal (flagged build only): collapsed until opened
+      if (gallery) root.append(gallery); // collapsed until opened: the detailed management and the party check-in roster
 
       root.append(disclaimer());
 

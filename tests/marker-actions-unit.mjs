@@ -26,9 +26,9 @@ ok(ids(popupLayout(home, false).tools) === 'eye,edit,delete' && ids(popupLayout(
 
 // the host's layout: frequent actions out, rare and destructive ones in More
 const panel = panelLayout(photo);
-ok(ids(panel.secondary) === 'edit,visit' && ids(panel.overflow) === 'side,delete,eye', 'host: Edit and Add visit as buttons; Side Quest, Delete and the eye in More');
+ok(ids(panel.secondary) === '' && ids(panel.overflow) === 'edit,visit,side,delete,eye', 'host: one row (Navigate + More); Edit, Add visit, Side Quest, Delete and the eye are all in More');
 const ph = panelLayout(home);
-ok(ids(ph.secondary) === 'edit' && ids(ph.overflow) === 'delete,eye', 'host, Home marker: Edit; Delete and the eye in More');
+ok(ids(ph.secondary) === '' && ids(ph.overflow) === 'edit,delete,eye', 'host, Home marker: Edit, Delete and the eye, all in More');
 const all = (p) => [...p.secondary, ...p.overflow].map((a) => a.id).sort().join(',');
 ok(all(panel) === Object.keys(photo).sort().join(',') && all(ph) === Object.keys(home).sort().join(','), 'the host layout holds every action once (nothing lost, nothing doubled)');
 ok(panel.overflow.find((a) => a.id === 'delete').danger === true, 'Delete is flagged destructive in the overflow');
@@ -38,7 +38,7 @@ ok(ids(Object.values(markerActions({ type: 'photo', name: 'x', tripId: 's1' }, h
 const mv = markerActions({ type: 'photo', name: 'x' }, { ...h, move() {} });
 ok(!photo.move && !!mv.move && mv.move.label === 'Move location', 'Move is in the list only when a handler is given');
 ok(ids(popupLayout(mv, false).tools) === 'eye,edit,visit,side,delete' && ids(popupLayout(mv, true).menu) === 'visit,side,delete', 'the popup layouts never show Move');
-ok(ids(panelLayout(mv).secondary) === 'edit,move,visit' && ids(panelLayout(mv).overflow) === 'side,delete,eye', 'host: Edit, Move location, Add visit as buttons');
+ok(ids(panelLayout(mv).secondary) === '' && ids(panelLayout(mv).overflow) === 'edit,move,visit,side,delete,eye', 'host: Edit, Move location and Add visit come first in More, then Side Quest, Delete and the eye');
 for (const type of ['residence', 'hotel', 'accommodation', 'photo']) ok(!!markerActions({ type, name: 'x' }, { ...h, move() {} }).move, `${type}: Move is available (all types)`);
-ok(ids(panelLayout(markerActions({ type: 'residence', name: 'x' }, { ...h, move() {} })).secondary) === 'edit,move', 'host, Home marker: Edit and Move location');
+ok(ids(panelLayout(markerActions({ type: 'residence', name: 'x' }, { ...h, move() {} })).overflow) === 'edit,move,delete,eye', 'host, Home marker: Edit and Move location lead the More menu');
 process.exit(fails ? 1 : 0);

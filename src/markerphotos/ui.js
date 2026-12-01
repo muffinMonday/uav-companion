@@ -1,7 +1,10 @@
 // Marker photo journal UI (only in a build with VITE_MARKER_PHOTOS=1, see gate.js). One collapsed-by-default "Photos (n/5)" disclosure per marker, for
 //   * a marker of a SHARED trip (every joined member adds and sees photos, sees who checked in; the uploader and the trip owner delete), and
 //   * a Home marker (owner-only gallery; never shared, never earns XP).
-// Nothing is fetched until a person opens the disclosure (no automatic image loads); photo bytes come through the marker-photo function with the person's own session and are
+// Above the details, right under the action row, a one-line shortcut (`shortcut()`): the first photo as a small thumbnail with "Photos (N) / View photos" that opens the
+// viewer at once, or "Add photo" that opens the picker at once. It reads the same one-marker metadata list the gallery uses (cached for a short time and shared, so a
+// redraw or the disclosure does not ask again) and loads only its one preview image. Nothing is requested for markers that are not on screen.
+// Nothing else is fetched until a person opens the disclosure (no automatic image loads); photo bytes come through the marker-photo function with the person's own session and are
 // shown from short-lived object URLs. All text is set with textContent. The server decides everything (membership, limits, XP); this file only presents it.
 import './markerphotos.css';
 import { createMarkerPhotosApi, isUuid, explain } from './api.js';
@@ -12,7 +15,16 @@ import { createThumb } from './thumb.js';
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const msg = (e) => (e?.code && e?.message ? e.message : explain(e).message); // api.js already turned database words into plain text
 const dateLabel = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }); };
+const dayLabel = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }); };
 const timeLabel = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`; };
+
+// Icons for the viewer's toolbar and the shortcut: constants only (never data).
+const ICONS = {
+  prev: 'M15 6l-6 6 6 6', next: 'M9 6l6 6-6 6', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6', x: 'M6 6l12 12M18 6L6 18',
+  plus: 'M12 5v14M5 12h14', camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 11.5a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4z',
+};
+const svg = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+function iconButton(name, label, cls = '') { const b = el('button', cls); b.type = 'button'; b.innerHTML = svg(name); b.setAttribute('aria-label', label); b.title = label; return b; }
 
 export const RULES_TEXT = [
   'Shared trip photos: every joined party member can add up to five photos per marker and see them. You can delete your own; the trip owner can delete any.',
@@ -28,9 +40,11 @@ export function scopeOf(item, store) {
   return t?.shared ? { scope: 'shared', trip: t.id } : null;
 }
 
+const META_TTL = 20000; // a marker's photo list is reused for this long (a redraw of the window, the shortcut and the disclosure share it); every change of it refreshes at once
+
 export function createMarkerPhotos({ getClient, store, toast = () => {}, confirmLast = null }) {
   let api = null, apiFor = null, feature = null, featureAt = 0;
-  const A = () => { const c = getClient?.(); if (!c) return null; if (c !== apiFor) { apiFor = c; api = createMarkerPhotosApi(c); feature = null; } return api; };
+  const A = () => { const c = getClient?.(); if (!c) return null; if (c !== apiFor) { apiFor = c; api = createMarkerPhotosApi(c); feature = null; metaCache.clear(); } return api; };
   // Photo bytes as object URLs: one request per photo at a time, a small LRU of ready URLs (photo-urls.js).
   const photoUrls = createPhotoUrls({ fetchPhoto: (id) => A().fetchPhoto(id) });
   const imageUrl = (id) => photoUrls.get(id);
@@ -45,6 +59,20 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
     catch { feature = null; return 'error'; }
   }
   async function enabled() { return (await availability()) === 'on'; }
+
+  // ---- the metadata of one marker's photos (ids, uploaders, dates; no image bytes), shared by the shortcut and the gallery
+  const metaCache = new Map(), metaSubs = new Map(); // marker key -> { at, data, p } ; marker key -> Set of repaint functions
+  const mkey = (sc, id) => `${sc.scope}:${sc.trip ?? ''}:${id}`;
+  function listFor(sc, id, force = false) {
+    const k = mkey(sc, id), c = metaCache.get(k);
+    if (!force && c?.data && Date.now() - c.at < META_TTL) return Promise.resolve(c.data);
+    if (!force && c?.p) return c.p;
+    const p = A().list(sc.scope, sc.trip, id).then((d) => { metaCache.set(k, { at: Date.now(), data: d }); if (force) tell(k, d); return d; }, (e) => { if (metaCache.get(k)?.p === p) metaCache.delete(k); throw e; });
+    metaCache.set(k, { at: 0, data: c?.data, p });
+    return p;
+  }
+  const subscribe = (k, fn, node) => { if (!metaSubs.has(k)) metaSubs.set(k, new Set()); const s = metaSubs.get(k); const w = { fn, node }; s.add(w); return () => s.delete(w); };
+  function tell(k, d) { const s = metaSubs.get(k); if (!s) return; for (const w of [...s]) { if (!w.node.isConnected) { s.delete(w); continue; } try { w.fn(d); } catch { /* a listener failed: ignore */ } } }
 
   // ---- the shared check-in hook for checkin-ui.js: which shared markers this person already checked in at (from the server), and recording a new one
   const done = new Set(), listeners = new Set(), countsAt = new Map();
@@ -62,15 +90,17 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
       try {
         const r = await A().checkin(sc.trip, item.id, fix);
         done.add(item.id); changed();
+        // the four outcomes: XP now (+30 main, +10 Side Quest: the server's amount), XP once a photo is added, recorded with no XP (party too small), already there
+        const note = r.status === 'already_checked_in' ? 'You had already checked in here.' : !r.eligible ? 'Recorded without XP: fewer than two party members had joined.' : r.active ? `Earned +${r.xp} XP.` : `+${r.award} XP once this marker has a photo.`;
         toast(r.status === 'already_checked_in' ? 'You had already checked in here.' : !r.eligible ? 'Checked in. Fewer than two party members had joined, so this check-in earns no XP.' : r.active ? `Checked in · +${r.xp} XP` : `Checked in · +${r.award} XP once this marker has a photo`, 6000);
         if (r.xp > 0) document.dispatchEvent(new CustomEvent('markerphotos:xp'));
-        return { ok: true, at: r.checked_in_at };
+        return { ok: true, at: r.checked_in_at, note };
       } catch (e) { return { ok: false, message: msg(e) }; }
     },
   };
   enabled().then((on) => { if (on) changed(); });
 
-  /** The gallery for one marker, or null when it has none to offer. Everything inside loads lazily. */
+  /** The gallery for one marker, or null when it has none to offer. Everything inside loads lazily. `box.mp` is the handle the shortcut uses. */
   function section(item, { onChange = () => {} } = {}) {
     const sc = scopeOf(item, store);
     if (!sc || !A()) return null;
@@ -98,6 +128,7 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
     const arm = () => { for (const t of thumbs) if (t.state === 'idle') { if (io) io.observe(t.frame); else t.start(); } };
     const disarm = () => { io?.disconnect(); for (const t of thumbs) t.cancel(); };
     const setStatus = (text, err = false) => { status.textContent = text; status.classList.toggle('err', !!err); status.hidden = !text; if (err) status.setAttribute('role', 'alert'); else status.setAttribute('role', 'status'); };
+    const upStatus = (text, err = false) => { setStatus(text, err); box.dispatchEvent(new CustomEvent('mp:status', { detail: { text, err, busy: !!text && !err } })); }; // upload messages: the shortcut shows them too
     const label = () => { sum.textContent = data ? `Photos (${data.count}/${data.max})` : 'Photos'; };
     label();
     // A failure is shown as an alert; only a transient one (no answer, or an unexplained server failure) offers Retry. The disclosure itself never goes away.
@@ -112,7 +143,7 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
       if (state === 'off') { unavailable('Photos are not available yet.'); return; }
       if (state === 'error') { failed('Could not check whether photos are available. Check your connection and try again.', 'error'); return; }
       try {
-        data = await A().list(sc.scope, sc.trip, item.id);
+        data = await listFor(sc, item.id, force);
         let ck = null;
         if (sc.scope === 'shared') { try { ck = await A().checkinStatus(sc.trip, item.id); } catch { ck = null; } }
         loaded = true; setStatus(''); paint(ck);
@@ -152,23 +183,22 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
       }
       sc.last = ck;
     }
-    async function refresh() { try { data = await A().list(sc.scope, sc.trip, item.id); const ck = sc.scope === 'shared' ? await A().checkinStatus(sc.trip, item.id).catch(() => null) : null; paint(ck); onChange(data); } catch (e) { failed(msg(e), e); } }
+    async function refresh() { try { data = await listFor(sc, item.id, true); const ck = sc.scope === 'shared' ? await A().checkinStatus(sc.trip, item.id).catch(() => null) : null; paint(ck); onChange(data); } catch (e) { failed(msg(e), e); } }
 
     box.addEventListener('toggle', () => { body.hidden = !box.open; if (!box.open) disarm(); else if (!loaded) load(); else arm(); });
     add.addEventListener('click', () => file.click());
-    file.addEventListener('change', async () => {
-      const f = file.files?.[0]; file.value = '';
+    async function upload(f) {
       if (!f || busy) return;
-      busy = true; add.disabled = true; setStatus('Optimizing the photo…');
+      busy = true; add.disabled = true; upStatus('Optimizing the photo…');
       try {
         const prep = await prepareMarkerPhoto(f);
-        if (!prep.ok) { setStatus(prep.message, true); return; }
-        setStatus('Uploading…');
+        if (!prep.ok) { upStatus(prep.message, true); return; }
+        upStatus('Uploading…');
         token = token || crypto.randomUUID();
         let res;
         try { res = await A().upload({ scope: sc.scope, trip: sc.trip, marker: item.id, blob: prep.blob, idem: token }); token = null; }
         catch (e) { if (e?.code !== 'network') token = null; throw e; } // keep the token only when no answer arrived (a retry must not add a second photo)
-        setStatus('');
+        upStatus('');
         const xpBits = [];
         if (res?.xp > 0) xpBits.push(`+${res.xp} XP`);
         if (res?.checkins_activated > 0) xpBits.push(`${res.checkins_activated} check-in${res.checkins_activated === 1 ? '' : 's'} now earn XP`);
@@ -176,38 +206,65 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
         await refresh();
         if (sc.scope === 'shared') document.dispatchEvent(new CustomEvent('markerphotos:xp'));
       } catch (e) {
-        if (e?.code === 'feature_disabled') { feature = false; featureAt = Date.now(); unavailable(msg(e)); } // switched off while uploading: nothing was saved
-        else setStatus(e?.message || msg(e), true);
+        if (e?.code === 'feature_disabled') { feature = false; featureAt = Date.now(); unavailable(msg(e)); box.dispatchEvent(new CustomEvent('mp:status', { detail: { text: msg(e), err: true, busy: false } })); } // switched off while uploading: nothing was saved
+        else upStatus(e?.message || msg(e), true);
       }
       finally { busy = false; add.disabled = !data?.can_add; }
-    });
+    }
+    file.addEventListener('change', () => { const f = file.files?.[0]; file.value = ''; upload(f); });
 
-    // ---- full-screen viewer: the whole photo (object-fit: contain), previous / next, delete with confirmation, Escape to close, focus returns
+    // ---- full-screen viewer: the whole photo (object-fit: contain) between a compact icon toolbar (previous, position, next | delete, close) above and one metadata line below;
+    // delete with confirmation, Escape to close, focus returns to what opened it
     function viewer(start, opener) {
-      let i = start;
+      let i = start, shown = 0; // shown: the newest show() call (an older one that finishes is ignored)
       const ov = el('div', 'mp-viewer'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Photo viewer');
-      const stage = el('div', 'mp-viewer-stage'); const img = el('img'); stage.append(img);
-      const bar = el('div', 'mp-viewer-bar'); const meta = el('div', 'mp-viewer-meta'); meta.setAttribute('aria-live', 'polite');
-      const prev = el('button', '', '‹ Prev'), next = el('button', '', 'Next ›'), del = el('button', 'danger', 'Delete'), close = el('button', '', 'Close');
-      for (const b of [prev, next, del, close]) b.type = 'button';
+      const bar = el('div', 'mp-viewer-bar');
+      const nav = el('div', 'mp-viewer-nav'); const tools = el('div', 'mp-viewer-tools');
+      const prev = iconButton('prev', 'Previous photo'), next = iconButton('next', 'Next photo'), del = iconButton('trash', 'Delete photo', 'danger'), close = iconButton('x', 'Close photo viewer');
+      const pos = el('span', 'mp-viewer-pos'); pos.setAttribute('aria-live', 'polite');
+      nav.append(prev, pos, next); tools.append(del, close); bar.append(nav, tools);
+      const stage = el('div', 'mp-viewer-stage'); stage.dataset.state = 'loading';
+      const img = el('img'); img.decoding = 'async';
+      const wait = el('span', 'mp-viewer-wait'); wait.setAttribute('aria-hidden', 'true');
+      const err = el('div', 'mp-viewer-err'); const errText = el('span', '', 'Photo unavailable'); const again = el('button', 'mp-viewer-retry', 'Retry'); again.type = 'button'; err.append(errText, again); err.setAttribute('role', 'alert');
+      stage.append(img, wait, err);
+      const info = el('div', 'mp-viewer-info');
       const confirmBox = el('div', 'mp-viewer-meta'); confirmBox.hidden = true;
-      bar.append(prev, next, meta, del, close); ov.append(stage, confirmBox, bar);
+      ov.append(bar, stage, confirmBox, info);
+      const fix = () => { const a = document.activeElement; if (!ov.contains(a) || a.hidden || a.disabled || a.closest('[hidden]')) close.focus(); }; // a control that just went away must not take the focus with it
       const show = async () => {
         const p = data.photos[i]; if (!p) { done(); return; }
-        meta.textContent = `${i + 1} of ${data.photos.length} · ${p.uploader_name} · ${timeLabel(p.created_at)}${p.caption ? ' · ' + p.caption : ''}`;
-        prev.disabled = i === 0; next.disabled = i >= data.photos.length - 1; del.hidden = !p.can_delete; confirmBox.hidden = true;
-        img.alt = p.caption || `Photo ${i + 1}`; img.removeAttribute('src');
-        try { const u = await imageUrl(p.id); if (data.photos[i]?.id === p.id) img.src = u; } catch { meta.textContent += ' · not available'; }
+        const my = ++shown, n = data.photos.length;
+        pos.textContent = `${i + 1} / ${n}`; pos.setAttribute('aria-label', `Photo ${i + 1} of ${n}`);
+        nav.hidden = n < 2; prev.disabled = i === 0; next.disabled = i >= n - 1; del.hidden = !p.can_delete; confirmBox.hidden = true;
+        info.textContent = [p.uploader_name, dayLabel(p.created_at), p.caption].filter(Boolean).join(' · ');
+        img.alt = p.caption || `Photo ${i + 1} of ${n}`; img.classList.remove('is-ready'); img.removeAttribute('src'); stage.dataset.state = 'loading';
+        fix();
+        try {
+          const u = await imageUrl(p.id); if (my !== shown) return;
+          img.src = u;
+          if (typeof img.decode === 'function') await img.decode(); else await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; });
+          if (my !== shown) return;
+          img.classList.add('is-ready'); stage.dataset.state = 'ready';
+        } catch (e) {
+          if (my !== shown) return;
+          if (e?.name !== 'AbortError') forget(p.id); // a URL that would not decode is not kept
+          img.removeAttribute('src'); stage.dataset.state = 'error';
+        }
       };
-      const done = () => { document.removeEventListener('keydown', key, true); ov.remove(); (opener?.isConnected ? opener : add).focus?.(); };
+      const finish = () => { document.removeEventListener('keydown', key, true); ov.remove(); shown++; (opener?.isConnected ? opener : add.isConnected && !add.hidden ? add : null)?.focus?.(); };
+      const done = finish;
+      const go = (d) => { const n = i + d; if (n < 0 || n >= data.photos.length) return; i = n; show(); };
       const key = (e) => {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!confirmBox.hidden) { confirmBox.hidden = true; del.focus(); } else done(); }
-        else if (e.key === 'ArrowLeft' && !prev.disabled) { i--; show(); } else if (e.key === 'ArrowRight' && !next.disabled) { i++; show(); }
-        else if (e.key === 'Tab') { const f = [...ov.querySelectorAll('button:not([hidden]):not(:disabled)')]; if (!f.length) return; const first = f[0], last = f[f.length - 1]; if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } }
+        else if (e.key === 'ArrowLeft' && confirmBox.hidden) go(-1); else if (e.key === 'ArrowRight' && confirmBox.hidden) go(1);
+        else if (e.key === 'Tab') { const f = [...ov.querySelectorAll('button:not([hidden]):not(:disabled)')].filter((b) => !b.closest('[hidden]') && b.offsetParent !== null); if (!f.length) return; const first = f[0], last = f[f.length - 1]; if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } }
       };
-      prev.addEventListener('click', () => { i--; show(); }); next.addEventListener('click', () => { i++; show(); }); close.addEventListener('click', done);
-      del.addEventListener('click', () => {
-        const last = data.photos.length === 1 && sc.scope === 'shared' && (sc.last?.roster?.length ?? 0) > 0;
+      prev.addEventListener('click', () => go(-1)); next.addEventListener('click', () => go(1)); close.addEventListener('click', done); again.addEventListener('click', () => show());
+      del.addEventListener('click', async () => {
+        // the warning about check-in XP needs to know whether anyone checked in; when the roster was never loaded (opened from the shortcut), ask once
+        if (sc.scope === 'shared' && sc.last === undefined) sc.last = await A().checkinStatus(sc.trip, item.id).catch(() => null);
+        const last = data.photos.length === 1 && sc.scope === 'shared' && (sc.last ? (sc.last.roster?.length ?? 0) > 0 : true);
         confirmBox.replaceChildren(el('span', '', last ? 'Delete the last photo? Check-in XP for this marker is taken back until another photo is added.' : 'Delete this photo for everyone?'));
         const yes = el('button', 'danger', 'Delete'), no = el('button', '', 'Cancel'); yes.type = no.type = 'button';
         no.addEventListener('click', () => { confirmBox.hidden = true; del.focus(); });
@@ -222,8 +279,90 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
       document.addEventListener('keydown', key, true);
       document.body.append(ov); show(); close.focus();
     }
+
+    // The handle for the shortcut: the list (shared cache), opening the viewer, and the picker / upload that the disclosure uses too.
+    box.mp = {
+      sc, item,
+      async meta(force = false) {
+        const state = await availability(force);
+        if (state !== 'on') return { state };
+        try { data = await listFor(sc, item.id, force); return { state: 'on', data }; }
+        catch (e) { if (e?.code === 'feature_disabled') { feature = false; featureAt = Date.now(); return { state: 'off' }; } return { state: 'error', code: e?.code }; }
+      },
+      view(i, opener) { if (data?.photos?.[i]) viewer(i, opener); },
+      upload, picker: () => file.click(), fileInput: file, imageUrl, busy: () => busy,
+      subscribe: (fn) => subscribe(mkey(sc, item.id), fn, box),
+    };
     return box;
   }
 
-  return { section, enabled, hook: () => hook, onChange: (f) => { listeners.add(f); return () => listeners.delete(f); }, scopeOf: (item) => scopeOf(item, store), forget, RULES_TEXT, MARKER_PHOTO, isUuid };
+  /**
+   * The shortcut under the action row: one tappable element. The thumbnail of the first photo with "Photos (N)" and "View photos" (opens the viewer at photo 1),
+   * or "Add photo" (opens the picker) when there are none and this person may add. Returns null when the marker has no gallery (`gallery` is section()'s element).
+   */
+  function shortcut(gallery) {
+    const mp = gallery?.mp; if (!mp) return null;
+    const box = el('div', 'mp-short'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Photos');
+    const btn = el('button', 'mp-short-btn'); btn.type = 'button';
+    const frame = el('span', 'mp-short-thumb'); frame.setAttribute('aria-hidden', 'true');
+    const img = el('img'); img.alt = ''; img.decoding = 'async'; img.width = 48; img.height = 48;
+    const skel = el('span', 'mp-skel'); const fail = el('span', 'mp-fail'); const glyph = el('span', 'mp-short-glyph');
+    frame.append(skel, img, fail, glyph);
+    const text = el('span', 'mp-short-text'); const title = el('span', 'mp-short-title'); const sub = el('span', 'mp-short-sub');
+    text.append(title, sub); btn.append(frame, text);
+    const note = el('p', 'mp-short-note'); note.setAttribute('role', 'status'); note.hidden = true;
+    const file = el('input', 'mp-file'); file.type = 'file'; file.accept = mp.fileInput.accept; file.tabIndex = -1; file.setAttribute('aria-hidden', 'true'); // its own, rendered, input: a picker opens from a tap on a visible control
+    box.append(btn, note, file);
+
+    let mode = 'loading', sig = '', thumb = null, firstId = null, action = null;
+    const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { for (const en of es) if (en.isIntersecting) { io.unobserve(en.target); thumb?.start(); } }) : null;
+    const lazyStart = () => { if (!thumb || thumb.state !== 'idle') return; if (io) io.observe(frame); else thumb.start(); };
+    function set(m, t, s, label, interactive, glyphName) {
+      mode = m; btn.dataset.mode = m; title.textContent = t; sub.textContent = s; btn.setAttribute('aria-label', label); btn.disabled = false;
+      btn.setAttribute('aria-disabled', String(!interactive)); btn.classList.toggle('is-static', !interactive); btn.setAttribute('aria-busy', String(m === 'loading'));
+      glyph.innerHTML = glyphName ? svg(glyphName) : ''; // constants only
+      frame.dataset.has = glyphName ? 'glyph' : 'photo';
+    }
+    function paint(d) {
+      const photos = d.photos ?? [], n = d.count ?? photos.length;
+      const next = `${n}|${photos[0]?.id ?? ''}|${d.can_add}|${d.max}`; if (next === sig) return; sig = next;
+      note.hidden = true; action = null;
+      if (n > 0 && photos[0]) {
+        set('view', `Photos (${n})`, 'View photos', `Photos (${n}). View photos`, true, null);
+        if (firstId !== photos[0].id) { // a new first photo: its one preview image is loaded when it is in view (and nothing else is requested)
+          firstId = photos[0].id; thumb?.cancel(); frame.dataset.state = 'idle'; img.classList.remove('is-ready'); img.removeAttribute('src');
+          thumb = createThumb({ frame, img, fetchUrl: () => mp.imageUrl(firstId) }); lazyStart();
+        }
+        action = () => mp.view(0, btn);
+      } else if (d.can_add) { set('add', 'Add photo', 'No photos yet', 'Add photo. No photos yet', true, 'camera'); firstId = null; action = () => file.click(); }
+      else { set('none', 'No photos yet', 'Photos cannot be added here', 'No photos yet. Photos cannot be added here', false, 'camera'); firstId = null; }
+    }
+    function problem(state) {
+      sig = '';
+      if (state === 'off') set('off', 'Photos', 'Not available yet', 'Photos are not available yet', false, 'camera');
+      else { set('error', 'Photos unavailable', 'Tap to retry', 'Photos unavailable. Tap to retry', true, 'camera'); action = () => { set('loading', 'Photos', 'Loading…', 'Photos. Loading', false, null); load(true); }; }
+    }
+    async function load(force = false) {
+      const r = await mp.meta(force);
+      if (!box.isConnected && !force && r.state === 'on') { /* still fine: the data is cached for the gallery */ }
+      if (r.state === 'on') paint(r.data);
+      else if (r.state === 'error' && (r.code === 'not_found' || r.code === 'not_allowed')) box.hidden = true; // not a member of this trip (or the marker is gone): nothing to offer
+      else problem(r.state);
+    }
+    btn.addEventListener('click', (e) => { e.stopPropagation(); if (btn.getAttribute('aria-disabled') === 'true' || btn.getAttribute('aria-busy') === 'true') return; action?.(); });
+    btn.addEventListener('keydown', (e) => e.stopPropagation()); // a key on the shortcut is not the window's (Escape still reaches it from elsewhere)
+    // the picker belongs to this shortcut; the upload and its messages are the gallery's
+    file.addEventListener('change', () => { const f = file.files?.[0]; file.value = ''; mp.upload(f); });
+    const off = mp.subscribe((d) => paint(d)); void off;
+    gallery.addEventListener('mp:status', (e) => {
+      const { text, err, busy } = e.detail ?? {};
+      note.hidden = !text; note.textContent = text || ''; note.classList.toggle('err', !!err); note.setAttribute('role', err ? 'alert' : 'status');
+      if (busy) { btn.setAttribute('aria-busy', 'true'); btn.setAttribute('aria-disabled', 'true'); } else { btn.setAttribute('aria-busy', String(mode === 'loading')); if (mode === 'add' || mode === 'view' || mode === 'error') btn.setAttribute('aria-disabled', 'false'); }
+    });
+    set('loading', 'Photos', 'Loading…', 'Photos. Loading', false, null);
+    load();
+    return box;
+  }
+
+  return { section, shortcut, enabled, hook: () => hook, onChange: (f) => { listeners.add(f); return () => listeners.delete(f); }, scopeOf: (item) => scopeOf(item, store), forget, RULES_TEXT, MARKER_PHOTO, isUuid };
 }

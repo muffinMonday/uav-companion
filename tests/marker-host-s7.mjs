@@ -47,7 +47,8 @@ const writes = (p) => p.evaluate(() => window.__w.filter((k) => k !== 'uavzones.
 const toastState = (p) => p.evaluate(() => { const t = document.getElementById('toast'); return { shown: !t.hidden, text: t.textContent, undo: !!t.querySelector('.toast-action') }; });
 const mapBox = (p) => p.evaluate(() => { const r = document.getElementById('map').getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; });
 const moveBtn = (p) => p.locator(`${H} .pop-move`);
-const startMove = async (p) => { await p.evaluate(() => { window.__w = []; }); await moveBtn(p).click(); await p.waitForTimeout(700); };
+const openMenu = async (p) => { if (await p.locator(`${H} .pop-overflow`).isHidden()) await p.locator(`${H} .pop-more`).click(); await p.waitForTimeout(120); };
+const startMove = async (p) => { await p.evaluate(() => { window.__w = []; }); await openMenu(p); await moveBtn(p).click(); await p.waitForTimeout(700); };
 const pan = async (p, dx, dy) => { const m = await mapBox(p); await p.mouse.move(m.cx - 100, m.cy - 100); await p.mouse.down(); await p.mouse.move(m.cx - 100 + dx / 2, m.cy - 100 + dy / 2, { steps: 4 }); await p.mouse.move(m.cx - 100 + dx, m.cy - 100 + dy, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(500); };
 const paths = (p) => p.evaluate(() => [...document.querySelectorAll('.leaflet-overlay-pane path')].map((e) => e.getAttribute('d')).join('|'));
 const num = (t) => t.split(',').map((x) => parseFloat(x));
@@ -56,7 +57,7 @@ const num = (t) => t.split(',').map((x) => parseFloat(x));
 {
   const s = await session({});
   await click(s.p, 'Tower');
-  ok((await s.p.locator(`${H} .pop-secondary .tool-label`).allInnerTexts()).join('|') === 'Edit|Move location|Add visit|More', 'the host offers Move location beside Edit and Add visit');
+  ok((await s.p.locator(`${H} .pop-secondary .tool-label`).allInnerTexts()).join('|') === 'More' && await s.p.locator(`${H} .pop-overflow .pop-move`).count() === 1, 'the host offers Move location in the More menu');
   const before = await stored(s.p, 'a');
   await startMove(s.p);
   const bs = await bar(s.p);
@@ -74,13 +75,13 @@ const num = (t) => t.split(',').map((x) => parseFloat(x));
   ok(after.lat === before.lat && after.lon === before.lon, 'Cancel: the stored coordinates are unchanged');
   ok((await writes(s.p)).length === 0, `Cancel: nothing was written to storage, so no update, no invalidation (${(await writes(s.p)).join(',') || 'no writes'})`);
   ok(await shown(s.p) && (await s.p.evaluate(() => document.getElementById('mh-title')?.textContent)) === 'Tower' && !(await bar(s.p)), 'Cancel reopens the same marker and hides the bar');
-  ok(await s.p.evaluate(() => document.activeElement?.classList.contains('pop-move')), 'focus returns to the Move button');
+  ok(await s.p.evaluate(() => document.activeElement?.classList.contains('pop-more')), 'focus returns to the More button (Move is in its menu)');
   // Escape and keyboard start
   await s.p.evaluate(() => { window.__w = []; });
-  await s.p.keyboard.press('Enter'); await s.p.waitForTimeout(700);
-  ok(!!(await bar(s.p)) && !(await shown(s.p)), 'Enter on the focused Move button starts a move');
+  await s.p.keyboard.press('Enter'); await s.p.keyboard.press('ArrowDown'); await s.p.keyboard.press('Enter'); await s.p.waitForTimeout(700);
+  ok(!!(await bar(s.p)) && !(await shown(s.p)), 'keyboard: More, then Move location, starts a move');
   await s.p.keyboard.press('Escape'); await s.p.waitForTimeout(800);
-  ok(!(await bar(s.p)) && await shown(s.p) && (await writes(s.p)).length === 0 && await s.p.evaluate(() => document.activeElement?.classList.contains('pop-move')), 'Escape cancels like the Cancel button, writes nothing and returns focus to Move');
+  ok(!(await bar(s.p)) && await shown(s.p) && (await writes(s.p)).length === 0 && await s.p.evaluate(() => document.activeElement?.classList.contains('pop-more')), 'Escape cancels like the Cancel button, writes nothing and returns focus to More');
   await s.ctx.close();
 }
 
@@ -99,7 +100,7 @@ const num = (t) => t.split(',').map((x) => parseFloat(x));
   const pin = await pinPos(s.p, 'Tower');
   const fa = await s.p.evaluate(() => { const m = document.getElementById('map').getBoundingClientRect(), h = document.getElementById('marker-host').getBoundingClientRect(); return (m.left + h.left) / 2; });
   ok(Math.abs(pin.x - fa) < 40, `the pin is at its new place, centred in the free area beside the reopened panel (x ${Math.round(pin.x)} of ${Math.round(fa)})`);
-  ok(await shown(s.p) && (await s.p.evaluate(() => document.getElementById('mh-title')?.textContent)) === 'Tower' && await s.p.evaluate(() => document.activeElement?.classList.contains('pop-move')), 'Save reopens the same marker with focus on Move');
+  ok(await shown(s.p) && (await s.p.evaluate(() => document.getElementById('mh-title')?.textContent)) === 'Tower' && await s.p.evaluate(() => document.activeElement?.classList.contains('pop-more')), 'Save reopens the same marker with focus on More');
   ok(await s.p.evaluate((c) => document.querySelector('#marker-host .coords').textContent === c, `${after.lat.toFixed(5)}, ${after.lon.toFixed(5)}`), 'the reopened panel shows the new coordinates');
   const t = await toastState(s.p);
   ok(t.shown && /Marker moved/.test(t.text) && t.undo, 'a local marker gets "Marker moved." with an Undo action');
@@ -195,7 +196,7 @@ const num = (t) => t.split(',').map((x) => parseFloat(x));
 {
   const s = await session({ width: 360, height: 740, touch: true });
   await click(s.p, 'Tower');
-  await moveBtn(s.p).tap(); await s.p.waitForTimeout(700);
+  await s.p.locator(`${H} .pop-more`).tap(); await s.p.waitForTimeout(150); await moveBtn(s.p).tap(); await s.p.waitForTimeout(700);
   const g = await s.p.evaluate(() => { const b = document.querySelector('.mv-bar').getBoundingClientRect(); return { l: b.left, r: b.right, w: innerWidth, hs: [...document.querySelectorAll('.mv-bar .btn')].map((x) => x.getBoundingClientRect().height) }; });
   ok(g.l >= 0 && g.r <= g.w && g.hs.every((h) => h >= 43.5), `phone: the bar fits the screen and its buttons are 44 px tall (${g.hs.map(Math.round)})`);
   await s.p.locator('.mv-cancel').tap(); await s.p.waitForTimeout(800);

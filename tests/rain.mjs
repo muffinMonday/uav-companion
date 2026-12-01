@@ -61,7 +61,7 @@ const openMarker = async (p, name) => {
   await p.waitForTimeout(700);
 };
 const rain = (p) => p.evaluate(() => {
-  const r = document.querySelector('.poi-pop .rain');
+  const r = document.querySelector('.poi-pop .rain:not(.rain-empty)');
   if (!r) return null;
   return {
     head: r.querySelector('.rain-head').textContent,

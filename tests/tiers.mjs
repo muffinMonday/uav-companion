@@ -29,6 +29,11 @@ export const OWNERS = [
   ['src/preflight/', ['preflight-lab']],
   ['src/benchtest/', ['bench-lab', 'motor-diagnostics-ui']],
   ['src/privacy', ['priv', 'storage']],
+  ['src/weather-carousel.js', ['weather-carousel', 'pointcheck-popup', 'rain', 'mw']],
+  ['src/app/point-check.js', ['pointcheck-popup', 'search', 'popswipe']],
+  ['src/checkin-ui.js', ['checkin', 'checkin-states', 'tripstouch']],
+  ['src/marker-actions.js', ['marker-actions-menu', 'marker-host-s6', 'tools']],
+  ['src/markerphotos/', ['markerphotos-ui', 'markerphotos-shortcut']],
   ['src/tripfunds/', ['tripfunds', 'party']],
   ['trip-funds/', ['tripfunds']],
 ];

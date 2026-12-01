@@ -15,7 +15,7 @@
 import { reduced } from './motion.js';
 
 const AXES = { down: ['y', 1], up: ['y', -1], right: ['x', 1], left: ['x', -1] };
-export const IGNORE = 'input, select, textarea, [data-no-swipe], .flip-body, .wx-scroll, .leaflet-control';
+export const IGNORE = 'input, select, textarea, [data-no-swipe], .flip-body, .wx-scroll, .wxc-view, .leaflet-control';
 
 /** Is every scrollable ancestor of `target`, up to `root`, scrolled to the top (so a downward pull is not a scroll)? */
 export function atTop(target, root) {

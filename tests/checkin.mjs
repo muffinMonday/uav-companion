@@ -46,19 +46,21 @@ ok(await row(p, 'Tower').locator('.checkin-btn').isDisabled() && await row(p, 'L
 ok(/away/.test(await row(p, 'Tower').locator('.checkin-btn').getAttribute('title')) && /300 m/.test(await row(p, 'Tower').locator('.checkin-btn').getAttribute('title')), 'and say how far you are: ' + await row(p, 'Tower').locator('.checkin-btn').getAttribute('title'));
 ok((await row(p, 'Flat').locator('.checkin').count()) === 0, 'the Home marker has no check-in');
 await ctx.setGeolocation(NEAR_TOWER);
-await p.waitForFunction(() => { const b = [...document.querySelectorAll('#poi-list li')].find((l) => l.textContent.includes('Tower'))?.querySelector('.checkin-btn'); return b && !b.disabled; }, null, { timeout: 15000 });
+await p.waitForFunction(() => { const b = [...document.querySelectorAll('#poi-list li')].find((l) => l.textContent.includes('Tower'))?.querySelector('.checkin-btn'); return b && b.getAttribute('aria-disabled') !== 'true'; }, null, { timeout: 15000 });
 ok(await row(p, 'Lake').locator('.checkin-btn').isDisabled(), 'next to the Tower its button opens, the Lake\'s stays shut');
 await ctx.setGeolocation({ ...NEAR_TOWER, accuracy: 400 });
-await p.waitForFunction(() => [...document.querySelectorAll('#poi-list li')].find((l) => l.textContent.includes('Tower'))?.querySelector('.checkin-btn')?.disabled, null, { timeout: 15000 });
+await p.waitForFunction(() => [...document.querySelectorAll('#poi-list li')].find((l) => l.textContent.includes('Tower'))?.querySelector('.checkin-btn')?.getAttribute('aria-disabled') === 'true', null, { timeout: 15000 });
 ok(/accurate to about 400 m/.test(await row(p, 'Tower').locator('.checkin-btn').getAttribute('title')), 'a rough fix closes it again, and the tooltip says why');
 await ctx.setGeolocation(NEAR_TOWER);
-await p.waitForFunction(() => { const b = [...document.querySelectorAll('#poi-list li')].find((l) => l.textContent.includes('Tower'))?.querySelector('.checkin-btn'); return b && !b.disabled; }, null, { timeout: 15000 });
+await p.waitForFunction(() => { const b = [...document.querySelectorAll('#poi-list li')].find((l) => l.textContent.includes('Tower'))?.querySelector('.checkin-btn'); return b && b.getAttribute('aria-disabled') !== 'true'; }, null, { timeout: 15000 });
 await row(p, 'Tower').locator('.checkin-btn').click(); await p.waitForTimeout(500);
 const rec = await stored(p, 'tw');
 ok(rec.checkin && Math.abs(rec.checkin.lat - 30.5930) < 0.0002 && Math.abs(rec.checkin.lon - 114.3057) < 0.0002 && rec.checkin.acc === 20 && Math.abs(Date.parse(rec.checkin.at) - Date.now()) < 60000, 'Check in saves your position, the accuracy and the time: ' + JSON.stringify(rec.checkin));
 const done = row(p, 'Tower').locator('.checkin-done');
-ok(/^✓$/.test((await done.textContent()).trim()) && /Checked in .*\d{2}:\d{2}/.test(await done.getAttribute('title')), 'the row shows just a tick, with the time in its tooltip: ' + await done.getAttribute('title'));
-ok((await done.boundingBox()).width <= 32 && (await row(p, 'Lake').locator('.checkin-btn').boundingBox()).width <= 32, 'the tick and the button are small');
+ok(/^Checked in$/.test((await done.textContent()).trim()) && await done.locator('svg.ci-filled').count() === 1 && /Checked in .*\d{2}:\d{2}/.test(await done.getAttribute('title')), 'the row shows a green Checked in pill with a filled check-circle, with the time in its tooltip: ' + await done.getAttribute('title'));
+const doneCss = await done.evaluate((e) => { const c = getComputedStyle(e); return { tag: e.tagName, bg: c.backgroundColor, color: c.color, h: e.getBoundingClientRect().height }; });
+ok(doneCss.tag === 'SPAN' && (await done.locator('button, a').count()) === 0 && doneCss.h <= 34 && doneCss.color !== doneCss.bg, 'Checked in is not a control and stays one compact line');
+ok((await done.boundingBox()).width <= 130 && (await row(p, 'Lake').locator('.checkin-btn').boundingBox()).width <= 130 && /Check in/.test(await row(p, 'Lake').locator('.checkin-btn').textContent()), 'the Checked in pill and the Check in pill are compact and carry words');
 const item = await row(p, 'Tower').locator('.poi-item').boundingBox(), cell = await done.boundingBox();
 ok(cell.x > item.x + item.width * 0.4, 'and it sits at the right of the row');
 await p.screenshot({ path: 'tests/out/checkin-poi.png' });
@@ -71,7 +73,7 @@ await p.click('#tab-trips'); await p.waitForTimeout(300);
 ok(/1 of 2 visited/.test(await p.textContent('#trips-list .trip-card')), 'the trip card counts the visited markers');
 await p.locator('#trips-list .trip-card .trip-card-head').click(); await p.waitForTimeout(400);
 ok(/1 of 2 visited/.test(await p.textContent('#trip-detail .flip-body')), 'and so does the day card');
-ok(/✓/.test(await p.locator('#trip-detail .plan-row', { hasText: 'Tower' }).locator('.checkin-done').textContent()) && await p.locator('#trip-detail .plan-row', { hasText: 'Lake' }).locator('.checkin-btn').isDisabled(), 'the stops on the day card show the check-in, or a shut button');
+ok(/Checked in/.test(await p.locator('#trip-detail .plan-row', { hasText: 'Tower' }).locator('.checkin-done').textContent()) && await p.locator('#trip-detail .plan-row', { hasText: 'Lake' }).locator('.checkin-btn').isDisabled(), 'the stops on the day card show the check-in, or a shut button');
 
 // clearing
 await p.click('#trip-detail >> text=‹ Trips'); await p.click('#tab-poi'); await p.waitForTimeout(300);

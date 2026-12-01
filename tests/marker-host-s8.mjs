@@ -48,7 +48,7 @@ const click = async (p, name) => { const q = await pinPos(p, name); await p.mous
 const stored = (p, id) => p.evaluate((i) => JSON.parse(localStorage.getItem('uavzones.v1.pois')).items.find((x) => x.id === i), id);
 const poiWrites = (p) => p.evaluate(() => window.__w.filter((k) => k === 'uavzones.v1.pois').length);
 const resetWrites = (p) => p.evaluate(() => { window.__w = []; });
-const edit = async (p) => { await p.locator(`${H} .pop-secondary .btn`, { hasText: 'Edit' }).first().click(); await p.waitForTimeout(600); };
+const edit = async (p) => { if (await p.locator(`${H} .pop-overflow`).isHidden()) await p.locator(`${H} .pop-more`).click(); await p.locator(`${H} .pop-overflow .btn`, { hasText: 'Edit' }).first().click(); await p.waitForTimeout(600); };
 const formUp = (p) => p.evaluate(() => !!document.querySelector('#marker-host form'));
 const ask = (p) => p.evaluate(() => {
   const e = document.querySelector('#marker-host .edit-discard');
@@ -56,7 +56,7 @@ const ask = (p) => p.evaluate(() => {
 });
 const focusInfo = (p) => p.evaluate(() => { const a = document.activeElement; return { tag: a?.tagName, text: a?.textContent?.trim(), type: a?.type, value: a?.value, inEdit: !!a?.closest('#marker-host .pop-secondary') }; });
 const title = (p) => p.evaluate(() => document.getElementById('mh-title')?.textContent);
-const onEdit = async (p) => { const f = await focusInfo(p); return f.text === 'Edit' && f.inEdit; };
+const onEdit = async (p) => { const f = await focusInfo(p); return f.text === 'More' && f.inEdit; };
 const nameInput = (p) => p.locator(`${H} form input[type=text]`).first();
 const reach = (p) => p.evaluate(() => {
   const hr = document.querySelector('#marker-host').getBoundingClientRect(), body = document.querySelector('.mh-body'), bs = [...document.querySelectorAll('#marker-host form > .acts .btn')];

@@ -87,8 +87,8 @@ ok((await page.evaluate(() => window.__toasts)).some((t) => /Photo added/.test(t
 // ---- viewer
 await grid().first().click();
 await page.waitForSelector('.mp-viewer');
-const vw = await page.evaluate(() => { const o = document.querySelector('.mp-viewer'), i = o.querySelector('img'); const r = i.getBoundingClientRect(); return { role: o.getAttribute('role'), modal: o.getAttribute('aria-modal'), fit: getComputedStyle(i).objectFit, nat: i.naturalWidth / i.naturalHeight, shown: r.width / r.height, focus: document.activeElement.textContent }; });
-ok(vw.role === 'dialog' && vw.modal === 'true' && vw.fit === 'contain' && vw.focus === 'Close', 'the viewer is a modal dialog, object-fit: contain, focus moves into it');
+const vw = await page.evaluate(() => { const o = document.querySelector('.mp-viewer'), i = o.querySelector('img'); const r = i.getBoundingClientRect(); return { role: o.getAttribute('role'), modal: o.getAttribute('aria-modal'), fit: getComputedStyle(i).objectFit, nat: i.naturalWidth / i.naturalHeight, shown: r.width / r.height, focus: document.activeElement.getAttribute('aria-label') }; });
+ok(vw.role === 'dialog' && vw.modal === 'true' && vw.fit === 'contain' && vw.focus === 'Close photo viewer', 'the viewer is a modal dialog, object-fit: contain, focus moves into it');
 await page.waitForFunction(() => document.querySelector('.mp-viewer img')?.naturalWidth > 0);
 const vw2 = await page.evaluate(() => { const i = document.querySelector('.mp-viewer img'); const r = i.getBoundingClientRect(); return { nat: i.naturalWidth / i.naturalHeight, shown: r.width / r.height }; });
 ok(Math.abs(vw2.nat - 4 / 3) < 0.01, 'the stored image keeps its 4:3 aspect ratio');

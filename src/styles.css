@@ -278,7 +278,7 @@ textarea{resize:vertical;min-height:60px}
 .you-dot{background:var(--info);border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 2px color-mix(in srgb,var(--info) 35%,transparent)}
 
 /* point-check popup extras */
-.pop.check{max-width:300px}
+.pop.check{max-width:none} /* the width comes from Leaflet (popupWidths in view.js: about 360 px on a phone) */
 .pop .stats-wrap{margin-top:10px}
 .wx-opt{margin-top:12px}
 .wx-btn{display:block;width:100%;padding:9px 12px;border:1px solid var(--accent);background:transparent;color:var(--accent);border-radius:var(--radius-sm);cursor:pointer;font-weight:var(--fw-semibold)}
@@ -802,17 +802,32 @@ body[data-panel=open]{--panel-w:392px} /* the open side panel: the dashboard, st
 @media (hover:hover){.pop-side-btn:hover{border-color:var(--accent)}}
 .poi-list li.with-checkin .poi-card{flex:1;min-width:0}
 .checkin{flex:none;display:inline-flex;align-items:center;gap:4px;max-width:46%}
-.checkin-btn{position:relative;width:28px;height:28px;color:var(--muted);border:1px solid transparent}
-.checkin-btn svg{width:var(--icon-sm);height:var(--icon-sm)}
-.checkin-btn::after{content:"";position:absolute;inset:-8px} /* a larger touch target than the icon */
-.checkin-btn:disabled{opacity:var(--disabled-opacity);cursor:not-allowed;background:transparent}
-.checkin-btn.near{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
-.checkin-done{display:inline-grid;place-items:center;width:28px;height:28px;color:var(--ok);font-size:15px;font-weight:var(--fw-bold);line-height:1}
+/* Check in (an accent pill with the pin-and-tick icon) and Checked in (a green pill with a filled check-circle): two clearly different states, src/checkin-ui.js */
+.checkin-btn{position:relative;display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 11px 0 8px;border:1.5px solid var(--accent);border-radius:var(--radius-pill);background:transparent;color:var(--accent);font:inherit;font-size:var(--fs-meta);font-weight:var(--fw-semibold);line-height:1;white-space:nowrap;cursor:pointer}
+.checkin-btn svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.checkin-btn::after{content:"";position:absolute;inset:-7px -4px} /* a 44 px touch target around the 30 px pill */
+.checkin-btn.near{background:var(--accent);color:var(--accent-fg)} /* within reach: filled */
+.checkin-btn[aria-disabled=true]{opacity:var(--disabled-opacity);cursor:help} /* outlined and faded; a tap says why (a message) */
+.checkin-btn.pending{opacity:1;cursor:progress;background:var(--accent-soft);color:var(--accent)}
+.checkin-btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.checkin-btn .ci-spin{fill:none}
+@media (prefers-reduced-motion:no-preference){.checkin-btn .ci-spin{animation:ci-turn .9s linear infinite}}
+@keyframes ci-turn{to{transform:rotate(360deg)}}
+.checkin-done{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 11px 0 6px;border:1.5px solid var(--ok);border-radius:var(--radius-pill);background:var(--ok-bg);color:var(--ok);font-size:var(--fs-meta);font-weight:var(--fw-bold);line-height:1;white-space:nowrap}
+.checkin-done .ci-filled{flex:none;width:18px;height:18px;fill:var(--ok);stroke:var(--ok-bg);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.checkin-done .ci-filled path{fill:none}
+@media (max-width:359px){ /* the narrowest screens: the pills keep their icons and lose the words (still named for screen readers), so a row does not grow */
+  .checkin .ci-text{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .checkin-btn{padding:0 8px}
+  .checkin-done{padding:0 6px}
+}
 .checkin-clear{width:22px;height:22px;font-size:var(--fs-meta)}
 .checkin-clear.armed{width:auto;padding:0 7px;border-radius:11px;background:var(--danger-solid);color:var(--on-danger);font-weight:var(--fw-semibold)}
 .plan-row{display:flex;align-items:center;gap:6px}
 .plan-row .plan-stop{flex:1;min-width:0;width:auto}
-.pop-checkin{margin-top:2px;color:var(--ok);font-size:var(--fs-meta);font-weight:var(--fw-semibold);display:flex;align-items:center;gap:4px}
+.pop-checkin{margin-top:6px;color:var(--ok);font-size:var(--fs-meta);font-weight:var(--fw-semibold);display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.pop-checkin .checkin-done{height:auto;min-height:26px;padding:3px 10px 3px 6px;white-space:normal;line-height:1.25}
+.pop-checkin .ci-note{color:var(--muted);font-weight:var(--fw-medium)}
 .pop-checkin .checkin-clear{color:var(--muted);font-weight:var(--fw-medium)}
 
 /* ---------- motion: short, subtle, transform and opacity only; nothing here applies with "reduce motion" ---------- */
@@ -1605,17 +1620,22 @@ button.ses-attendee{cursor:pointer}
 .marker-host[data-mode=bottom] .pop{padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}
 @media (pointer:coarse){.mh-handle{height:44px}.marker-host .pop-close,.marker-host .pop-toggle{width:44px;height:44px;top:2px}.marker-host .pop-toggle{right:46px}}
 /* the host's action area (Review 01 S6, src/marker-actions.js): Navigate full width, Edit and Add visit beside More, the rest in an inline menu */
-.marker-host .pop-actions{display:flex;flex-direction:column;gap:8px;margin:10px 0 4px}
+.marker-host .pop-actions{position:relative;display:flex;flex-direction:row;align-items:stretch;gap:8px;margin:10px 0 4px}
+.marker-host .pop-primary{flex:0 0 calc(68% - 4px);min-width:0} /* Navigate takes about two thirds of the row, More the rest */
 .marker-host .pop-primary .maplinks{display:block;margin:0}
 .marker-host .pop-primary .map-action{display:flex;width:100%;min-height:44px;justify-content:center;font-size:var(--fs-body)}
-.marker-host .pop-secondary{display:flex;flex-wrap:wrap;gap:8px}
+.marker-host .pop-secondary{flex:1 1 0;min-width:0;display:flex;gap:8px}
 .marker-host .pop-secondary .btn.tool,.marker-host .pop-overflow .btn.tool{width:auto;height:auto;min-height:40px;padding:6px 12px;gap:6px;grid-auto-flow:column;border:1px solid var(--control-border,var(--line));border-radius:var(--radius-sm);background:transparent;color:var(--fg);font-size:var(--fs-small);font-weight:var(--fw-semibold)}
 .marker-host .pop-secondary .btn.tool{flex:1 1 auto;min-width:0}
-.marker-host .pop-secondary .btn.tool.pop-more{flex:0 0 auto}
+.marker-host .pop-secondary .btn.tool.pop-more{flex:1 1 auto;justify-content:center;min-height:44px}
+.marker-host .pop-more svg{order:2;width:14px;height:14px;transition:none}
+.marker-host .pop-more[aria-expanded=true] svg{transform:rotate(180deg)}
 .marker-host .btn.tool.tool-text .tool-label{position:static;width:auto;height:auto;overflow:visible;clip:auto;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .marker-host .btn.tool.tool-text svg{flex:none}
 .marker-host .btn.tool.tool-text.armed{border-color:var(--danger-solid);background:var(--danger-solid);color:var(--on-danger)}
-.marker-host .pop-overflow{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-2)}
+.marker-host .pop-overflow{position:absolute;right:0;z-index:5;box-sizing:border-box;width:min(280px,100%);overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);box-shadow:var(--shadow-2)} /* floats over what is under the row: below the button, or above it when there is no room below (data-dir) */
+.marker-host .pop-overflow[data-dir=down]{top:calc(100% + 4px)}
+.marker-host .pop-overflow[data-dir=up]{bottom:calc(100% + 4px)}
 .marker-host .pop-overflow[hidden]{display:none}
 /* S8: the edit form in the host. Save and Cancel stay at the bottom of the scrolling body (short screens, landscape, keyboard); the discard question takes their place */
 .marker-host .pop form .acts,.marker-host .pop form .edit-discard{position:sticky;bottom:0;margin:0 -2px;padding:10px 2px calc(10px + env(safe-area-inset-bottom,0px));background:color-mix(in srgb,var(--surface) 96%,transparent);border-top:1px solid var(--line);z-index:1}
@@ -1891,3 +1911,35 @@ dialog.area-dialog::backdrop{background:rgba(0,0,0,.4)}
 .ses-pager-mid{display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center}
 .ses-pager-count{display:block;color:var(--muted);font-size:var(--fs-small)}
 @media (max-width:360px){.ses-pager{justify-content:center}.ses-pager-mid{order:-1;flex:1 0 100%}}
+
+/* ---------- marker window: Navigate stands out; the one-row action layout is above ---------- */
+.marker-host .pop-primary .map-action{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+@media (hover:hover){.marker-host .pop-primary .map-action:hover{background:var(--accent);filter:brightness(1.08)}}
+.marker-host .pop-primary .map-action:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+/* ---------- two-page weather carousel (src/weather-carousel.js): marker window and point-check window ---------- */
+.wxc{margin-top:10px}
+.wxc-view{overflow:hidden;border-radius:var(--radius);touch-action:pan-y}
+.wxc-view:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.wxc-track{display:flex;align-items:stretch;transform:translateX(calc(var(--wxc-i,0) * -100%))} /* as tall as its tallest page: no jump between pages */
+@media (prefers-reduced-motion:no-preference){.wxc-track{transition:transform var(--dur-slow,.22s) var(--ease,ease)}}
+.wxc-page{flex:0 0 100%;min-width:0;display:flex;flex-direction:column}
+.wxc-page>.stats,.wxc-page>.rain{flex:1;margin:0;box-sizing:border-box}
+.wxc-page>.rain-empty{display:flex;align-items:center;justify-content:center;text-align:center;color:var(--muted);font-size:var(--fs-small)}
+.wxc-nav{display:flex;align-items:center;gap:6px;margin-top:4px}
+.wxc-arrow{position:relative;order:1;display:grid;place-items:center;width:32px;height:28px;padding:0;border:0;border-radius:var(--radius-pill);background:transparent;color:var(--muted);cursor:pointer}
+.wxc-arrow:last-child{order:4}
+.wxc-arrow::after{content:"";position:absolute;inset:-8px -6px} /* a 44 px touch target */
+.wxc-arrow svg{width:var(--icon-sm);height:var(--icon-sm);fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.wxc-arrow:disabled{opacity:.3;cursor:default}
+.wxc-arrow:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+@media (hover:hover){.wxc-arrow:not(:disabled):hover{background:var(--surface-2);color:var(--fg)}}
+.wxc-title{order:2;flex:1;text-align:right;font-size:var(--fs-meta);color:var(--muted)}
+.wxc-dots{order:3;display:inline-flex;gap:5px;align-items:center}
+.wxc-dot{display:block;width:6px;height:6px;border-radius:50%;background:color-mix(in srgb,var(--muted) 35%,transparent)}
+.wxc-dot.on{background:var(--accent)}
+
+/* a point-check window on a phone is nearly as wide as the screen: the zoom / locate buttons and the rail step aside (not removed: they come back when it closes) */
+@media (max-width:520px){
+  body.pc-open #dock,body.pc-open .leaflet-top.leaflet-left,body.pc-open .leaflet-top.leaflet-right{visibility:hidden;opacity:0;pointer-events:none}
+}

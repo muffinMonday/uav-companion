@@ -66,7 +66,7 @@ export function createMarkerMove({ map, panel, get, apply, isShared, closeWindow
     return s;
   }
 
-  const back = (id) => { reopen(id); setTimeout(() => document.querySelector('#marker-host .pop-move')?.focus({ preventScroll: true }), 0); };
+  const back = (id) => { reopen(id); setTimeout(() => document.querySelector('#marker-host .pop-more')?.focus({ preventScroll: true }), 0); };
 
   function cancelMove() {
     const s = end();

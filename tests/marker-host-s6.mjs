@@ -66,16 +66,17 @@ for (const [label, w, h, touch] of [['folded phone 360', 360, 740, true], ['narr
       nameCount: (host.innerText.match(/Tower/g) || []).length,
       barTools: host.querySelectorAll('.pop-bar .btn.tool').length,
       acts: [...acts.querySelectorAll('.pop-primary .map-action-label, .pop-secondary .tool-label')].map((x) => x.textContent.trim()),
-      secondaryRows: new Set([...acts.querySelectorAll('.pop-secondary > *')].filter((x) => x.offsetParent).map((x) => Math.round(x.getBoundingClientRect().top))).size,
+      moreW: host.querySelector('.pop-more').getBoundingClientRect().width,
+      rows: new Set([...acts.querySelectorAll('.pop-primary .map-action, .pop-more')].map((x) => Math.round(x.getBoundingClientRect().top))).size,
     };
   });
-  ok(g.acts.join('|') === 'Navigate|Edit|Move location|Add visit|More', `${label}: Navigate, Edit, Move location, Add visit and More in that order (${g.acts.join('|')})`);
+  ok(g.acts.join('|') === 'Navigate|More', `${label}: one row, Navigate and More (${g.acts.join('|')})`);
   ok(g.navCount === 1 && g.barTools === 0, `${label}: Navigate appears once and the top bar carries no action icons`);
   ok(g.nameCount === 1, `${label}: the marker name appears once in the panel (${g.nameCount})`);
-  ok(g.navW >= g.actsW - 1 && g.navW > g.hostW * 0.7, `${label}: Navigate is the full width of the action area (${Math.round(g.navW)} of ${Math.round(g.actsW)}, panel ${Math.round(g.hostW)})`);
+  ok(g.navW / g.actsW >= 0.6 && g.navW / g.actsW <= 0.72 && g.moreW >= 44 && g.rows === 1, `${label}: Navigate takes about two thirds of one row, More the rest (${Math.round(g.navW)} + ${Math.round(g.moreW)} of ${Math.round(g.actsW)}, ${g.rows} row)`);
   ok(!g.overflowX && g.inside && !g.clipped, `${label}: no horizontal overflow, every action inside the panel, no label clipped`);
   ok(g.minFont >= 12, `${label}: action text stays readable (${g.minFont}px)`);
-  ok(g.secondaryRows <= 2, `${label}: the four secondary buttons use at most two rows (${g.secondaryRows})`);
+  ok(g.rows === 1, `${label}: the actions use one row (${g.rows})`);
   if (touch) ok(g.minH >= 43.5, `${label}: touch targets are at least 44 px (${Math.round(g.minH)})`);
   if (label.includes('desktop')) ok(g.mode === 'side' && g.hostW <= 480, `${label}: capped side panel (${Math.round(g.hostW)} px)`);
   if (w === 760) ok(g.mode === 'side' && g.hostW >= 340 && g.hostW <= 480, `unfolded: the actions sit in the 340 to 480 px side panel (${Math.round(g.hostW)})`);
@@ -91,20 +92,20 @@ for (const [label, w, h, touch] of [['folded phone 360', 360, 740, true], ['narr
   const v0 = await view(s.p);
   await s.p.locator(`${H} .pop-more`).click(); await s.p.waitForTimeout(300);
   ok(await menuOpen(s.p) && await s.p.getAttribute(`${H} .pop-more`, 'aria-expanded') === 'true', 'More opens the menu (aria-expanded true)');
-  ok((await labels(s.p, `${H} .pop-overflow [role=menuitem]`)).join('|').startsWith('Make Side Quest|Delete|Open details when I click a marker'), 'the menu holds Make Side Quest, Delete and the details switch');
+  ok((await labels(s.p, `${H} .pop-overflow [role=menuitem]`)).join('|').startsWith('Edit|Move location|Add visit|Make Side Quest|Delete|Open details when I click a marker'), 'the menu holds Edit, Move location, Add visit, Make Side Quest, Delete and the details switch');
   ok(await s.p.evaluate(() => document.querySelector('#marker-host .pop-overflow').getAttribute('role') === 'menu' && document.querySelector('#marker-host .pop-more').getAttribute('aria-controls') === document.querySelector('#marker-host .pop-overflow').id), 'role=menu, and the button controls it');
-  ok((await active(s.p)) === 'Make Side Quest', 'focus is on the first item');
-  await s.p.keyboard.press('ArrowDown'); ok((await active(s.p)) === 'Delete', 'ArrowDown moves to the next item');
+  ok((await active(s.p)) === 'Edit', 'focus is on the first item');
+  await s.p.keyboard.press('ArrowDown'); ok((await active(s.p)) === 'Move location', 'ArrowDown moves to the next item');
   await s.p.keyboard.press('End'); ok((await active(s.p)).startsWith('Open details'), 'End goes to the last item');
-  await s.p.keyboard.press('ArrowDown'); ok((await active(s.p)) === 'Make Side Quest', 'ArrowDown wraps to the first');
+  await s.p.keyboard.press('ArrowDown'); ok((await active(s.p)) === 'Edit', 'ArrowDown wraps to the first');
   await s.p.keyboard.press('ArrowUp'); ok((await active(s.p)).startsWith('Open details'), 'ArrowUp wraps to the last');
-  await s.p.keyboard.press('Home'); ok((await active(s.p)) === 'Make Side Quest', 'Home goes to the first');
+  await s.p.keyboard.press('Home'); ok((await active(s.p)) === 'Edit', 'Home goes to the first');
   await s.p.keyboard.press('Escape'); await s.p.waitForTimeout(200);
   ok(!(await menuOpen(s.p)) && await shown(s.p), 'Escape closes the menu and leaves the marker panel open');
   ok(await s.p.evaluate(() => document.activeElement?.classList.contains('pop-more')), 'focus returns to the More button');
   ok(await view(s.p) === v0 && (await title(s.p)) === 'Tower', 'opening and closing the menu neither moved the map nor changed the selected marker');
   await s.p.keyboard.press('ArrowDown'); await s.p.waitForTimeout(150);
-  ok(await menuOpen(s.p) && (await active(s.p)) === 'Make Side Quest', 'ArrowDown on the button opens the menu');
+  ok(await menuOpen(s.p) && (await active(s.p)) === 'Edit', 'ArrowDown on the button opens the menu');
   await s.p.keyboard.press('Escape'); await s.p.keyboard.press('ArrowUp'); await s.p.waitForTimeout(150);
   ok(await menuOpen(s.p) && (await active(s.p)).startsWith('Open details'), 'ArrowUp on the button opens it at the last item');
   await s.p.keyboard.press('Tab'); await s.p.waitForTimeout(200);
@@ -142,17 +143,19 @@ for (const [label, w, h, touch] of [['folded phone 360', 360, 740, true], ['narr
   ok((await stored(s.p)).find((i) => i.id === 'a').isSub === true, 'Make Side Quest converts the marker');
   ok(await shown(s.p) && (await title(s.p)) === 'Tower' && !(await menuOpen(s.p)), 'the same marker stays selected, with the menu closed');
   await s.p.locator(`${H} .pop-more`).click();
-  ok((await labels(s.p, `${H} [role=menuitem]`))[0] === 'Make main stop', 'a Side Quest then offers Make main stop');
+  ok((await labels(s.p, `${H} [role=menuitem]`))[3] === 'Make main stop', 'a Side Quest then offers Make main stop (in the place of Make Side Quest)');
   await s.p.keyboard.press('Escape');
-  await s.p.locator(`${H} .pop-secondary .tool-label`, { hasText: 'Edit' }).click(); await s.p.waitForTimeout(500);
-  ok(await s.p.locator(`${H} input, ${H} select`).count() > 0 && await shown(s.p), 'Edit opens the form inside the panel');
+  await s.p.locator(`${H} .pop-more`).click();
+  await s.p.locator(`${H} [role=menuitem]`, { hasText: 'Edit' }).click(); await s.p.waitForTimeout(500);
+  ok(await s.p.locator(`${H} input, ${H} select`).count() > 0 && await shown(s.p), 'Edit (in the More menu) opens the form inside the panel');
   await s.ctx.close();
 }
 {
   const s = await session({ width: 1440, height: 900 });
   await click(s.p, 'Bridge');
   const n0 = (await stored(s.p)).length;
-  await s.p.locator(`${H} .pop-secondary .tool-label`, { hasText: 'Add visit' }).click(); await s.p.waitForTimeout(900);
+  await s.p.locator(`${H} .pop-more`).click();
+  await s.p.locator(`${H} [role=menuitem]`, { hasText: 'Add visit' }).click(); await s.p.waitForTimeout(900);
   ok((await stored(s.p)).length === n0 + 1 && await shown(s.p) && await s.p.locator(`${H} input`).count() > 0, 'Add visit saves the place again and opens its form');
   await s.ctx.close();
 }
@@ -190,7 +193,7 @@ for (const touch of [false, true]) {
 {
   const s = await session({ width: 1440, height: 900 });
   await click(s.p, 'Bridge');
-  await s.p.locator(`${H} .pop-more`).focus(); await s.p.keyboard.press('Enter'); await s.p.keyboard.press('ArrowDown'); await s.p.keyboard.press('Enter'); await s.p.waitForTimeout(200);
+  await s.p.locator(`${H} .pop-more`).focus(); await s.p.keyboard.press('Enter'); for (let i = 0; i < 4; i++) await s.p.keyboard.press('ArrowDown'); await s.p.keyboard.press('Enter'); await s.p.waitForTimeout(200);
   ok((await stored(s.p)).some((i) => i.id === 'b') && await shown(s.p), 'keyboard: Enter on Delete arms it first');
   await s.p.keyboard.press('Enter'); await s.p.waitForTimeout(900);
   ok(!(await stored(s.p)).some((i) => i.id === 'b'), 'keyboard: a second Enter deletes');
@@ -209,7 +212,7 @@ for (const touch of [false, true]) {
   ok(g.nav === 'BUTTON', 'Home marker: Navigate is the asking button, not a link');
   await s.p.locator(`${H} .pop-primary .map-action`).click(); await s.p.waitForTimeout(150);
   ok((await s.p.locator(`${H} .pop-primary .map-action`).innerText()).includes('Tap again to share'), 'Home marker: the first tap still reads Tap again to share');
-  ok(g.sec.join('|') === 'Edit|Move location|More' && g.ov.join('|') === 'Delete|Open detail', `Home marker: Edit and More; the menu has Delete and the details switch only (${g.sec}; ${g.ov})`);
+  ok(g.sec.join('|') === 'More' && g.ov.join('|') === 'Edit|Move locati|Delete|Open detail', `Home marker: Navigate and More; the menu has Edit, Move location, Delete and the details switch only (${g.sec}; ${g.ov})`);
   await s.ctx.close();
 }
 {
@@ -218,7 +221,7 @@ for (const touch of [false, true]) {
   const sec = await labels(s.p, `${H} .pop-secondary .tool-label`);
   await s.p.locator(`${H} .pop-more`).click();
   const ov = await labels(s.p, `${H} [role=menuitem]`);
-  ok(sec.join('|') === 'Edit|Move location|Add visit|More' && ov.slice(0, 2).join('|') === 'Make Side Quest|Delete', `marker of a shared trip: same actions as an owned marker (${sec}; ${ov.slice(0, 2)})`);
+  ok(sec.join('|') === 'More' && ov.slice(0, 5).join('|') === 'Edit|Move location|Add visit|Make Side Quest|Delete', `marker of a shared trip: same actions as an owned marker (${sec}; ${ov.slice(0, 5)})`);
   ok(await s.p.evaluate(() => /Friends trip/.test(document.getElementById('marker-host').innerText)), 'the shared trip name is shown once as before');
   await s.ctx.close();
 }
@@ -233,7 +236,7 @@ for (const touch of [false, true]) {
     const a = await s.p.evaluate(() => { const e = document.activeElement; return e && e.closest('#marker-host .pop-actions') ? (e.querySelector('.tool-label, .map-action-label')?.textContent || '').trim() : null; });
     if (a && seen[seen.length - 1] !== a) seen.push(a);
   }
-  ok(seen.join('|') === 'Navigate|Edit|Move location|Add visit|More', `Tab reaches Navigate, Edit, Move location, Add visit, More in order (${seen.join('|')})`);
+  ok(seen.join('|') === 'Navigate|More', `Tab reaches Navigate and More in order (${seen.join('|')})`);
   await s.ctx.close();
 }
 

@@ -20,7 +20,8 @@ import { planMove, planSideMove, stepSideIndex, stepSlot, groupKey, addDays } fr
 import { initReorder } from './reorder-ui.js';
 import { queryTerms, matches, newExpansion, scopeOpen, dayOpen, dayId, summarise, summaryText, isOutside, reveal as revealSection, prune as pruneSections, unlinkedSideQuests, SCOPE_HOME, mapHiddenReason, markerLabel } from './poi-model.js';
 import { defaultExpanded } from './view.js';
-import { el, statusEl, tile, statsGrid, rainBlock, disclaimer, toolBar } from './cards.js';
+import { el, statusEl, tile, disclaimer, toolBar } from './cards.js';
+import { weatherBlock } from './weather-carousel.js';
 import { zoneExplanation } from './legends.js';
 import { onPopupSwipe } from './swipe.js';
 import { mascotEl } from './mascot-ui.js';
@@ -957,11 +958,12 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
     }
     box.hidden = !tiles.length;
     if (!tiles.length) return;
-    box.append(statsGrid(tiles));
-    if (p.autoWeather) {
-      const outlook = rainOutlook(mw.get(id).entry);
-      if (outlook) box.append(rainBlock(outlook));
-    }
+    // conditions and the rain chart are two pages of one carousel (weather-carousel.js, shared with the point-check window); no new request, only what is cached
+    const ws = p.autoWeather ? mw.get(id) : null;
+    box.append(weatherBlock({
+      key: id, tiles, withRain: !!ws, outlook: ws ? rainOutlook(ws.entry) : null,
+      rainNote: ws?.loading ? 'Rain forecast loading…' : ws?.entry ? 'No rain forecast for this place.' : 'Rain forecast unavailable right now.',
+    }));
     for (const n of notes.filter(Boolean)) box.append(el('small', 'stats-note', n));
   }
 

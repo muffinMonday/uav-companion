@@ -275,10 +275,10 @@ async function openX({ prefs = {}, geo = null, weather = false } = {}) {
   const { c, pg } = await openX({ geo: { latitude: 30.60, longitude: 114.31, accuracy: 20 }, prefs: { checkIn: true } });
   ok(/Today stop/.test(await pg.textContent('#dash .dash-today')) && (await pg.locator('#dash .dash-today .checkin-btn').count()) === 2, 'a trip under way lists today\'s stops, each with a Check in button');
   ok((await pg.evaluate(() => window.__watches.size)) === 1, 'the position is being watched while they are on show');
-  await pg.waitForFunction(() => { const r = [...document.querySelectorAll('#dash .dash-stop-row')].find((x) => x.textContent.includes('Today stop')); const bt = r?.querySelector('.checkin-btn'); return bt && !bt.disabled; }, null, { timeout: 15000 });
+  await pg.waitForFunction(() => { const r = [...document.querySelectorAll('#dash .dash-stop-row')].find((x) => x.textContent.includes('Today stop')); const bt = r?.querySelector('.checkin-btn'); return bt && bt.getAttribute('aria-disabled') !== 'true'; }, null, { timeout: 15000 });
   ok(await pg.locator('#dash .dash-stop-row', { hasText: 'Second stop' }).locator('.checkin-btn').isDisabled(), 'the button of the stop I am at opens; the other one stays shut');
   await pg.locator('#dash .dash-stop-row', { hasText: 'Today stop' }).locator('.checkin-btn').click(); await pg.waitForTimeout(500);
-  ok(!!(await pg.evaluate(() => JSON.parse(localStorage.getItem('uavzones.v1.pois')).items.find((x) => x.id === 'tw').checkin)) && /✓/.test(await pg.locator('#dash .dash-stop-row', { hasText: 'Today stop' }).textContent()), 'pressing it records the check-in, and the row shows it');
+  ok(!!(await pg.evaluate(() => JSON.parse(localStorage.getItem('uavzones.v1.pois')).items.find((x) => x.id === 'tw').checkin)) && /Checked in/.test(await pg.locator('#dash .dash-stop-row', { hasText: 'Today stop' }).textContent()), 'pressing it records the check-in, and the row shows it');
   await pg.click('#dash-collapse'); await pg.waitForTimeout(500);
   ok((await pg.evaluate(() => window.__watches.size)) === 0, 'with the dashboard folded (and the panel on Map Configs) the position is no longer read');
   await c.close();
