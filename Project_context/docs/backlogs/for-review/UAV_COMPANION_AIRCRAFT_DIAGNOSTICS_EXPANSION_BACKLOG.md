@@ -1,6 +1,7 @@
 # UAV Companion — Aircraft Diagnostics Expansion Backlog
 
-**Status:** For review — design decisions approved; implementation not authorized by this document.
+**Status:** For review — design decisions approved; implementation not authorized by this document. **Phase 0 (research gate): COMPLETE 2026-12-02, documentation only, awaiting owner review** (report: [`../../AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md`](../../AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md); owner decisions D-1 to D-7 in its section 10.3). Phases 1 to 5 not started.
+**Status history:** 2026-12-02 backlog written (`d7fef76`). 2026-12-02 Phase 0 report added (commit "docs(aircraft-diag): Phase 0 research report"); verification: Betaflight 4.5.0 to 4.5.5 and 2025.12.5 source read, 27 existing preflight/bench/aircraft/fourway unit suites pass, working tree otherwise unchanged. Residual risks: nothing validated on hardware; blockers B-1 to B-8 in the report.
 **Date:** 2026-12-02
 **Scope:** Expand the existing Motor Diagnostics page into a read-only-first Aircraft Diagnostics hub with Flight Sensors, Receiver, Motors & ESCs, and History. Preserve the current motor-test safety boundary.
 **Source of truth:** Latest code and `Project_context/AGENTS.md` take precedence over stale documentation. This backlog is separate from, and does not supersede, the existing authoritative Motor Diagnostics backlog for powered motor control.
@@ -48,6 +49,8 @@ Module switch: read-only module stops subscriptions, preserves completed observa
 Use module-specific subviews: **Guided Motor Test** (existing guarded workflow and 3D motor selection), **ESC Inspection** (read-only identity and available telemetry), **Results/Analysis** (observations already collected; no extra motor output), **History** (existing records). Motor Analysis belongs to results, not a second powered test. Keep existing hardware panel, mounting and rotation choices, live RPM labels, battery indication, 2D fallback, and recovery flows. Do not add automated sweeps or change thresholds.
 
 ## 3. Phase 0 — mandatory MSP and safety research gate
+
+**Result (2026-12-02):** done in `AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md`. Corrections to this section's premises: raw barometric pressure and an independent barometer altitude are **not exposed** by MSP; `MSP_ALTITUDE` switches between GPS MSL and barometer while disarmed; `MSP_RAW_IMU` is filtered, with unexposed scale; `MSP_RC` is failsafe-processed; compiled receiver support **is** readable from the `MSP_BUILD_INFO` option list (API 1.46+), contrary to the section 1 note that it cannot be inferred. The Phase 2/3 gates below still apply (hardware validation and decoder tests).
 
 Before changing the read-only allowlist, inspect official tagged Betaflight sources for supported 4.5.x and 2025.12.x builds, documenting exact message IDs, payload lengths, units, endianness, availability, sensor fusion, version gates, failure semantics, and feasible polling frequency for:
 - attitude and raw IMU (accelerometer and gyro) if exposed;
