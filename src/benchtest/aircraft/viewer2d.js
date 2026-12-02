@@ -3,6 +3,7 @@
 // its forward arrow, TOP/BOTTOM, and the attitude as numbers. Built with createElementNS/textContent only. It never issues a motor command: a tap
 // only calls onMotorTap, and the caller decides (the controller's own rules apply).
 import { arcSignOf } from './model.js';
+import { aircraftScaleForDiagonal, formatMetres, resolveDiagonalMm, rulerTicks } from './altitude-scale.js';
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs = {}, text) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); if (text !== undefined) e.textContent = text; return e; };
 const S = 40; // pixels per scene unit in the 2D drawing
@@ -23,12 +24,39 @@ function arc(dir, r) { // an open arc of 270 degrees with the arrow head, seen f
 export function createViewer2d(host, { onMotorTap = () => {} } = {}) {
   const root = svg('svg', { viewBox: '-130 -130 260 260', class: 'av-2d', role: 'img', 'aria-label': 'Top-down aircraft diagram, front at the top. The motor list below gives the same information in words.', focusable: 'false' });
   const stage = svg('g'); const board = svg('g'); const motors = svg('g');
-  root.append(stage);
+  const metricGroup = svg('g', { display: 'none' });
+  root.append(stage, metricGroup);
   stage.append(svg('rect', { x: -26, y: -40, width: 52, height: 80, rx: 14, class: 'av2-body' }), svg('path', { d: 'M -14 -40 L 0 -62 L 14 -40 Z', class: 'av2-nose' }), svg('text', { x: 0, y: -66, class: 'av2-front', 'text-anchor': 'middle' }, 'FRONT'));
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) stage.append(svg('line', { x1: 0, y1: 0, x2: sx * 2.1 / Math.SQRT2 * S, y2: sz * 2.1 / Math.SQRT2 * S, class: 'av2-arm' }));
   stage.append(board, motors);
   host.replaceChildren(root);
   let last = null;
+  let scaleMode = 'schematic';
+  let diagInfo = resolveDiagonalMm(null);
+  let altM = 0;
+
+  function drawMetricStrip() {
+    metricGroup.replaceChildren();
+    const stepM = 0.5;
+    const pxPerM = 46; // vertical strip scale around the centred aircraft
+    const ticks = rulerTicks(altM, stepM, 4);
+    // vertical ruler spine
+    metricGroup.append(svg('line', { x1: -55, y1: -110, x2: -55, y2: 110, class: 'av2-arm', 'stroke-width': 2 }));
+    for (const v of ticks) {
+      const y = (altM - v) * pxPerM;
+      if (y < -112 || y > 112) continue;
+      const isZero = Math.abs(v) < 0.0005;
+      metricGroup.append(svg('line', { x1: isZero ? -62 : -55, y1: y.toFixed(1), x2: isZero ? 96 : -44, y2: y.toFixed(1), class: isZero ? 'av2-ring2' : 'av2-unknown' }));
+      metricGroup.append(svg('text', { x: -64, y: (y + 3).toFixed(1), class: 'av2-sub', 'text-anchor': 'end' }, isZero ? '0 m' : formatMetres(v, stepM)));
+    }
+    // centred aircraft side silhouette
+    metricGroup.append(
+      svg('line', { x1: -16, y1: 0, x2: 44, y2: 0, class: 'av2-arm', 'stroke-width': 4 }),
+      svg('rect', { x: 2, y: -6, width: 24, height: 12, rx: 4, class: 'av2-body' }),
+      svg('text', { x: 14, y: -14, class: 'av2-num', 'text-anchor': 'middle' }, `${altM >= 0 ? '+' : ''}${altM.toFixed(2)} m`),
+      svg('text', { x: 14, y: 24, class: 'av2-sub', 'text-anchor': 'middle' }, `${diagInfo.mm} mm${diagInfo.assumed ? ' (assumed)' : ''}`),
+    );
+  }
 
   function draw(spec) {
     last = spec;
@@ -58,6 +86,30 @@ export function createViewer2d(host, { onMotorTap = () => {} } = {}) {
     update: draw,
     // yaw only turns the drawing; roll and pitch are given as numbers by the caller (a top-down view cannot show them)
     setAttitude(att) { stage.setAttribute('transform', att && Number.isFinite(att.yawRel) ? `rotate(${att.yawRel.toFixed(1)})` : ''); },
+    setScaleMode(nextMode, opts = {}) {
+      scaleMode = nextMode === 'metric' ? 'metric' : 'schematic';
+      diagInfo = resolveDiagonalMm(opts.diagonalMm);
+      stage.setAttribute('display', scaleMode === 'metric' ? 'none' : 'inline');
+      metricGroup.setAttribute('display', scaleMode === 'metric' ? 'inline' : 'none');
+      root.setAttribute('aria-label', scaleMode === 'metric'
+        ? '2D vertical altitude strip diagram with metre ruler and aircraft marker.'
+        : 'Top-down aircraft diagram, front at the top. The motor list below gives the same information in words.');
+      if (scaleMode === 'metric') drawMetricStrip();
+    },
+    setAltitude(nextAltM) {
+      if (!Number.isFinite(nextAltM)) return;
+      altM = nextAltM;
+      if (scaleMode === 'metric') drawMetricStrip();
+    },
+    altitudeState: () => ({
+      scaleMode,
+      diagonalMm: diagInfo.mm,
+      assumed: diagInfo.assumed,
+      aircraftScale: scaleMode === 'metric' ? aircraftScaleForDiagonal(diagInfo.mm) : 1,
+      targetAltM: altM,
+      displayAltM: altM,
+      worldOffsetY: -altM,
+    }),
     setCamera() {}, requestRender() {},
     destroy() { host.replaceChildren(); last = null; },
   };
