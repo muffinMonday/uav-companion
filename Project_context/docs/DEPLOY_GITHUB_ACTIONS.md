@@ -20,6 +20,8 @@ Settings are in GitHub: **Settings** of the repository (`muffinMonday/uav-compan
 
 ### 1. Environment `production` (frontend)
 
+The frontend job reads the public settings from the repository's own variables and secrets: `VITE_SUPABASE_URL` (a variable, or a secret of the same name), `VITE_SUPABASE_PUBLISHABLE_KEY` and `VITE_CARTO_API_KEY` (secrets). The environment is needed only for approval and the `main` branch rule; it does not have to hold these values. An environment value with the same name would override the repository one.
+
 **Settings > Environments > New environment > `production`**
 
 - **Required reviewers:** add yourself (at least one person other than the one who triggers the run, if you want a second approval; GitHub allows self-approval unless "Prevent self-review" is on).
