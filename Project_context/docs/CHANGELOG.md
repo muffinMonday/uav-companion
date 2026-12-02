@@ -1,3 +1,6 @@
+## 2026-12-02 - One photo journal entry point in the marker window
+- The bottom "Photos" disclosure is removed; the shortcut under the action row is the only entry point and opens the journal beneath it (thumbnails to the full-screen viewer, Add photo, delete when allowed, party check-ins, the explanation). Frontend only.
+
 ## 2026-12-02 - Mobile UX regression fixes and party settings
 - Point Check: the weather carousel no longer resets the window's scroll position; its size comes from the visible viewport (`view.js pointCheckLayout`) and follows resize, rotation and fold; with automatic weather on it shows the forecast of the checked point (`src/pointweather.js`, cached 30 minutes, shared requests, stale answers dropped, Home never sent), filled in place. Route legs bar sits 10 px above the marker sheet and the scale bar rises above an expanded list. On a compact layout the dashboard summary pill, tab and an expanded dashboard are hidden while the marker sheet is open. Party Members: the two setting descriptions sit behind `?` buttons. Privacy text now names the point-check weather request. Frontend only; no migration, no flag change. Suites: `pointcheck-weather`, `mobile-ux-shell` (new); `live`, `pointcheck-popup`, `search` updated.
 
