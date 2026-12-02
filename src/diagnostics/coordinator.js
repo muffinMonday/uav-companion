@@ -157,11 +157,27 @@ export function createCoordinator() {
       async request(name) { gate(); const v = await session.request(name); gate(); return v; },
       // Re-reads the armed state; revokes the lease when the aircraft is armed or the state cannot be read. Returns whether the lease is still valid.
       async verifyDisarmed() {
+        const r = await handle.readStatus();
+        return r.ok;
+      },
+      // Re-reads MSP_STATUS_EX, verifies the aircraft is disarmed (D-3), and returns the status payload (including sensor presence bits)
+      // in a single serial request. Revokes the lease if armed or if the armed state cannot be read.
+      async readStatus() {
         gate();
-        let armed; try { armed = await readArmed(); } catch { armed = null; }
-        if (!l.active) return false;
-        if (armed !== false) { l.active = false; l.endedBecause = armed === true ? 'armed' : 'armed-unknown'; if (lease === l) lease = null; emit(); return false; }
-        return true;
+        let status = null, armed = null;
+        try {
+          const ids = await ensureBoxIds();
+          status = await session.request('MSP_STATUS_EX');
+          armed = armedFromStatus(status, ids);
+        } catch { armed = null; }
+        if (!l.active || l.epoch !== epoch || state !== COORD.READ_ONLY) return { ok: false, reason: l.endedBecause || 'ended', status: null };
+        if (armed !== false) {
+          l.active = false; l.endedBecause = armed === true ? 'armed' : 'armed-unknown';
+          if (lease === l) lease = null;
+          emit();
+          return { ok: false, reason: l.endedBecause, status: null };
+        }
+        return { ok: true, reason: null, status };
       },
       release() { if (l.active) { l.active = false; l.endedBecause = 'released'; } if (lease === l) lease = null; emit(); },
     };
