@@ -67,12 +67,13 @@ for (const [label, w, h, touch] of [['phone 320', 320, 640, true], ['phone 375',
   const g2 = await geo(p);
   ok(g2.meaningOpen && g2.top >= g2.mapTop - 1 && g2.bottom <= g2.mapBottom + 1 && (g2.scrolls ? /auto|scroll/.test(g2.overflowY) : true), `${label}: expanding the explanation keeps the window on the screen (${g2.h} px)${g2.scrolls ? ', scrolling inside' : ''}`);
   await p.locator('.leaflet-popup .zone-meaning > summary').click(); await p.waitForTimeout(200);
-  // the carousel here: weather tiles say no forecast is loaded; the rain page explains
+  // the carousel here: with automatic weather on the checked point's own forecast is requested; this suite's mock service answers with nothing, so the tiles and the rain page say it is unavailable (the filled-in case is tests/pointcheck-weather.mjs)
   const t = await p.locator('.leaflet-popup .wxc-page').first().innerText();
   ok(/elevation/i.test(t) && /34 m/.test(t) && /avg temp/i.test(t), `${label}: page 1 has the elevation and the weather tiles`);
-  ok(/No forecast is loaded/.test(await p.locator('.leaflet-popup .stats-note').first().innerText()), `${label}: a note says no forecast is loaded for a checked point (Show weather here opens it)`);
+  await p.waitForFunction(() => /unavailable/i.test(document.querySelector('.leaflet-popup .stats-note')?.textContent || ''), null, { timeout: 8000 });
+  ok(/Weather unavailable/.test(await p.locator('.leaflet-popup .stats-note').first().innerText()), `${label}: a note says the forecast is unavailable (the mocked service returned nothing)`);
   await p.locator('.leaflet-popup .wxc-arrow[aria-label="Next weather page"]').click(); await p.waitForTimeout(300);
-  ok((await p.locator('.leaflet-popup .wxc').getAttribute('data-page')) === '1' && /Show weather here/.test(await p.locator('.leaflet-popup .wxc-page').nth(1).innerText()) && await p.locator('.leaflet-popup').count() === 1, `${label}: the arrows turn the page and leave the window open`);
+  ok((await p.locator('.leaflet-popup .wxc').getAttribute('data-page')) === '1' && /Rain forecast unavailable/.test(await p.locator('.leaflet-popup .wxc-page').nth(1).innerText()) && await p.locator('.leaflet-popup').count() === 1, `${label}: the arrows turn the page and leave the window open`);
   if (touch) {
     const cdp = await ctx.newCDPSession(p);
     const vb = await p.locator('.leaflet-popup .wxc-view').boundingBox();
@@ -83,7 +84,8 @@ for (const [label, w, h, touch] of [['phone 320', 320, 640, true], ['phone 375',
     await p.waitForTimeout(500);
     ok((await p.locator('.leaflet-popup .wxc').getAttribute('data-page')) === '0' && await p.locator('.leaflet-popup').count() === 1, `${label}: a finger swipe in the card turns the page and does not dismiss the window`);
   }
-  ok(weatherReqs === 0, `${label}: the point check made no weather request (${weatherReqs})`);
+  ok(weatherReqs === 1, `${label}: the point check made exactly one weather request, for its own point (${weatherReqs})`);
+  weatherReqs = 0;
   await ctx.close();
 }
 ok(errs.length === 0, 'no page errors ' + errs.slice(0, 2).join('|'));

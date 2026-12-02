@@ -1,6 +1,6 @@
 {
  "description": "Corrected pre-Phase-1 index.html; freeze before extraction. Normalize CRLF to LF for the source digest. Updated 2026-11-15: the Map Config country select and Centre button are replaced by the country buttons (span#country-label, div#country-buttons). Updated 2026-11-22: Review 01 S10.4 adds the trips-hero container (div#trips-hero) to trips-panel.html. Updated 2026-11-22: Review 01 MAP-01 adds the full-screen search close button (button#search-close) to search.html. Updated 2026-11-28: regenerated after the community flying areas switch (input#show-community-areas), the nearby-sessions privacy rows, the CARTO notice and the new meta description; only those elements were added or reworded.",
- "sourceSha256": "3d0905e8b89611e8311777dc9a48e215d712f25d43dade8c44939def77f3b4b1",
+ "sourceSha256": "81fb1ce7e00a84c0097c7a7b499fd1510ecb87de4812e8d5f31c93f7b0988656",
  "elements": [
   {
    "tag": "html",
@@ -2622,7 +2622,7 @@
    "tag": "small",
    "parent": 300,
    "attrs": {},
-   "text": "Shows the next 5 hours in each marker window. Sent when you place a marker and when the page loads (at most every 30 minutes), to Open-Meteo.com. On by default."
+   "text": "Shows the next 5 hours in each marker window. Sent when you place a marker and when the page loads (at most every 30 minutes), and for each point you check on the map, to Open-Meteo.com. On by default."
   },
   {
    "tag": "input",

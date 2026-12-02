@@ -8,6 +8,7 @@ import { addLocateControl, addCompassControl, launchFix } from './locate.js';
 import { createRotation } from './maprotate.js';
 import { initWeather, weatherButton } from './weather.js';
 import { createPointCheckUI } from './app/point-check.js';
+import { haversineM } from './distance.js';
 import { loadRegionData } from './app/region-loader.js';
 import { initRegionUI, renderRegionInfo } from './app/region-ui.js';
 import { initAppearanceSettings, initMapSettings, initWeatherSettings } from './app/map-settings.js';
@@ -81,7 +82,7 @@ const weather = initWeather();
 initWeatherSettings({ weather });
 
 // Point check popup (map clicks, searches, pins, the location button); markers are saved through the POI module created below
-const { showCheck, showWeather } = createPointCheckUI({ map, panel, weather, addAt: (...a) => poi.addAt(...a) });
+const { showCheck, showWeather } = createPointCheckUI({ map, panel, weather, addAt: (...a) => poi.addAt(...a), isHome: (lat, lon) => poi.store.items().some((i) => i.type === 'residence' && haversineM(lat, lon, i.lat, i.lon) < 300) });
 
 const rotation = createRotation(map); // turning the map (the locate button's compass mode, and two fingers by hand)
 rotation.enableTouchTurn();

@@ -39,7 +39,8 @@ ok(r.length === 2 && r[0].main === '30.59280, 114.30550' && /GPS/.test(r[0].sub)
 ok((await p.locator('#results li.online').count()) === 0, 'there is no "search online" row for coordinates');
 await p.keyboard.press('Enter'); await waitWin(p);
 let pn = await pin(p), w = await win(p);
-ok(pn && pn.n === 1 && Math.abs(pn.x - pn.mx) < 14 && Math.abs(pn.bottom - pn.my) < 14, 'Enter drops a blue pin on the point and centres it: pin at (' + Math.round(pn && pn.x) + ',' + Math.round(pn && pn.bottom) + '), map centre (' + Math.round(pn && pn.mx) + ',' + Math.round(pn && pn.my) + ')');
+// the point-check window needs the room above the pin, so the pin is centred sideways and sits at the middle or lower, never higher (view.js pointCheckLayout)
+ok(pn && pn.n === 1 && Math.abs(pn.x - pn.mx) < 14 && pn.bottom >= pn.my - 14 && pn.bottom <= pn.my * 2 - 16, 'Enter drops a blue pin on the point, centred sideways and at the middle of the map or lower: pin at (' + Math.round(pn && pn.x) + ',' + Math.round(pn && pn.bottom) + '), map centre (' + Math.round(pn && pn.mx) + ',' + Math.round(pn && pn.my) + ')');
 ok(w && w.bottom <= pn.top + 2 && w.top >= 0, 'the window sits above the pin and fully on screen');
 ok(w && /Suitable-flight zone|Outside the suitable-flight zone|No suitable-flight|zone/i.test(w.text), 'it is the point-check window: it gives the zone verdict');
 ok(w.amap && w.nav && !w.google && w.add && w.remove, 'with the one Navigate action in Amap, and the Add as marker and Remove pin tools');
