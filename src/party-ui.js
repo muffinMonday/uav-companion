@@ -192,6 +192,29 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
     return 'Up to date' + (st.lastBy ? ' · last change by ' + st.lastBy : '') + '.';
   };
 
+  /** Which setting's help is open in a trip's Party Members section ('live', 'map' or none): kept here so toggling a switch (which redraws the section) does not close it. */
+  const openHelp = new Map();
+  function settingRow(tripId, id, label, text) {
+    const row = el('div', 'switch party-setting');
+    const name = el('label', 'party-setting-name', label); name.htmlFor = id === 'live' ? 'party-live' : 'party-map';
+    const q = el('button', 'help-btn', '?'); q.type = 'button';
+    const noteId = `party-help-${id}-${tripId}`;
+    q.setAttribute('aria-label', `About “${label}”`); q.setAttribute('aria-controls', noteId);
+    const note = el('p', 'hint party-help', text); note.id = noteId;
+    const paint = () => { const on = openHelp.get(tripId) === id; note.hidden = !on; q.setAttribute('aria-expanded', String(on)); };
+    q.addEventListener('click', () => {
+      const on = openHelp.get(tripId) === id;
+      if (on) openHelp.delete(tripId); else openHelp.set(tripId, id);
+      for (const o of row.parentElement?.querySelectorAll('.party-help-owner') ?? []) o.dispatchEvent(new CustomEvent('repaint'));
+      paint();
+    });
+    q.classList.add('party-help-owner'); q.addEventListener('repaint', paint);
+    row.append(el('span', 'party-setting-label'));
+    row.firstChild.append(name, q);
+    paint();
+    return { row, note };
+  }
+
   function section(t) {
     const box = el('details', 'trip-party'); box.dataset.trip = t.id;
     box.open = openParty.has(t.id);
@@ -216,20 +239,22 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
     const status = el('p', 'hint party-status', statusText(t)); status.setAttribute('role', 'status');
     box.append(status);
     const mine = live.snapshot().sharing[t.id];
-    const sw = el('label', 'switch'); const sp = el('span', '', 'Share my location with the party');
-    sp.append(el('small', '', 'Only while this page is open: the others in the party see where you are on the map. With automatic sharing on (privacy settings) it starts by itself when another party member is online; switching it off here keeps it off for this trip until you switch it on again. It stops when you close the page, sign out or leave the trip.'));
+    // Each setting is one row, "label ? toggle"; its explanation sits behind the ? button and opens inline under the row (one open at a time per trip, kept across redraws).
+    const help = (id, label, text) => settingRow(t.id, id, label, text);
+    const liveRow = help('live', 'Share my location with the party', 'Only while this page is open: the others in the party see where you are on the map. With automatic sharing on (privacy settings) it starts by itself when another party member is online; switching it off here keeps it off for this trip until you switch it on again. It stops when you close the page, sign out or leave the trip.');
+    const sw = liveRow.row;
     const cb = el('input'); cb.type = 'checkbox'; cb.id = 'party-live'; cb.checked = !!mine; cb.disabled = !signedIn();
     cb.addEventListener('change', () => {
       if (cb.checked) { const r = live.start(t.id); if (!r.ok) { cb.checked = false; say(r.reason); } else autoshare.handStarted(t.id); } else { autoshare.handStopped(t.id); live.stop(t.id); }
       updateChip(); refresh();
     });
-    sw.append(sp, cb); box.append(sw);
+    sw.append(cb); box.append(sw, liveRow.note);
     if (mine) box.append(el('p', 'hint party-live-status', mine.status === 'error' ? 'Could not send your position: ' + mine.error : mine.accuracy ? `Sharing your location · accurate to about ${Math.round(mine.accuracy)} m` : 'Waiting for a position…'));
-    const sw2 = el('label', 'switch'); const sp2 = el('span', '', 'Show the party on the map');
-    sp2.append(el('small', '', 'Pins with names for the party members who are sharing their location.'));
+    const mapRow = help('map', 'Show the party on the map', 'Pins with names for the party members who are sharing their location.');
+    const sw2 = mapRow.row;
     const cb2 = el('input'); cb2.type = 'checkbox'; cb2.id = 'party-map'; cb2.checked = !hiddenTrips.has(t.id);
     cb2.addEventListener('change', () => { if (cb2.checked) hiddenTrips.delete(t.id); else hiddenTrips.add(t.id); saveHidden(); layer?.update(live.snapshot().others, hiddenTrips); });
-    sw2.append(sp2, cb2); box.append(sw2);
+    sw2.append(cb2); box.append(sw2, mapRow.note);
     const sharers = new Map(live.snapshot().others.filter((o) => o.trip_id === t.id).map((o) => [o.member_id, o]));
     if (!mem) box.append(el('p', 'hint', 'Loading the party…'));
     else {

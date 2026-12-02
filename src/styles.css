@@ -767,6 +767,8 @@ body[data-panel=open]{--panel-w:392px} /* the open side panel: the dashboard, st
   .dash-card{max-width:none}
   .dash-peek,.dash-tab{bottom:calc(var(--shell-nav-bottom-h,0px) + max(40px, var(--route-chip-top,0px) + 8px))}
   .dash-peek{max-width:calc(100% - 24px)}
+  /* the marker sheet is open (body[data-mh=bottom] exists only while the marker host is open as a bottom sheet, compact or expanded; it is removed when it closes): the dashboard summary pill, its ^ tab and an expanded dashboard are taken out of the layout instead of sitting behind the sheet. Only display changes: the dashboard's state (expanded, strip or tab) is untouched and comes back with the sheet closed. */
+  body[data-mh=bottom] .dash,body[data-mh=bottom] .dash-peek,body[data-mh=bottom] .dash-tab{display:none}
 }
 
 /* ---------- the dashboard: welcome line and the route card ---------- */
@@ -1038,6 +1040,16 @@ body[data-panel=open]{--panel-w:392px} /* the open side panel: the dashboard, st
 .live-pin.stale{opacity:.55}
 .live-pin.friend b{border-radius:9px}
 .party-live-status{margin:2px 0 6px}
+/* Party Members settings: one compact row "label ? toggle"; the explanation opens inline under the row (the ? button, one at a time) */
+.party-setting{cursor:default}
+.party-setting-label{display:flex;align-items:center;gap:6px;min-width:0}
+.party-setting-name{min-width:0;overflow-wrap:anywhere;cursor:pointer}
+.help-btn{position:relative;flex:none;width:24px;height:24px;padding:0;border:1px solid var(--control-border,var(--line));border-radius:50%;background:transparent;color:var(--muted);font:inherit;font-size:var(--fs-meta);font-weight:var(--fw-semibold);line-height:1;cursor:pointer}
+.help-btn::after{content:"";position:absolute;inset:-10px} /* a 44 px touch target around the 24 px button */
+.help-btn[aria-expanded="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.help-btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.party-help{margin:0 0 6px}
+.party-help[hidden]{display:none}
 
 /* a turned map: markers and popups stay upright; route arrows turn with the map; the arrow on the location marker; the compass button */
 .leaflet-container.rotated .leaflet-marker-icon:not(.route-arrow-box){rotate:var(--unrot)}
@@ -1665,7 +1677,6 @@ button.ses-attendee{cursor:pointer}
 .leaflet-container.is-moving .crosshair{display:none}
 @keyframes mh-in{from{opacity:0}to{opacity:1}} /* opacity only: the size is read the moment it opens to keep the pin in the free area */
 body[data-mh=side] .leaflet-top.leaflet-right,body[data-mh=side] .leaflet-bottom.leaflet-right{margin-right:var(--mh-off)}
-body[data-mh=bottom] .leaflet-bottom{margin-bottom:calc(var(--mh-off) + var(--shell-nav-bottom-h,0px))}
 
 /* ---------- new shell navigation (Review 01 S10.2, experimental: VITE_NEW_SHELL; absent from a default build) ---------- */
 .shell-nav{position:fixed;z-index:var(--z-dock);display:flex;background:var(--surface);box-shadow:var(--shadow-1)}
@@ -1754,7 +1765,10 @@ body[data-shell="new"] .search:not(.collapsed) .results{position:static;flex:1 1
    Second hotfix: the base rule above now also clears the persistent bottom-nav bar (--shell-nav-bottom-h) on every destination,
    not just the marker-host one below - the chip is a global singleton (shell/route-summary.js appends it to document.body) shown
    on Trips/Explore/Profile too, where there is no marker-host sheet but the four-item bottom nav is still there. */
-body[data-mh=bottom] .route-summary{bottom:calc(16px + var(--mh-off,0px) + var(--shell-nav-bottom-h,env(safe-area-inset-bottom,0px)))}
+/* Mobile UX regression fix: the marker sheet is a fixed-position bottom sheet that covers the bottom navigation (z-sheet is above z-dock), and --mh-off is its top edge plus an 8 px gap. The rule above (16 px + --mh-off + the navigation bar) therefore left a gap of 24 px plus the bar's height (about 80 px) between the chip and the sheet. The chip now sits 10 px above the sheet's top edge, tracking --mh-off, which marker-host.js recomputes whenever the sheet expands, collapses, is dragged, resizes or closes. */
+body[data-mh=bottom] .route-summary{bottom:calc(var(--mh-off,0px) + 2px)}
+/* the scale bar and attribution keep clear of the chip: they stay where the navigation put them while the chip is below them, and rise above it when an expanded leg list grows upward (--route-chip-top is 16 px plus the chip's height, 0 while it is hidden) */
+body[data-mh=bottom] .leaflet-bottom{margin-bottom:calc(var(--mh-off) + max(var(--shell-nav-bottom-h,0px), var(--route-chip-top,0px) - 10px))}
 .route-summary[hidden]{display:none}
 .route-summary-status{display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .route-summary-status svg{width:var(--icon);height:var(--icon);flex:0 0 auto;transition:transform var(--dur-fast) var(--ease)}

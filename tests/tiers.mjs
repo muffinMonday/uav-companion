@@ -13,7 +13,7 @@ export const RELEASE_BROWSER = [
   'zones-lifecycle', 'my-enr51', 'vn-enr51', 'maprotate',          // airspace layers and point-check, rotation (these report "data absent" where public/data is not built)
   'priv', 'aircraft-diag-privacy', 'storage', 'google-signin',     // privacy and storage promises, authentication
   'cloud', 'progression', 'steam-xp-ui', 'sessions', 'trips', 'marker-host', // signed-in account, XP (history dialog, Steam card), flight sessions, trips and shared data, marker window
-  'toolbar', 'shell-nav', 'dashboard', 'search', 'gestures',       // navigation shell, dashboard, search, touch gestures
+  'toolbar', 'shell-nav', 'dashboard', 'search', 'gestures', 'pointcheck-weather', 'mobile-ux-shell',    // navigation shell, dashboard, search, touch gestures
   'preflight-lab', 'motor-diagnostics-ui',                         // preflight and motor diagnostics workspaces (safety logic itself is in the unit suites)
 ];
 
@@ -30,7 +30,11 @@ export const OWNERS = [
   ['src/benchtest/', ['bench-lab', 'motor-diagnostics-ui']],
   ['src/privacy', ['priv', 'storage']],
   ['src/weather-carousel.js', ['weather-carousel', 'pointcheck-popup', 'rain', 'mw']],
-  ['src/app/point-check.js', ['pointcheck-popup', 'search', 'popswipe']],
+  ['src/app/point-check.js', ['pointcheck-popup', 'pointcheck-weather', 'search', 'popswipe']],
+  ['src/pointweather.js', ['pointcheck-weather', 'pointcheck-popup']],
+  ['src/view.js', ['pointcheck-weather', 'pointcheck-popup']],
+  ['src/party-ui.js', ['live', 'party']],
+  ['src/shell/route-summary.js', ['mobile-ux-shell', 'shell-nav']],
   ['src/checkin-ui.js', ['checkin', 'checkin-states', 'tripstouch']],
   ['src/marker-actions.js', ['marker-actions-menu', 'marker-host-s6', 'tools']],
   ['src/markerphotos/', ['markerphotos-ui', 'markerphotos-shortcut']],

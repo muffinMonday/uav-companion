@@ -90,6 +90,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const alex = await open('a', { geo: { latitude: 30.55, longitude: 114.31, accuracy: 15 }, local: true });
 await openTripScreen(alex.p);
 ok(!(await alex.p.isChecked('#party-live')), 'the switch to share my location is off when the app is opened');
+
+// ---------- Party Members settings: one compact row each; the explanations sit behind "?" buttons and open inline, one at a time
+{
+  const p = alex.p, row = (id) => p.locator(`#trip-detail .party-setting:has(#${id})`);
+  const btn = (id) => row(id).locator('.help-btn'), note = (id) => p.locator(`#trip-detail .party-help`).nth(id === 'party-live' ? 0 : 1);
+  ok((await p.locator('#trip-detail .party-help').count()) === 2 && await note('party-live').isHidden() && await note('party-map').isHidden(), 'both explanations are folded when the section opens');
+  ok(await btn('party-live').getAttribute('aria-expanded') === 'false' && await btn('party-map').getAttribute('aria-expanded') === 'false', 'both ? buttons say aria-expanded=false');
+  ok(/Share my location with the party/.test(await btn('party-live').getAttribute('aria-label')) && /Show the party on the map/.test(await btn('party-map').getAttribute('aria-label')), 'each ? button names its setting for screen readers');
+  const g = await row('party-live').evaluate((r) => { const n = r.querySelector('.party-setting-name').getBoundingClientRect(), h = r.querySelector('.help-btn').getBoundingClientRect(), t = r.querySelector('input').getBoundingClientRect(); return { n: [n.right, n.top, n.bottom], h: [h.left, h.top, h.bottom, h.width], t: [t.left, t.top, t.bottom], row: r.getBoundingClientRect().height }; });
+  ok(g.h[0] >= g.n[0] - 1 && g.h[3] >= 24 && g.t[0] > g.h[0] && Math.min(g.h[2], g.t[2]) > Math.max(g.h[1], g.t[1]) && g.row < 52, `one row: label, ? and toggle on one line (${Math.round(g.row)} px high)`);
+  const bb = await btn('party-live').boundingBox();
+  ok(await p.evaluate(([x, y]) => document.elementFromPoint(x, y)?.classList.contains('help-btn'), [bb.x - 8, bb.y + bb.height / 2]), 'the touch area of the ? button reaches past its 24 px circle (8 px out still hits it)');
+  await btn('party-live').click(); await p.waitForTimeout(150);
+  ok(await note('party-live').isVisible() && /privacy settings/.test(await note('party-live').textContent()) && /It stops when you close the page, sign out or leave the trip/.test(await note('party-live').textContent()) && await btn('party-live').getAttribute('aria-expanded') === 'true', 'the ? button opens the existing live-location explanation in full, privacy wording included');
+  ok(!(await p.isChecked('#party-live')) && await p.locator('#live-chip').isHidden() && !(await rowOf(A)), 'opening the explanation does not switch sharing on');
+  await btn('party-map').click(); await p.waitForTimeout(150);
+  ok(await note('party-map').isVisible() && await note('party-live').isHidden() && await btn('party-live').getAttribute('aria-expanded') === 'false', 'opening the second explanation closes the first');
+  await btn('party-map').click(); await p.waitForTimeout(150);
+  ok(await note('party-map').isHidden() && await note('party-live').isHidden(), 'the same button again folds it');
+  await btn('party-map').focus(); await p.keyboard.press('Enter'); await p.waitForTimeout(100);
+  ok(await note('party-map').isVisible(), 'the keyboard (Enter on the focused ? button) opens it');
+  await p.keyboard.press('Space'); await p.waitForTimeout(100);
+  ok(await note('party-map').isHidden(), 'and Space folds it');
+  await p.uncheck('#party-map'); await p.waitForTimeout(200);
+  ok(await note('party-map').isHidden() && !(await p.isChecked('#party-map')), 'a toggle does not open its explanation');
+  await btn('party-map').click(); await p.check('#party-map'); await p.waitForTimeout(300);
+  ok(await note('party-map').isVisible() && await p.isChecked('#party-map'), 'and a toggle does not close an open explanation either (the section redraws, the choice is kept)');
+  await btn('party-map').click(); await btn('party-live').click();
+}
 ok(await alex.p.locator('#live-chip').isHidden() && !(await rowOf(A)), 'nothing is shown or sent');
 const bea = await open('b');
 await openTripScreen(bea.p);
@@ -97,6 +126,8 @@ ok(await pins(bea.p).count() === 0, 'Bea sees no pins on the map');
 
 // ---------- Alex turns sharing on
 await alex.p.check('#party-live'); await alex.p.waitForTimeout(1800);
+ok(await alex.p.locator('#trip-detail .party-help').nth(0).isVisible(), 'switching sharing on (the section redraws) left its open explanation open');
+await alex.p.locator('#trip-detail .party-setting:has(#party-live) .help-btn').click();
 ok(await alex.p.locator('#live-chip').isVisible() && /Sharing your location with “Hubei spring”/.test(await alex.p.textContent('#live-chip')) && await alex.p.locator('#live-chip button').isVisible(), 'an indicator with a Stop button stays on screen while sharing');
 ok(/Sharing your location · accurate to about 15 m/.test(await alex.p.textContent('#trip-detail .party-live-status')), 'the section says what is happening: ' + await alex.p.textContent('#trip-detail .party-live-status'));
 const chipBox = await alex.p.$eval('#live-chip', (e) => { const r = e.getBoundingClientRect(); return { x: r.x, r: r.right, y: r.y }; });
@@ -187,7 +218,15 @@ await denied.ctx.close();
 const phone = await open('a', { vp: { width: 360, height: 740 }, mobile: true, geo: { latitude: 30.55, longitude: 114.31, accuracy: 15 }, local: true });
 await phone.p.tap('#dock button[data-tab=trips]'); await phone.p.waitForSelector('#trips-list .trip-card'); await phone.p.tap('#trips-list .trip-card >> text=Open'); await phone.p.waitForSelector('#party-live', { state: 'attached', timeout: 15000 }).catch(() => {});
 const party = phone.p.locator('#trip-detail .trip-party'); if (!(await party.evaluate((d) => d.open))) await party.locator('summary').first().tap();
-await phone.p.waitForSelector('#party-live'); await phone.p.check('#party-live'); await phone.p.waitForTimeout(1500);
+await phone.p.waitForSelector('#party-live');
+{ // a 360 px screen: long labels wrap, never run under the toggle, and the open explanation stays inside the screen
+  await phone.p.locator('#trip-detail .party-setting:has(#party-live) .help-btn').tap(); await phone.p.waitForTimeout(150);
+  const r = await phone.p.evaluate(() => [...document.querySelectorAll('#trip-detail .party-setting')].map((row) => { const n = row.querySelector('.party-setting-label').getBoundingClientRect(), t = row.querySelector('input').getBoundingClientRect(); return { gap: t.left - n.right, tr: t.right }; }));
+  const ex = await phone.p.evaluate(() => { const h = document.querySelector('#trip-detail .party-help').getBoundingClientRect(); return { r: h.right, w: innerWidth, over: document.documentElement.scrollWidth > innerWidth + 1 }; });
+  ok(r.every((x) => x.gap >= 0 && x.tr <= 360) && ex.r <= 360 && !ex.over, 'on a 360 px phone the label, ? and toggle do not overlap and nothing runs off the screen');
+  await phone.p.locator('#trip-detail .party-setting:has(#party-live) .help-btn').tap();
+}
+await phone.p.check('#party-live'); await phone.p.waitForTimeout(1500);
 await phone.p.tap('#panel-close'); await phone.p.waitForTimeout(600);
 const chip = await phone.p.$eval('#live-chip', (e) => { const r = e.getBoundingClientRect(); return { x: r.x, r: r.right, y: r.y, b: r.bottom }; });
 const rail = await phone.p.$eval('#dock', (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, b: r.bottom }; });
