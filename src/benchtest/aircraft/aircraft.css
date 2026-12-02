@@ -128,3 +128,8 @@
   .av-host{height:clamp(150px,52vh,230px)}
 }
 @media (prefers-reduced-motion:reduce){.av-canvas{cursor:default}}
+
+/* the saved-results view: it may be narrower than its longest unbroken line */
+.dg-history-view{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.dg-history-view .dg-hist-info{display:grid;grid-template-columns:minmax(0,1fr)}
+.dg-hist-block{min-width:0}

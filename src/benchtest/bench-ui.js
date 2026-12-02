@@ -114,11 +114,14 @@ function holdControl({ label, ms, onComplete, id, disabled }) {
   return wrap;
 }
 
-export function mountBench(root, { controller, onConnectMock, onConnectReal, realAvailable, inject, user = false, backHref = null, notice = () => '', onShowHistory = null }) {
+export function mountBench(root, { controller, onConnectMock, onConnectReal, realAvailable, inject, user = false, backHref = null, notice = () => '' }) {
   const form = { phrase: '', ack: false, retain: false };
   const refs = {};
   let lastSig = '';
   let overlay = null;
+  // The saved-results view (user workspace): read-only, no controller, no USB needed. It is offered on the Connect screen and, with the USB connection still open,
+  // on the finished-session screen. It replaces the step content while it is open; nothing in it can start a motor.
+  let historyOpen = false, historyEl = null, historyFrom = null;
 
   const shell = el('div', 'dg-app'); shell.id = 'bt-shell';
   const headerHost = el('div'); headerHost.id = 'bt-header';
@@ -137,6 +140,24 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
   }
   shell.append(headerHost, ...(user ? [info.el, viz.el] : []), body, traceBox, stopHost);
   document.documentElement.classList.add('dg-page');
+
+  const historyAllowed = (c) => user && (c.state === STATE.DISCONNECTED || (c.state === STATE.BENCH_COMPLETE && c.canReset === true));
+  function closeHistory() { if (historyEl) { if (historyEl._destroy) historyEl._destroy(); historyEl.remove(); historyEl = null; } historyOpen = false; historyFrom = null; }
+  function openHistory() { const c = controller.view().caps; if (!historyAllowed(c)) return false; historyOpen = true; historyFrom = c.state; lastSig = ''; render(); return true; }
+  function drawHistoryView(v) {
+    const wasOpen = !!historyEl;
+    if (historyEl) { if (historyEl._destroy) historyEl._destroy(); historyEl.remove(); }
+    const wrap = el('div', 'dg-history-view'); wrap.id = 'bt-history-view';
+    const bar = el('div', 'dg-actions');
+    const back = button(historyFrom === STATE.BENCH_COMPLETE ? 'Back to results' : 'Back to Connect', () => { closeHistory(); lastSig = ''; render(); }, { id: 'btn-history-back', primary: true });
+    bar.append(back);
+    wrap.append(bar, el('h2', 'section-title', 'Session history'), el('p', 'hint', 'Read-only. These are results you saved on this device: no flight controller is needed to look at them, and nothing here can start a motor.'));
+    const sec = drawHistory(wrap, {});
+    historyEl = wrap; historyEl._destroy = sec._destroy;
+    const sl = el('p', 'dg-stateline'); sl.id = 'bt-state'; sl.textContent = v.caps.state; sl.dataset.state = v.caps.state; sl.hidden = true;
+    body.append(sl, wrap);
+    if (!wasOpen) { try { back.focus({ preventScroll: true }); } catch { /* a convenience */ } }
+  }
 
   function connectionOf(v) {
     const c = v.caps;
@@ -222,6 +243,8 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     body.replaceChildren();
     refs.live = {};
     if (c.showBatteryInstruction && c.state !== STATE.LOCKED_FAULT && c.state !== STATE.BATTERY_REMOVAL_RECOVERY && c.state !== STATE.UNCLEAN_EXIT_RECOVERY) return;
+    if (historyOpen && !historyAllowed(c)) closeHistory(); // the step moved on (a connection began, a fault): history is only for the Connect and finished screens
+    if (historyOpen) { body.dataset.state = c.state; drawHistoryView(v); return; }
     const st = c.state;
     body.dataset.state = st;
     const stateLine = el('p', 'dg-stateline'); stateLine.id = 'bt-state'; stateLine.textContent = st; stateLine.dataset.state = st;
@@ -241,9 +264,9 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
         s.append(ul);
       } else s.append(el('p', '', 'The synthetic mode is the default. Real hardware is read-only until it is unlocked in this session and every readiness gate passes and the firmware is on the reviewed list.'));
       s.append(connectButtons());
+      if (user) { const h = el('div', 'dg-actions'); h.append(button('View session history', () => openHistory(), { id: 'btn-view-history' })); s.append(h); }
       body.append(s);
       drawResult(body, { controller, form }); // the last session's observations stay readable until the next connection
-      if (user) drawHistory(body);
     } else if (st === STATE.READ_ONLY_READINESS) drawReadiness(v);
     else if (st === STATE.STOP_VALIDATION_ONLY) {
       const s = section('USB-only stop validation (flight battery disconnected)', 'bt-sec-stopval');
@@ -327,7 +350,7 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
         const a = el('div', 'dg-actions');
         if (c.canNewSession) a.append(button('New test', () => controller.newSession(), { id: 'btn-new-test', primary: true }));
         else a.append(button('Start over', () => controller.reset(), { id: 'btn-reset', primary: true }));
-        if (user && onShowHistory) a.append(button('View session history', () => onShowHistory(), { id: 'btn-complete-history' }));
+        if (user) a.append(button('View session history', () => openHistory(), { id: 'btn-complete-history' }));
         if (c.canDisconnectUsb && v.transportKind) a.append(button('Disconnect USB', () => controller.disconnect(), { id: 'btn-disconnect-usb' }));
         s.append(a);
         if (!c.canNewSession) s.append(el('p', 'hint', 'The USB connection is no longer available, so a new test needs a fresh connection. Start over returns to the connection step.'));
@@ -586,7 +609,7 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     return JSON.stringify([c.state, c.mode, c.unlocked, c.selectedMotor, c.targetConfirmed, c.canStart, c.interlocks.map((i) => i.ok), controller.machine.ctx.checklist, c.proof.partsDone, c.proof.complete, c.proof.userNoRotation, c.proof.readbackOk, c.proof.zeroOk,
       c.proof.attempts >= BENCH_TIMINGS.stopMinAttempts, c.batteryDeclared, c.batteryRemoved, c.transportAvailable, c.fault && c.fault.reason, v.notes.markerError, v.notes.proofFailed, v.notes.error, v.notes.message, c.completedMotors, v.analysis && [v.analysis.sweeps, v.analysis.collecting],
       c.policy && [c.policy.nonzeroOk, c.policy.stopValidationOk, c.policy.blockers.length], v.readiness && v.readiness.counts, v.attestations, c.canConfirmNoRotation, c.needsPosition, c.canReset, c.canNewSession, c.canDisconnectUsb, c.canCompleteRecovery, c.markerAvailable, !!v.snapshot,
-      c.flow, canLeaveNow(c), notice(), c.batteryState, c.dshot.status, c.usbStopValidated, c.poweredStopValidated, c.canPoweredStopValidation, c.canFinishPoweredStopValidation, c.markerClearFailed, c.markerClearPending, c.canRetryMarkerClear,
+      c.flow, historyOpen, canLeaveNow(c), notice(), c.batteryState, c.dshot.status, c.usbStopValidated, c.poweredStopValidated, c.canPoweredStopValidation, c.canFinishPoweredStopValidation, c.markerClearFailed, c.markerClearPending, c.canRetryMarkerClear,
       c.combined && [c.combined.active, c.combined.done, c.combined.interlocksOk, c.purpose], v.combined && [v.combined.eligibility.ok, v.combined.result && v.combined.result.status],
       c.esc && [c.esc.phase, c.esc.scanned, c.esc.acknowledged, c.esc.identityOk, c.esc.canAcknowledge], v.escScan && [v.escScan.phase, v.escScan.channels.map((x) => x.state)]]);
   }
@@ -605,10 +628,10 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
       if (keySel) { const again = shell.querySelector(keySel); if (again && again !== document.activeElement) try { again.focus({ preventScroll: true }); } catch { /* focus is a convenience */ } }
     }
     liveUpdate(v);
-    if (user) { info.update(v); viz.update(v); }
+    if (user) { info.update(v); viz.update(v); if (historyOpen) { viz.el.hidden = true; } } // the saved results have their own aircraft view
   }
 
   const unsub = controller.subscribe(render);
   render();
-  return { render, unsubscribe: unsub, destroy() { unsub(); if (viz) viz.destroy(); if (info) info.el.remove(); }, _viz: viz };
+  return { render, openHistory, closeHistory: () => { closeHistory(); lastSig = ''; render(); }, unsubscribe: unsub, destroy() { unsub(); closeHistory(); if (viz) viz.destroy(); if (info) info.el.remove(); }, _viz: viz };
 }

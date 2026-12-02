@@ -177,7 +177,7 @@ try {
     ok(/Saved/.test(await text(p, '#bt-save-status')) && await p.evaluate(() => localStorage.getItem('uavzones.aircraftdiag.samples.v1') === null), 'the result is saved on request, with no live samples by default');
     await p.click('#btn-disconnect-usb'); await waitState(p, 'DISCONNECTED');
     ok((await p.locator('#bt-back').count()) === 1, 'after the battery is disconnected the way back to the dashboard returns');
-    await p.waitForSelector('#bt-sec-history details');
+    await p.click('#btn-view-history'); await p.waitForSelector('#bt-sec-history details');
     ok((await p.locator('#bt-sec-history details').count()) === 1, 'the saved result is listed in the history');
     await p.click('#bt-back'); await p.waitForSelector('#diag-latest');
     ok(/Latest check: .*(Completed|Difference)/.test(await text(p, '#diag-latest')), 'the dashboard card shows the saved result');

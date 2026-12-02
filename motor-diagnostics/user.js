@@ -49,5 +49,5 @@ if (!benchEnabled()) {
   const ui = mountBench(root, { controller, onConnectReal: connectReal, onConnectMock: connectMock, realAvailable: hasWebSerial(), user: true, backHref: '../', notice: () => notice });
   if (connectMock) { window.__benchUi = ui; window.__benchController = controller; } // tests and local development only
   installLifecycle(controller, { guardHistory: true, onBlockedNavigation: () => { notice = 'Going back is blocked while anything may be powered. Use Stop & zero, confirm the motors are still, then disconnect the battery.'; ui.render(); } });
-  if (location.hash === '#history') setTimeout(() => { const h = document.getElementById('bt-sec-history'); if (h) h.scrollIntoView(); }, 0);
+  if (location.hash === '#history') setTimeout(() => { ui.openHistory(); }, 0); // the dashboard card's "View history" link opens the read-only history view
 }
