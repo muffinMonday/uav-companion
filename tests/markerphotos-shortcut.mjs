@@ -57,7 +57,7 @@ await page.evaluate(async () => {
   window.__img = async (w, h, kind = 'photo') => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); const g = x.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#2a7'); g.addColorStop(1, '#e83'); x.fillStyle = g; x.fillRect(0, 0, w, h); x.fillStyle = 'rgba(0,0,0,.35)'; for (let i = 0; i < 30; i++) x.fillRect((i * 131) % w, (i * 71) % h, w / 8, h / 9); return new Promise((r) => c.toBlob((b) => r(new File([b], 'p.jpg', { type: 'image/jpeg' })), 'image/jpeg', 0.95)); };
   window.__pick = async (file) => { const inp = document.querySelector('#mpbox input[type=file]'); const dt = new DataTransfer(); dt.items.add(file); inp.files = dt.files; inp.dispatchEvent(new Event('change')); };
   window.__mountShort = (item) => { const box = document.createElement('div'); box.id = 'mpbox'; box.style.cssText = 'position:fixed;inset:0;overflow:auto;background:var(--bg);padding:12px;z-index:1500'; document.body.append(box); const s = window.__mp.section(item); const sh = window.__mp.shortcut(s); if (sh) box.append(sh); box.append(s); return !!sh; };
-  window.__pickShort = async (file) => { const inp = document.querySelector('#mpbox .mp-short .mp-file'); const dt = new DataTransfer(); dt.items.add(file); inp.files = dt.files; inp.dispatchEvent(new Event('change')); };
+  window.__pickShort = async (file) => { const inp = document.querySelector('#mpbox details.mp input.mp-file'); const dt = new DataTransfer(); dt.items.add(file); inp.files = dt.files; inp.dispatchEvent(new Event('change')); };
   window.__unmount = () => document.getElementById('mpbox')?.remove();
 });
 const mount = (item) => page.evaluate((i) => { window.__mount(i); return true; }, item);
@@ -65,6 +65,8 @@ const M1 = { id: 'm1', type: 'photo', name: 'Marker 1', tripId: T1 };
 const upload = async (w = 4000, h = 3000) => { const had = await page.locator('#mpbox .mp-thumb').count(); await page.evaluate(async ([w, h]) => window.__pick(await window.__img(w, h)), [w, h]); await page.waitForFunction(() => !document.querySelector('#mpbox .mp-status')?.textContent.match(/Optimizing|Uploading/), null, { timeout: 15000 }).catch(async (e) => { console.log('STUCK', await page.locator('#mpbox .mp-status').first().textContent(), JSON.stringify(log.fn.slice(-3)), errors.slice(0, 3)); throw e; });
   await page.waitForFunction((n) => document.querySelectorAll('#mpbox .mp-thumb').length > n || document.querySelector('#mpbox .mp-status.err'), had, { timeout: 15000 }); };
 const grid = () => page.locator('#mpbox .mp-thumb');
+const thumb = (i = 0) => page.locator('#mpbox .mp-thumb').nth(i); // a photo in the journal: a tap opens the full-screen viewer
+const openJournal = async () => { if (!(await page.locator('#mpbox details.mp').evaluate((d) => d.open))) { await btn().click(); await page.waitForSelector('#mpbox details.mp[open]'); } }; // the shortcut is the only way in
 const summary = () => page.locator('#mpbox summary').first().textContent();
 await page.evaluate(async () => {
   const { createMarkerPhotos } = await import('/src/markerphotos/ui.js');
@@ -87,19 +89,25 @@ await page.evaluate(() => { window.__who = 'tA'; });
 const f0 = log.fn.length;
 ok(await mountShort(T1M('m3')), 'a marker of a shared trip gets a shortcut');
 await settle();
-ok((await mode()) === 'add' && (await texts()).title === 'Add photo' && (await texts()).sub === 'No photos yet', 'no photos: the shortcut says Add photo');
+ok((await mode()) === 'add' && (await texts()).title === 'Add photo' && (await texts()).sub === 'No photos yet · party check-ins', 'no photos: the shortcut says Add photo and where the check-ins are');
 ok(count('list_marker_photos') === 1 && log.fn.length === f0, 'one metadata request for the marker and no image request');
 ok(!(await page.locator('#mpbox details.mp').first().evaluate((d) => d.open)) && (await summary()) === 'Photos', 'the Photos disclosure stays collapsed');
 ok(await page.evaluate(() => { const g = document.querySelector('#mpbox .mp-short'), d = document.querySelector('#mpbox details.mp'); return !!(g.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'the shortcut comes before the disclosure');
 const sb = await btn().boundingBox();
 ok(sb.height >= 44 && sb.width >= 200, `the whole shortcut is one big target (${Math.round(sb.width)}x${Math.round(sb.height)})`);
+await btn().click(); await page.waitForSelector('#mpbox details.mp[open]');
+await page.waitForFunction(() => document.querySelector('#mpbox .mp-short-btn')?.getAttribute('aria-expanded') === 'true', null, { timeout: 5000 }).catch(() => {});
+ok(await btn().getAttribute('aria-expanded') === 'true' && (await btn().getAttribute('aria-controls')) === (await page.locator('#mpbox details.mp').getAttribute('id')), 'one tap on the shortcut opens the journal beneath it (aria-expanded, aria-controls)');
+ok((await page.locator('#mpbox details.mp .mp-help summary').textContent()) === 'How photos and XP work' && /Party check-ins/.test(await page.locator('#mpbox details.mp').textContent()), 'the journal holds the party check-ins and the explanation');
+ok(await page.evaluate(() => { const s = document.querySelector('#mpbox .mp-short'), j = document.querySelector('#mpbox details.mp'); return s.nextElementSibling === j; }), 'the journal opens directly beneath the shortcut (no second entry point below)');
+await page.screenshot({ path: OUT + 'journal-375-open.png' });
 const chooser = page.waitForEvent('filechooser', { timeout: 5000 });
-await btn().click();
-await chooser.then(() => ok(true, 'tapping Add photo opens the picker directly'), () => ok(false, 'tapping Add photo opens the picker directly'));
+await page.locator('#mpbox .mp-actions button', { hasText: 'Add photo' }).click();
+await chooser.then(() => ok(true, 'Add photo in the journal opens the picker'), () => ok(false, 'Add photo in the journal opens the picker'));
 // ---- the upload through the shortcut: its own message, then the thumbnail
 await uploadVia(1600, 1200);
 await page.waitForSelector('#mpbox .mp-short-thumb[data-state=loaded]', { timeout: 10000 });
-ok((await mode()) === 'view' && (await texts()).title === 'Photos (1)' && (await texts()).sub === 'View photos', 'after the upload the shortcut shows Photos (1) and View photos');
+ok((await mode()) === 'view' && (await texts()).title === 'Photos (1)' && (await texts()).sub === 'View, add and check in', 'after the upload the shortcut shows Photos (1) and the journal wording');
 ok((await summary()) === 'Photos (1/5)', 'the gallery below was updated by the same upload');
 ok(await page.evaluate(() => { const i = document.querySelector('#mpbox .mp-short-thumb img'); return i.classList.contains('is-ready') && i.naturalWidth > 0 && getComputedStyle(i).objectFit === 'cover'; }), 'the thumbnail is revealed only once decoded, a square crop');
 ok(gets() === 1, `only the one preview image was downloaded (${gets()})`);
@@ -111,8 +119,8 @@ await page.evaluate(() => window.__unmount()); await mountShort(T1M('m3')); awai
 await page.waitForSelector('#mpbox .mp-short-thumb[data-state=loaded]', { timeout: 8000 });
 ok(count('list_marker_photos') === l0 && gets() === g0, 'a redraw of the window reuses the cached list and the downloaded preview (no new request)');
 
-// ---- one photo: the shortcut opens the viewer directly at photo 1; navigation hidden; metadata line; focus comes back
-await btn().click();
+// ---- one photo: the shortcut opens the journal, a tap on its thumbnail opens the viewer; navigation hidden; metadata line; focus comes back
+await openJournal(); await thumb(0).click();
 await page.waitForSelector('.mp-viewer');
 const v1 = await page.evaluate(() => {
   const o = document.querySelector('.mp-viewer'), q = (s) => o.querySelector(s), r = (e) => e.getBoundingClientRect();
@@ -126,7 +134,7 @@ ok(v1.stageTop >= v1.barBottom - 0.5 && v1.infoTop >= v1.stageBottom - 0.5, 'the
 await page.waitForFunction(() => document.querySelector('.mp-viewer-stage')?.dataset.state === 'ready');
 await page.screenshot({ path: OUT + 'viewer-375-one.png' });
 await page.keyboard.press('Escape');
-ok(!(await page.locator('.mp-viewer').count()) && await page.evaluate(() => document.activeElement?.classList.contains('mp-short-btn')), 'Escape closes the viewer and puts the focus back on the shortcut');
+ok(!(await page.locator('.mp-viewer').count()) && await page.evaluate(() => document.activeElement?.classList.contains('mp-thumb')), 'Escape closes the viewer and puts the focus back on the photo thumbnail');
 
 // ---- five photos: preview of the first only; the viewer opens at 1 / 5 with compact controls
 await page.evaluate(() => window.__unmount());
@@ -137,10 +145,10 @@ await page.evaluate(() => window.__unmount());
 const gBefore = gets();
 await mountShort(T1M('m1')); await settle();
 await page.waitForSelector('#mpbox .mp-short-thumb[data-state=loaded]', { timeout: 10000 });
-ok((await texts()).title === 'Photos (5)' && (await texts()).sub === 'View photos', 'five photos: Photos (5) and View photos');
+ok((await texts()).title === 'Photos (5)' && (await texts()).sub === 'View, add and check in', 'five photos: Photos (5) and the journal wording');
 ok(gets() - gBefore <= 1, `five photos: at most the first photo's preview is requested for the shortcut (${gets() - gBefore})`);
-await btn().click(); await page.waitForSelector('.mp-viewer');
-const v5 = await page.evaluate(() => {
+await openJournal(); await thumb(0).click(); await page.waitForSelector('.mp-viewer');
+const v5 =await page.evaluate(() => {
   const o = document.querySelector('.mp-viewer'), q = (s) => o.querySelector(s), r = (e) => e.getBoundingClientRect();
   const bs = [...o.querySelectorAll('.mp-viewer-bar button')].filter((b) => !b.hidden).map((b) => ({ l: b.getAttribute('aria-label'), w: Math.round(r(b).width), h: Math.round(r(b).height), icon: !!b.querySelector('svg'), text: b.textContent.trim() }));
   return { pos: q('.mp-viewer-pos').textContent, posLabel: q('.mp-viewer-pos').getAttribute('aria-label'), bs, prevOff: o.querySelector('button[aria-label="Previous photo"]').disabled, barH: Math.round(r(q('.mp-viewer-bar')).height) };
@@ -175,13 +183,16 @@ await page.evaluate(() => { window.__mp = window.__fresh(); });
 await mountShort(T1M('m1')); await settle();
 await page.waitForSelector('#mpbox .mp-short-thumb[data-state=failed]', { timeout: 10000 });
 ok(true, 'the preview that cannot be downloaded shows its failed state, not a broken image');
-await btn().click(); await page.waitForSelector('.mp-viewer');
-await page.waitForFunction(() => document.querySelector('.mp-viewer-stage')?.dataset.state === 'error', null, { timeout: 8000 });
-ok(await page.locator('.mp-viewer-retry').isVisible() && await page.locator('.mp-viewer-err').getAttribute('role') === 'alert' && !(await page.evaluate(() => document.querySelector('.mp-viewer img').classList.contains('is-ready'))), 'viewer: a download failure shows "Photo unavailable" with Retry, no broken image');
+await openJournal();
+await thumb(0).click(); // a photo that cannot be downloaded: its tap retries it (the thumbnail's own Retry), it does not open the viewer
+await page.waitForTimeout(600);
+ok(!(await page.locator('.mp-viewer').count()) && (await thumb(0).getAttribute('data-state')) === 'failed', 'a tap on a photo that cannot be downloaded retries it instead of opening the viewer');
 failPhoto = false;
-await page.locator('.mp-viewer-retry').click();
+await thumb(0).click();
+await page.waitForSelector('#mpbox .mp-thumb[data-state=loaded]', { timeout: 8000 });
+await thumb(0).click(); await page.waitForSelector('.mp-viewer');
 await page.waitForFunction(() => document.querySelector('.mp-viewer-stage')?.dataset.state === 'ready', null, { timeout: 8000 });
-ok(true, 'Retry loads the photo');
+ok(true, 'after Retry the photo opens in the viewer');
 ok(await page.locator('.mp-viewer button.danger').isHidden(), 'a member cannot delete the owner\'s photo (no trash icon)');
 await page.keyboard.press('Escape');
 
@@ -223,7 +234,7 @@ ok(!(await mountShort({ id: 'solo', type: 'photo', name: 'Solo' })) && (await pa
 await page.evaluate(() => { window.__unmount(); window.__mp = window.__fresh(); });
 await mountShort(T1M('m3')); await settle();
 await page.waitForSelector('#mpbox .mp-short-thumb[data-state=loaded]', { timeout: 8000 });
-await btn().click(); await page.waitForSelector('.mp-viewer');
+await openJournal(); await thumb(0).click(); await page.waitForSelector('.mp-viewer');
 await page.locator('.mp-viewer button.danger').click();
 ok(/Delete (this|the last) photo/.test(await page.locator('.mp-viewer > .mp-viewer-meta').textContent()), 'deleting asks for confirmation first (also when opened from the shortcut)');
 await page.locator('.mp-viewer > .mp-viewer-meta button.danger').click();
@@ -238,7 +249,8 @@ for (const w of [320, 375, 768, 1280]) {
   await mountShort(T1M('m1')); await settle(); await page.waitForTimeout(300);
   const g = await page.evaluate(() => { const b = document.querySelector('#mpbox .mp-short-btn'), r = b.getBoundingClientRect(), t = b.querySelector('.mp-short-text'); return { over: document.documentElement.scrollWidth > innerWidth + 1, inside: r.right <= innerWidth && r.left >= 0, clip: t.scrollWidth > t.clientWidth + 1, h: Math.round(r.height) }; });
   ok(!g.over && g.inside && !g.clip && g.h <= 70, `${w}px: the shortcut fits (${g.h} px high)`);
-  await page.evaluate(() => { document.querySelector('#mpbox .mp-short-btn').click(); }); await page.waitForSelector('.mp-viewer');
+  await page.evaluate(() => { document.querySelector('#mpbox .mp-short-btn').click(); }); await page.waitForSelector('#mpbox details.mp[open]');
+  await page.evaluate(() => { document.querySelector('#mpbox .mp-thumb').click(); }); await page.waitForSelector('.mp-viewer');
   await page.waitForFunction(() => document.querySelector('.mp-viewer-stage')?.dataset.state === 'ready', null, { timeout: 8000 });
   const vg = await page.evaluate(() => { const o = document.querySelector('.mp-viewer'), r = (e) => e.getBoundingClientRect(), i = o.querySelector('img'), s = o.querySelector('.mp-viewer-stage'); return { barOk: [...o.querySelectorAll('.mp-viewer-bar button')].filter((b) => !b.hidden).every((b) => r(b).right <= innerWidth && r(b).left >= 0), imgInside: r(i).left >= r(s).left - 1 && r(i).right <= r(s).right + 1 && r(i).top >= r(s).top - 1 && r(i).bottom <= r(s).bottom + 1, over: document.documentElement.scrollWidth > innerWidth + 1 }; });
   ok(vg.barOk && vg.imgInside && !vg.over, `${w}px: the viewer toolbar fits and the photo stays whole inside its area`);

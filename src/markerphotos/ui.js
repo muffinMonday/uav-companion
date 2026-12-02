@@ -1,11 +1,12 @@
-// Marker photo journal UI (only in a build with VITE_MARKER_PHOTOS=1, see gate.js). One collapsed-by-default "Photos (n/5)" disclosure per marker, for
+// Marker photo journal UI (only in a build with VITE_MARKER_PHOTOS=1, see gate.js). The journal is one panel per marker, for
 //   * a marker of a SHARED trip (every joined member adds and sees photos, sees who checked in; the uploader and the trip owner delete), and
 //   * a Home marker (owner-only gallery; never shared, never earns XP).
-// Above the details, right under the action row, a one-line shortcut (`shortcut()`): the first photo as a small thumbnail with "Photos (N) / View photos" that opens the
-// viewer at once, or "Add photo" that opens the picker at once. It reads the same one-marker metadata list the gallery uses (cached for a short time and shared, so a
-// redraw or the disclosure does not ask again) and loads only its one preview image. Nothing is requested for markers that are not on screen.
-// Nothing else is fetched until a person opens the disclosure (no automatic image loads); photo bytes come through the marker-photo function with the person's own session and are
-// shown from short-lived object URLs. All text is set with textContent. The server decides everything (membership, limits, XP); this file only presents it.
+// Its ONE entry point is the shortcut under the action row (`shortcut()`): the first photo as a small thumbnail with "Photos (N)", or "Add photo" / "Photos" when there are
+// none. A tap opens the journal right beneath it (`section()`, summary hidden): the thumbnails (each opens the full-screen viewer, where a person who may delete does so),
+// Add photo, the party check-ins, upload messages and the explanation. The shortcut reads the same one-marker metadata list the journal uses (cached for a short time and
+// shared) and loads only its one preview image. Nothing else is fetched until a person opens the journal (no automatic image loads); photo bytes come through the marker-photo
+// function with the person's own session and are shown from short-lived object URLs. All text is set with textContent. The server decides everything (membership, limits,
+// XP); this file only presents it.
 import './markerphotos.css';
 import { createMarkerPhotosApi, isUuid, explain } from './api.js';
 import { prepareMarkerPhoto, MARKER_PHOTO } from './image.js';
@@ -62,6 +63,7 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
 
   // ---- the metadata of one marker's photos (ids, uploaders, dates; no image bytes), shared by the shortcut and the gallery
   const metaCache = new Map(), metaSubs = new Map(); // marker key -> { at, data, p } ; marker key -> Set of repaint functions
+  let journalSeq = 0; // unique ids for the journals on screen (the shortcut's aria-controls)
   const mkey = (sc, id) => `${sc.scope}:${sc.trip ?? ''}:${id}`;
   function listFor(sc, id, force = false) {
     const k = mkey(sc, id), c = metaCache.get(k);
@@ -104,7 +106,8 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
   function section(item, { onChange = () => {} } = {}) {
     const sc = scopeOf(item, store);
     if (!sc || !A()) return null;
-    const box = el('details', 'mp'); box.dataset.scope = sc.scope;
+    // The journal opens only from the shortcut (shortcut()): its summary is hidden, the shortcut toggles `open` and says so with aria-expanded.
+    const box = el('details', 'mp mp-inline'); box.dataset.scope = sc.scope; box.id = `mp-journal-${++journalSeq}`;
     const sum = el('summary', '', 'Photos'); box.append(sum);
     const body = el('div', 'mp-body'); body.hidden = true; box.append(body);
     const status = el('p', 'mp-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
@@ -280,7 +283,7 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
       document.body.append(ov); show(); close.focus();
     }
 
-    // The handle for the shortcut: the list (shared cache), opening the viewer, and the picker / upload that the disclosure uses too.
+    // The handle for the shortcut: the list (shared cache) and the repaint on every change of it.
     box.mp = {
       sc, item,
       async meta(force = false) {
@@ -289,32 +292,35 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
         try { data = await listFor(sc, item.id, force); return { state: 'on', data }; }
         catch (e) { if (e?.code === 'feature_disabled') { feature = false; featureAt = Date.now(); return { state: 'off' }; } return { state: 'error', code: e?.code }; }
       },
-      view(i, opener) { if (data?.photos?.[i]) viewer(i, opener); },
-      upload, picker: () => file.click(), fileInput: file, imageUrl, busy: () => busy,
+      imageUrl,
       subscribe: (fn) => subscribe(mkey(sc, item.id), fn, box),
     };
     return box;
   }
 
   /**
-   * The shortcut under the action row: one tappable element. The thumbnail of the first photo with "Photos (N)" and "View photos" (opens the viewer at photo 1),
-   * or "Add photo" (opens the picker) when there are none and this person may add. Returns null when the marker has no gallery (`gallery` is section()'s element).
+   * The one entry point to the photo journal, under the action row: a button showing the first photo (or a camera) with "Photos (N)" / "Add photo" / "Photos".
+   * A tap opens or closes the journal (`gallery`, section()'s element, placed right beneath it): the thumbnails (each opens the full-screen viewer), Add photo when
+   * allowed, the party check-ins (shared trips), the upload messages and the explanation. Returns null when there is no journal to open.
    */
   function shortcut(gallery) {
     const mp = gallery?.mp; if (!mp) return null;
+    const shared = gallery.dataset.scope === 'shared'; // Home markers have no party check-ins
     const box = el('div', 'mp-short'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Photos');
-    const btn = el('button', 'mp-short-btn'); btn.type = 'button';
+    const btn = el('button', 'mp-short-btn'); btn.type = 'button'; btn.setAttribute('aria-controls', gallery.id); btn.setAttribute('aria-expanded', String(gallery.open));
     const frame = el('span', 'mp-short-thumb'); frame.setAttribute('aria-hidden', 'true');
     const img = el('img'); img.alt = ''; img.decoding = 'async'; img.width = 48; img.height = 48;
     const skel = el('span', 'mp-skel'); const fail = el('span', 'mp-fail'); const glyph = el('span', 'mp-short-glyph');
     frame.append(skel, img, fail, glyph);
     const text = el('span', 'mp-short-text'); const title = el('span', 'mp-short-title'); const sub = el('span', 'mp-short-sub');
-    text.append(title, sub); btn.append(frame, text);
+    const caret = el('span', 'mp-short-caret'); caret.setAttribute('aria-hidden', 'true');
+    text.append(title, sub); btn.append(frame, text, caret);
     const note = el('p', 'mp-short-note'); note.setAttribute('role', 'status'); note.hidden = true;
-    const file = el('input', 'mp-file'); file.type = 'file'; file.accept = mp.fileInput.accept; file.tabIndex = -1; file.setAttribute('aria-hidden', 'true'); // its own, rendered, input: a picker opens from a tap on a visible control
-    box.append(btn, note, file);
+    box.append(btn, note);
+    const toggle = () => { gallery.open = !gallery.open; };
+    gallery.addEventListener('toggle', () => btn.setAttribute('aria-expanded', String(gallery.open)));
 
-    let mode = 'loading', sig = '', thumb = null, firstId = null, action = null;
+    let mode = 'loading', sig = '', thumb = null, firstId = null, action = toggle;
     const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { for (const en of es) if (en.isIntersecting) { io.unobserve(en.target); thumb?.start(); } }) : null;
     const lazyStart = () => { if (!thumb || thumb.state !== 'idle') return; if (io) io.observe(frame); else thumb.start(); };
     function set(m, t, s, label, interactive, glyphName) {
@@ -322,25 +328,28 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
       btn.setAttribute('aria-disabled', String(!interactive)); btn.classList.toggle('is-static', !interactive); btn.setAttribute('aria-busy', String(m === 'loading'));
       glyph.innerHTML = glyphName ? svg(glyphName) : ''; // constants only
       frame.dataset.has = glyphName ? 'glyph' : 'photo';
+      if (!interactive) btn.removeAttribute('aria-controls'); else btn.setAttribute('aria-controls', gallery.id);
     }
+    // what a tap on the shortcut does, said in words: the journal, not a photo or the picker
+    const more = shared ? ' · party check-ins' : '';
     function paint(d) {
       const photos = d.photos ?? [], n = d.count ?? photos.length;
       const next = `${n}|${photos[0]?.id ?? ''}|${d.can_add}|${d.max}`; if (next === sig) return; sig = next;
-      note.hidden = true; action = null;
+      note.hidden = true; action = toggle;
       if (n > 0 && photos[0]) {
-        set('view', `Photos (${n})`, 'View photos', `Photos (${n}). View photos`, true, null);
+        set('view', `Photos (${n})`, `View, add${shared ? ' and check in' : ''}`, `Photos (${n}). Open the photo journal`, true, null);
         if (firstId !== photos[0].id) { // a new first photo: its one preview image is loaded when it is in view (and nothing else is requested)
           firstId = photos[0].id; thumb?.cancel(); frame.dataset.state = 'idle'; img.classList.remove('is-ready'); img.removeAttribute('src');
           thumb = createThumb({ frame, img, fetchUrl: () => mp.imageUrl(firstId) }); lazyStart();
         }
-        action = () => mp.view(0, btn);
-      } else if (d.can_add) { set('add', 'Add photo', 'No photos yet', 'Add photo. No photos yet', true, 'camera'); firstId = null; action = () => file.click(); }
-      else { set('none', 'No photos yet', 'Photos cannot be added here', 'No photos yet. Photos cannot be added here', false, 'camera'); firstId = null; }
+      } else if (d.can_add) { set('add', 'Add photo', `No photos yet${more}`, `Add photo. No photos yet${more}. Open the photo journal`, true, 'camera'); firstId = null; }
+      else { set('none', 'Photos', `No photos yet${more}`, `Photos. No photos yet${more}. Open the photo journal`, true, 'camera'); firstId = null; }
+      btn.setAttribute('aria-expanded', String(gallery.open));
     }
     function problem(state) {
       sig = '';
       if (state === 'off') set('off', 'Photos', 'Not available yet', 'Photos are not available yet', false, 'camera');
-      else { set('error', 'Photos unavailable', 'Tap to retry', 'Photos unavailable. Tap to retry', true, 'camera'); action = () => { set('loading', 'Photos', 'Loading…', 'Photos. Loading', false, null); load(true); }; }
+      else { set('error', 'Photos unavailable', 'Tap to retry', 'Photos unavailable. Tap to retry', true, 'camera'); btn.removeAttribute('aria-controls'); btn.removeAttribute('aria-expanded'); action = () => { set('loading', 'Photos', 'Loading…', 'Photos. Loading', false, null); load(true); }; }
     }
     async function load(force = false) {
       const r = await mp.meta(force);
@@ -349,15 +358,13 @@ export function createMarkerPhotos({ getClient, store, toast = () => {}, confirm
       else if (r.state === 'error' && (r.code === 'not_found' || r.code === 'not_allowed')) box.hidden = true; // not a member of this trip (or the marker is gone): nothing to offer
       else problem(r.state);
     }
-    btn.addEventListener('click', (e) => { e.stopPropagation(); if (btn.getAttribute('aria-disabled') === 'true' || btn.getAttribute('aria-busy') === 'true') return; action?.(); });
+    btn.addEventListener('click', (e) => { e.stopPropagation(); if (btn.getAttribute('aria-disabled') === 'true') return; action?.(); });
     btn.addEventListener('keydown', (e) => e.stopPropagation()); // a key on the shortcut is not the window's (Escape still reaches it from elsewhere)
-    // the picker belongs to this shortcut; the upload and its messages are the gallery's
-    file.addEventListener('change', () => { const f = file.files?.[0]; file.value = ''; mp.upload(f); });
-    const off = mp.subscribe((d) => paint(d)); void off;
+    mp.subscribe((d) => paint(d)); // a change of the list (upload, delete, check-in) repaints the thumbnail and the count
+    // upload messages are shown here while the journal is closed (its own status line shows them when open); a tap on the shortcut never waits for an upload
     gallery.addEventListener('mp:status', (e) => {
-      const { text, err, busy } = e.detail ?? {};
-      note.hidden = !text; note.textContent = text || ''; note.classList.toggle('err', !!err); note.setAttribute('role', err ? 'alert' : 'status');
-      if (busy) { btn.setAttribute('aria-busy', 'true'); btn.setAttribute('aria-disabled', 'true'); } else { btn.setAttribute('aria-busy', String(mode === 'loading')); if (mode === 'add' || mode === 'view' || mode === 'error') btn.setAttribute('aria-disabled', 'false'); }
+      const { text, err } = e.detail ?? {};
+      note.hidden = !text || gallery.open; note.textContent = text || ''; note.classList.toggle('err', !!err); note.setAttribute('role', err ? 'alert' : 'status'); // the journal shows its own status when it is open
     });
     set('loading', 'Photos', 'Loading…', 'Photos. Loading', false, null);
     load();

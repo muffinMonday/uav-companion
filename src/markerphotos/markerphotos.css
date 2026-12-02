@@ -66,6 +66,11 @@
 
 /* The shortcut under the action row: thumbnail (or a glyph), "Photos (N)" / "View photos" or "Add photo". One tappable element. */
 .mp-short{margin:8px 0 2px}
+.mp.mp-inline{margin:6px 0 0}
+.mp.mp-inline>summary{display:none}
+.mp-short-caret{margin-left:auto;padding:0 4px;color:var(--muted);font-size:var(--fs-small)}
+.mp-short-caret::after{content:'\25B8'}
+.mp-short-btn[aria-expanded=true] .mp-short-caret::after{content:'\25BE'}
 .mp-short[hidden]{display:none}
 .mp-short-btn{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:6px 12px 6px 6px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-2);color:var(--fg);font:inherit;text-align:left;cursor:pointer}
 .mp-short-btn.is-static{cursor:default;color:var(--muted)}

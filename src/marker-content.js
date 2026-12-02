@@ -104,9 +104,9 @@ export function createMarkerContent(d) {
       head.append(badge, titles);
       root.append(head);
       if (panel) root.append(panelActions({ navigate, layout: panelLayout(acts) }));
-      // photo journal (flagged build only): the gallery is built here, collapsed, for the bottom of the window; its shortcut sits right under the action row (or the heading, in the popup)
+      // photo journal (flagged build only): the one entry point is the shortcut right under the action row (or the heading, in the popup); it opens the journal (gallery, upload, delete, party check-ins, explanation) directly beneath it
       const gallery = d.photos?.()?.section(it) ?? null;
-      { const short = gallery ? d.photos().shortcut(gallery) : null; if (short) root.append(short); }
+      if (gallery) { root.append(d.photos().shortcut(gallery), gallery); }
       const visits = d.visitMap().get(id);
       if (visits) {
         // the same place saved for other dates: each visit is a button that switches the window to it
@@ -171,7 +171,6 @@ export function createMarkerContent(d) {
         }
       }
 
-      if (gallery) root.append(gallery); // collapsed until opened: the detailed management and the party check-in roster
 
       root.append(disclaimer());
 

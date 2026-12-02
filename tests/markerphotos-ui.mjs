@@ -62,13 +62,15 @@ const upload = async (w = 4000, h = 3000) => { const had = await page.locator('#
   await page.waitForFunction((n) => document.querySelectorAll('#mpbox .mp-thumb').length > n || document.querySelector('#mpbox .mp-status.err'), had, { timeout: 15000 }); };
 const grid = () => page.locator('#mpbox .mp-thumb');
 const summary = () => page.locator('#mpbox summary').first().textContent();
+// the journal opens from the shortcut in the marker window; this suite mounts the journal alone, so it opens the same way the shortcut does (its summary is hidden)
+const openGallery = () => page.evaluate(() => { document.querySelector('#mpbox details.mp').open = true; });
 
 // ---- collapsed by default, nothing fetched
 await mount(M1);
 ok((await summary()) === 'Photos' && !(await page.locator('#mpbox details.mp').first().evaluate((d) => d.open)), 'the gallery is a collapsed disclosure by default');
 await page.waitForTimeout(300);
 ok(!log.rpc.includes('list_marker_photos') && log.fn.length === 0, 'collapsed: no list request and no image request is made');
-await page.locator('#mpbox summary').first().click();
+await openGallery();
 await page.waitForSelector('#mpbox .mp-body:not([hidden]) .mp-status');
 ok(log.rpc.includes('list_marker_photos') && (await summary()) === 'Photos (0/5)', 'opening loads the list: Photos (0/5)');
 ok(await page.locator('#mpbox .mp-actions button', { hasText: 'Add photo' }).isVisible() && /No photos yet/.test(await page.locator('#mpbox .mp-status').first().textContent()), 'empty state with an Add photo button');
@@ -114,30 +116,30 @@ ok((await summary()) === 'Photos (5/5)' && !(await page.locator('#mpbox .mp-acti
 ok(/5 photos/.test(await page.locator('#mpbox .mp-status').first().textContent()), 'and the status explains why');
 // ---- a member reads, cannot delete the owner's photos
 await page.evaluate(() => { window.__unmount(); window.__who = 'tB'; });
-await mount(M1); await page.locator('#mpbox summary').first().click(); await page.waitForSelector('#mpbox .mp-thumb');
+await mount(M1); await openGallery(); await page.waitForSelector('#mpbox .mp-thumb');
 ok((await grid().count()) === 5 && /by Alex/.test(await grid().first().getAttribute('aria-label')), 'a joined member sees the shared gallery with the uploader named');
 await grid().first().click(); await page.waitForSelector('.mp-viewer');
 ok(await page.locator('.mp-viewer-bar button.danger').isHidden(), 'a member cannot delete someone else\'s photo (no Delete button)');
 await page.keyboard.press('Escape');
 // ---- a stranger signed in but not in the trip
 await page.evaluate(() => { window.__unmount(); window.__who = 'tC'; });
-await mount(M1); await page.locator('#mpbox summary').first().click(); await page.waitForSelector('#mpbox .mp-status.err');
+await mount(M1); await openGallery(); await page.waitForSelector('#mpbox .mp-status.err');
 ok(/not available to you/.test(await page.locator('#mpbox .mp-status').first().textContent()) && (await grid().count()) === 0 && (await page.locator('#mpbox .mp-status').first().getAttribute('role')) === 'alert', 'a stranger gets an alert and no photos');
 // ---- Home gallery: owner only, no XP wording
 await page.evaluate(() => { window.__unmount(); window.__who = 'tA'; });
 await mount({ id: 'home1', type: 'residence', name: 'Home' });
 ok(await page.locator('#mpbox details.mp').getAttribute('data-scope') === 'home', 'a Home marker gets the private scope');
-await page.locator('#mpbox summary').first().click(); await page.waitForSelector('#mpbox .mp-actions');
+await openGallery(); await page.waitForSelector('#mpbox .mp-actions');
 await upload(1000, 1000);
 const homeHelp = await page.locator('#mpbox .mp-help').textContent();
 ok((await summary()) === 'Photos (1/5)' && /Only you can see/.test(homeHelp) && !/\+\d+ XP|check-in/i.test(await page.locator('#mpbox .mp-body').textContent()), 'Home: owner-only wording and no XP or check-in affordance');
 ok(log.fn.filter((x) => x.scope === 'home').length === 1, 'the Home upload used the home scope');
 await page.evaluate(() => { window.__unmount(); window.__who = 'tB'; });
-await mount({ id: 'home1', type: 'residence', name: 'Home' }); await page.locator('#mpbox summary').first().click(); await page.waitForFunction(() => /Photos \(0\/5\)/.test(document.querySelector('#mpbox summary').textContent));
+await mount({ id: 'home1', type: 'residence', name: 'Home' }); await openGallery(); await page.waitForFunction(() => /Photos \(0\/5\)/.test(document.querySelector('#mpbox summary').textContent));
 ok((await grid().count()) === 0, 'another person with the same Home marker id sees nothing');
 // ---- bad files
 await page.evaluate(() => { window.__unmount(); window.__who = 'tA'; });
-await mount({ id: 'home2', type: 'residence', name: 'Home 2' }); await page.locator('#mpbox summary').first().click(); await page.waitForSelector('#mpbox .mp-actions');
+await mount({ id: 'home2', type: 'residence', name: 'Home 2' }); await openGallery(); await page.waitForSelector('#mpbox .mp-actions');
 await page.evaluate(async () => window.__pick(new File([new Uint8Array(300)], 'a.gif', { type: 'image/gif' })));
 await page.waitForSelector('#mpbox .mp-status.err');
 ok(/Only JPEG, PNG and WebP/.test(await page.locator('#mpbox .mp-status').first().textContent()), 'a GIF is refused with a clear message');
@@ -160,7 +162,7 @@ ok(hook2.ok === true, 'recording again is answered as already checked in (perman
 const far = await page.evaluate(async () => window.__mp.hook().record({ id: 'm3', type: 'photo', name: 'M3', tripId: '5a1c0000-0000-4000-8000-000000000001' }, { lat: 31.5, lon: 114.3, accuracy: 10, t: Date.now() }));
 ok(far.ok === false && /too far/.test(far.message), 'a check-in from too far is refused with a clear message');
 await mount(M1 && { id: 'm2', type: 'photo', name: 'M2', tripId: T1, isSub: true });
-await page.locator('#mpbox summary').first().click(); await page.waitForSelector('#mpbox .mp-roster');
+await openGallery(); await page.waitForSelector('#mpbox .mp-roster');
 ok(/Party check-ins \(1\)/.test(await page.locator('#mpbox .mp-sub').textContent()) && /Bea \(you\)/.test(await page.locator('#mpbox .mp-roster').textContent()) && !/30\.5|114\.3/.test(await page.locator('#mpbox').textContent()), 'the roster lists who checked in, with times and no positions');
 
 // ---- a shared check-in has no Clear / Undo; a private one keeps it (checkin-ui.js with the journal's hook)
@@ -191,9 +193,9 @@ await S.q("update public.progression_settings set value = 0 where key = 'marker_
 await page.evaluate(() => { window.__who = 'tA'; window.__mp = window.__fresh(); });
 await mount(M3);
 const listBefore = rpcCount('list_marker_photos');
-await page.locator('#mpbox summary').first().click();
+await openGallery();
 await page.waitForFunction(() => /not available yet/.test(document.querySelector('#mpbox .mp-status')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
-ok(await visibleDisclosure() && (await page.locator('#mpbox summary').first().isVisible()), 'server switch off: the Photos disclosure is still there after it is opened');
+ok(await visibleDisclosure() && (await page.locator('#mpbox .mp-body').isVisible()), 'server switch off: the Photos disclosure is still there after it is opened');
 ok(rpcCount('list_marker_photos') === listBefore && (await page.locator('#mpbox .mp-grid li').count()) === 0, 'server switch off: no photo list is requested');
 ok(await page.locator('#mpbox .mp-actions').isHidden(), 'server switch off: no Add photo button is offered');
 ok((await page.locator('#mpbox .mp-retry').isHidden()) && (await page.locator('#mpbox .mp-status').first().getAttribute('role')) === 'status' && /not available yet/.test(await page.locator('#mpbox .mp-status').first().textContent()), 'server switch off shows "not available yet" as a plain message (not an error) and offers no Retry');
@@ -202,9 +204,9 @@ await S.q("update public.progression_settings set value = 1 where key = 'marker_
 failMsg = 'TypeError: Failed to fetch';
 await page.evaluate(() => { window.__unmount(); window.__mp = window.__fresh(); });
 await mount(M3);
-await page.locator('#mpbox summary').first().click();
+await openGallery();
 await page.waitForSelector('#mpbox .mp-status.err', { timeout: 5000 }).catch(() => {});
-ok(await visibleDisclosure() && (await page.locator('#mpbox summary').first().isVisible()), 'a failed availability check: the Photos disclosure is still there (it used to disappear)');
+ok(await visibleDisclosure() && (await page.locator('#mpbox .mp-body').isVisible()), 'a failed availability check: the Photos disclosure is still there (it used to disappear)');
 ok((await page.locator('#mpbox .mp-status').first().getAttribute('role')) === 'alert' && (await page.locator('#mpbox .mp-retry').isVisible()), 'a failed check shows an alert and a visible Retry control');
 // (c) Retry asks the server again (nothing cached as "off") and loads the gallery once the connection is back
 const checksBefore = rpcCount('marker_photos_feature');
@@ -216,7 +218,7 @@ ok((await page.locator('#mpbox .mp-retry').isHidden()) && (await page.locator('#
 // (c2) the switch goes off while a photo is being uploaded: the server refuses, nothing is saved, the controls go away
 await page.evaluate(() => { window.__unmount(); window.__mp = window.__fresh(); });
 await mount(M3);
-await page.locator('#mpbox summary').first().click();
+await openGallery();
 await page.waitForFunction(() => document.querySelector('#mpbox summary')?.textContent === 'Photos (0/5)', null, { timeout: 5000 }).catch(() => {});
 await S.q("update public.progression_settings set value = 0 where key = 'marker_photos_enabled'");
 const toastsBefore = await page.evaluate(() => window.__toasts.length);
@@ -229,7 +231,7 @@ await S.q("update public.progression_settings set value = 1 where key = 'marker_
 await S.q("update public.progression_settings set value = 0 where key = 'marker_photos_enabled'");
 await page.evaluate(() => { window.__unmount(); window.__mp = window.__fresh(); });
 await mount(M3);
-await page.locator('#mpbox summary').first().click();
+await openGallery();
 await page.waitForFunction(() => /not available yet/.test(document.querySelector('#mpbox .mp-status')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
 ok(await visibleDisclosure(), 'switched off after use: the disclosure stays and says photos are not available');
 await S.q("update public.progression_settings set value = 1 where key = 'marker_photos_enabled'");
@@ -239,7 +241,7 @@ await page.evaluate(() => { window.__unmount(); window.__who = 'tA'; window.__mp
 for (const [w, h] of [[320, 640], [375, 800], [768, 900]]) {
   await page.setViewportSize({ width: w, height: h });
   await page.evaluate(() => { window.__unmount(); window.__who = 'tA'; });
-  await mount(M1); await page.locator('#mpbox summary').first().click(); await page.waitForSelector('#mpbox .mp-thumb');
+  await mount(M1); await openGallery(); await page.waitForSelector('#mpbox .mp-thumb');
   const m = await page.evaluate(() => { const b = document.getElementById('mpbox'); const cells = [...b.querySelectorAll('.mp-grid li')].map((l) => l.getBoundingClientRect().left).filter((v, i, a) => a.indexOf(v) === i).length; const btns = [...b.querySelectorAll('button, summary')].filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect().height); return { overflow: b.scrollWidth > b.clientWidth + 1, cols: cells, minH: Math.min(...btns) }; });
   ok(!m.overflow && m.cols >= 2 && m.minH >= 43, `${w} px: no horizontal overflow, ${m.cols} thumbnail columns, controls >= 44 px (${m.minH.toFixed(0)})`);
   await page.screenshot({ path: OUT + `gallery-${w}.png` });
