@@ -51,7 +51,7 @@ export const wrap180 = (d) => { let r = ((d % 360) + 360) % 360; if (r > 180) r 
 
 // One smoothing step toward the target. Ordinary jitter is eased (time constant tauMs); a change of snapDeg or more on an axis is applied at
 // once, so a real tilt is never hidden behind a lag. Heading takes the short way round.
-export function smoothAttitude(prev, target, dtMs, { tauMs = 90, snapDeg = 20 } = {}) {
+export function smoothAttitude(prev, target, dtMs, { tauMs = 55, snapDeg = 20 } = {}) { // 55 ms: about one reading interval at 18 Hz, so the model neither lags a reading nor steps visibly
   if (!prev || !target) return target || null;
   const a = 1 - Math.exp(-Math.max(0, dtMs) / tauMs);
   const ease = (from, to, delta) => (Math.abs(delta) >= snapDeg ? to : from + delta * a);
