@@ -81,7 +81,16 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Publish to gh-pages (uavcompanion.com)
-        run: npm run deploy:live
+        env:
+          GH_PUBLISH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # gh-pages clones and pushes the repository in its own git processes, which do not inherit the checkout's credentials. The job's token is handed to git
+          # through GIT_CONFIG_* environment variables only: it is never written to a file, a remote URL or the log.
+          auth=$(printf 'x-access-token:%s' "$GH_PUBLISH_TOKEN" | base64 | tr -d '\n')
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          npm run deploy:live
 
       - name: Record what was published
         run: |
