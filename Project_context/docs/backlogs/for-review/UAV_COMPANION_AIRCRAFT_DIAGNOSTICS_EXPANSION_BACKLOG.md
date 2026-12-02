@@ -1,7 +1,7 @@
 # UAV Companion — Aircraft Diagnostics Expansion Backlog
 
-**Status:** For review — design decisions approved; implementation not authorized by this document. **Phase 0 (research gate): COMPLETE 2026-12-02, documentation only, awaiting owner review** (report: [`../../AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md`](../../AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md); owner decisions D-1 to D-7 in its section 10.3). Phases 1 to 5 not started.
-**Status history:** 2026-12-02 backlog written (`d7fef76`). 2026-12-02 Phase 0 report added (commit "docs(aircraft-diag): Phase 0 research report"); verification: Betaflight 4.5.0 to 4.5.5 and 2025.12.5 source read, 27 existing preflight/bench/aircraft/fourway unit suites pass, working tree otherwise unchanged. Residual risks: nothing validated on hardware; blockers B-1 to B-8 in the report.
+**Status:** For review — design decisions approved; implementation not authorized by this document. **Phase 0 (research gate): COMPLETE 2026-12-02, documentation only; owner decisions D-1 to D-7 APPROVED 2026-12-02** (report: [`../../AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md`](../../AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md), decision record in its section 10.3; D-1 approved with a refinement). Phases 1 to 5 not started; Phase 1 needs a separate start instruction. Nothing deployed.
+**Status history:** 2026-12-02 backlog written (`d7fef76`). 2026-12-02 Phase 0 report added (commit "docs(aircraft-diag): Phase 0 research report"); verification: Betaflight 4.5.0 to 4.5.5 and 2025.12.5 source read, 27 existing preflight/bench/aircraft/fourway unit suites pass, working tree otherwise unchanged. Residual risks: nothing validated on hardware; blockers B-1 to B-8 in the report. 2026-12-02 owner decisions D-1 to D-7 recorded (documentation only; no source, test or deployment change); receiver provider-mapping correction and accelerometer-presence check added to Phase 1 scope.
 **Date:** 2026-12-02
 **Scope:** Expand the existing Motor Diagnostics page into a read-only-first Aircraft Diagnostics hub with Flight Sensors, Receiver, Motors & ESCs, and History. Preserve the current motor-test safety boundary.
 **Source of truth:** Latest code and `Project_context/AGENTS.md` take precedence over stale documentation. This backlog is separate from, and does not supersede, the existing authoritative Motor Diagnostics backlog for powered motor control.
@@ -18,6 +18,16 @@
 8. **Altitude:** physically scaled world coordinates (1 scene metre = 1 physical metre after geometry calibration), aircraft-following camera, stationary world-space reference grid, user-settable zero baseline, unclamped vertical range and accompanying raw-value trace. No artificial movement exaggeration; clearly distinguish processed altitude estimate from raw barometer data.
 9. New sensor and receiver diagnostics are **read-only**, observational, and never claim flight readiness, component health, or GPS Rescue reliability. Motor control authorization, firmware allowlist, stop proof, watchdog and recovery are unchanged.
 10. Keep the existing `/motor-diagnostics/` route and existing links/history shortcuts compatible. Do not deploy or send motor commands under this backlog without a separate explicit instruction.
+
+### 0.1 Phase 0 owner decisions (2026-12-02; full record in the report, section 10.3)
+
+- **D-1 (approved with refinement):** keep a general **Reported Altitude Monitor** whenever altitude telemetry exists; allow a **barometer-specific stability test** only when barometric provenance is sufficiently established; label ambiguous sources honestly; distinguish source-switch discontinuities from physical altitude changes. Amends section 5 (Barometer/altitude) and decision 8 above.
+- **D-2:** filtered IMU counts and derived statistics; no calibrated physical units before hardware validation.
+- **D-3:** read-only diagnostic testing must not run while the FC is armed or an active powered motor session exists.
+- **D-4:** close/reopen USB handoff through the existing Motor Bench controller; state machine and safety boundaries preserved.
+- **D-5:** the existing Motor Bench disconnect procedure is required before returning to the hub; Phase 1 verifies Web Serial reconnect across supported browsers.
+- **D-6:** per-aircraft physical dimensions for 3D scale, with an explicitly labelled assumed default.
+- **D-7:** diagnostic history stores only relative GPS displacement; no absolute coordinates or MSL altitude by default.
 
 ## 1. Existing repository integration points (verified 2026-12-02)
 
@@ -64,6 +74,8 @@ Deliver a **firmware × message × measurement capability matrix** with source l
 
 Introduce a small diagnostics navigation shell and a single transport/session coordinator with explicit `disconnected`, `read-only`, `motor-owned`, `recovery`, `closing` lifecycle. Reuse existing transport and `ReadOnlySession`; ensure one active reader/writer and serialized requests. Read-only module polling is subscription-based, bounded, and stopped on exit/background/disconnect. Motor controller takes exclusive ownership via a safe handoff, not through a second unrestricted MSP API. Do not implicitly transition from a sensor pass to motor authorization. Preserve connect/reconnect and New Session behavior fixed in recent releases. Preserve feature flags, URL, dashboard entry and history deep links.
 
+**Added scope (owner, 2026-12-02), each with targeted regression tests:** the existing receiver serial-provider mapping correction in `src/preflight/fc-profile.js` (version-keyed table: 0 None, 15 Spektrum 1024, 16 MAVLink from API 1.47) and the accelerometer-presence check that gates the existing attitude preview. Decision constraints: D-3 (refuse read-only modules while armed or while a powered motor session exists), D-4 (close/reopen through the unchanged controller), D-5 (existing disconnect before returning to the hub; reconnect verified across supported browsers). No allowlist addition in Phase 1.
+
 **Acceptance:** switching read-only modules never produces “port already open”; powered/recovery states cannot be escaped by hub navigation; stop/watchdog priority is unaffected; no new module can encode a motor write; reconnect and failed-release paths are tested.
 
 ## 5. Phase 2 — Flight Sensors
@@ -74,7 +86,7 @@ Introduce a small diagnostics navigation shell and a single transport/session co
 
 **Gyroscope:** stationary observation (20–30 s), gentle rotations and settling; compute rate noise/drift only with validated raw gyro values. Otherwise show processed attitude response and limitations.
 
-**Barometer/altitude:** stationary 60 s trace; optional gentle 0.5–1 m raise/hold/lower exercise and repeatability observation. Report sample availability, median/variation, drift, jumps, settling and return-to-baseline without unsupported “healthy/faulty” thresholds. Show 3D aircraft centered while camera follows altitude, fixed world grid, metre ruler, reference-zero action and unmodified numeric graph. Do not use visualization smoothing for metrics. Zero affects only display, not FC calibration. If altitude is fused, label `Reported altitude estimate`; absent barometer or ambiguous provenance is explicitly shown.
+**Barometer/altitude (amended by D-1, 2026-12-02):** a general **Reported Altitude Monitor** is available whenever altitude telemetry exists; the barometer-specific stability test is offered only when barometric provenance is sufficiently established (rule to be defined in Phase 2 with hardware evidence); ambiguous sources are labelled as such; source-switch discontinuities (for example a GPS fix appearing) are marked and kept apart from physical altitude changes. Stationary 60 s trace; optional gentle 0.5–1 m raise/hold/lower exercise and repeatability observation. Report sample availability, median/variation, drift, jumps, settling and return-to-baseline without unsupported “healthy/faulty” thresholds. Show 3D aircraft centered while camera follows altitude, fixed world grid, metre ruler, reference-zero action and unmodified numeric graph. Do not use visualization smoothing for metrics. Zero affects only display, not FC calibration. If altitude is fused, label `Reported altitude estimate`; absent barometer or ambiguous provenance is explicitly shown.
 
 **GPS:** optional 60–120 s stationary observation, preferably outdoors; show 2D relative-position scatter/trace, fix, satellite count, stale samples, horizontal variation and available altitude. No fix is not automatically a hardware failure; no GPS hardware means unavailable, not failed. No GPS Rescue Ready verdict.
 
