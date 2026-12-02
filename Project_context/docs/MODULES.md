@@ -10,7 +10,8 @@ Navigation index; read the file for exports and details. Paths under `src/` unle
 | `zones.js` (pure), `pointcheck.js` | Zones at a point from PMTiles; verdict wording by region semantics | pmtiles, vector-tile |
 | `holdcheck.js` | 2 s hold, right-click, Enter to check a spot | - |
 | `crosshair.js` | Centre crosshair and coordinates | `prefs.js` |
-| `view.js` | Centre map aware of the panel; popup heights | - |
+| `view.js` | Centre map aware of the panel; popup heights; `pointCheckLayout` (viewport-aware point-check size and anchor) | `pointcheck-weather`, `pointcheck-popup` |
+| `pointweather.js` | Automatic weather for a checked point: one request per rounded place, 30 min in-memory cache, shared in-flight requests, dropped when automatic weather is off | `pointcheck-weather` |
 | `locate.js`, `heading.js` (pure maths), `maprotate.js` | Locate button steps, compass, own map rotation (not `leaflet-rotate`: GPL) | Leaflet |
 | `search.js`, `coordparse.js` (pure), `coords.js` (pure, WGS-84/GCJ-02, `inChina`) | Offline and online search, coordinate/map-link parsing | `config.js` |
 | `maplinks.js` (pure), `maplinks-ui.js` | Google Maps / Amap links and routes; the one outlined icon + text `.map-action` Navigate control (`mapLinkIcons` for marker and point-check windows, `sessionMapActions` for session cards; accessible name "Navigate to X in Google Maps"; Home asks first), `hasPoint` | `coords.js` |
