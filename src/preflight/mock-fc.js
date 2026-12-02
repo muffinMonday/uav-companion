@@ -20,6 +20,11 @@ export function defaultFc() {
     telemetry: [0, 1, 2, 3].map(() => ({ rpm: 0, invalidPct: 0, temp: 0, volt: 0, cur: 0, cons: 0 })),
     silent: [], // message names that get no reply (timeout)
     rejected: [], // message names answered with an MSP error frame
+    unsupported: [], // message names answered with an empty normal '>' frame (MSP_RESULT_CMD_UNKNOWN)
+    imu: { acc: [-8, 4, 2048], gyro: [1, -1, 0], mag: [0, 0, 0] },
+    altitude: { altitudeCm: 0, varioCmS: 0 },
+    gps: { fix: false, numSat: 0, latE7: 0, lonE7: 0, altitudeM: 0, groundSpeedCmS: 0, groundCourseDeciDeg: 0, pdopCenti: 9999 },
+    compGps: { updateToggle: false },
   };
 }
 
@@ -61,6 +66,24 @@ export function payloadFor(name, fc) {
     case 'MSP_ATTITUDE': { const a = fc.attitude || { rollDeci: 0, pitchDeci: 0, headingDeg: 0 }; return [...le16(a.rollDeci & 0xffff), ...le16(a.pitchDeci & 0xffff), ...le16(a.headingDeg)]; }
     case 'MSP_BOARD_ALIGNMENT_CONFIG': { const b = fc.boardAlignment || { rollDeg: 0, pitchDeg: 0, yawDeg: 0 }; return [...le16(b.rollDeg & 0xffff), ...le16(b.pitchDeg & 0xffff), ...le16(b.yawDeg & 0xffff)]; }
     case 'MSP_MIXER_CONFIG': return [fc.mixerMode ?? 3, fc.yawMotorsReversed ? 1 : 0];
+    // Phase 2 Flight Sensors reads (synthetic values; HARDWARE-UNVERIFIED)
+    case 'MSP_RAW_IMU': {
+      const m = fc.imu || { acc: [0, 0, 2048], gyro: [0, 0, 0], mag: [0, 0, 0] };
+      return [...m.acc, ...m.gyro, ...(m.mag || [0, 0, 0])].flatMap((v) => le16(v & 0xffff));
+    }
+    case 'MSP_ALTITUDE': {
+      const a = fc.altitude || { altitudeCm: 0, varioCmS: 0 };
+      return [...le32(a.altitudeCm | 0), ...le16(a.varioCmS & 0xffff)];
+    }
+    case 'MSP_RAW_GPS': {
+      const g = fc.gps || { fix: false, numSat: 0, latE7: 0, lonE7: 0, altitudeM: 0, groundSpeedCmS: 0, groundCourseDeciDeg: 0, pdopCenti: 9999 };
+      const base = [g.fix ? 1 : 0, g.numSat & 0xff, ...le32(g.latE7 | 0), ...le32(g.lonE7 | 0), ...le16(g.altitudeM & 0xffff), ...le16(g.groundSpeedCmS & 0xffff), ...le16(g.groundCourseDeciDeg & 0xffff)];
+      return g.pdopCenti === null ? base : [...base, ...le16(g.pdopCenti & 0xffff)];
+    }
+    case 'MSP_COMP_GPS': {
+      const c = fc.compGps || { updateToggle: false };
+      return [0, 0, 0, 0, c.updateToggle ? 1 : 0];
+    }
     case 'MSP_STATUS_EX': {
       const i = fc.boxIds.indexOf(0);
       const flags = fc.armed && i >= 0 ? (1 << i) >>> 0 : 0;
@@ -79,6 +102,7 @@ export function mockFcTransport(fcIn = {}, opts = {}) {
     const name = idToName[id];
     if (!name || fc.silent.includes(name)) return null;
     if (fc.rejected.includes(name)) return 'error';
+    if (fc.unsupported && fc.unsupported.includes(name)) return encodeResponseV1(id, []);
     const p = payloadFor(name, fc);
     return p ? encodeResponseV1(id, p) : null;
   }, opts);

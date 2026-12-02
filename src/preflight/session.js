@@ -1,6 +1,6 @@
 // Motor diagnostics: read-only FC session (Phase 1). Sequential allowlisted reads with timeout and one retry.
 // No write exists in this module. collectSnapshot() is the only data the inventory and readiness code consume.
-import { ALLOWED_REQUESTS, MspParser, MspError, NAME_BY_ID, decode, encodeRequest } from './msp-codec.js';
+import { ALLOWED_REQUESTS, ALLOW_EMPTY_RESPONSE, MspParser, MspError, NAME_BY_ID, decode, encodeRequest } from './msp-codec.js';
 import { TIMINGS } from './constants.js';
 
 // Order matters only for readability. Identity first: if it fails the snapshot is marked unidentified.
@@ -62,12 +62,13 @@ export class ReadOnlySession {
         try {
           const f = await this._once(id);
           if (f.flagError) throw new MspError('fc-rejected', `${name} was rejected by the FC`);
+          if (f.payload.length === 0 && !ALLOW_EMPTY_RESPONSE.has(name)) throw new MspError('unsupported-by-build', `${name} is not supported by this firmware build (empty reply)`);
           const v = decode(name, f.payload, this.ctx);
           if (name === 'MSP_API_VERSION') this.ctx = { apiMajor: v.major, apiMinor: v.minor };
           return v;
         } catch (e) {
           last = e;
-          if (e.code === 'fc-rejected' || e.code === 'short-payload' || e.code === 'transport-closed' || e.code === 'write-blocked' || e.code === 'not-allowlisted') break; // retrying cannot help
+          if (e.code === 'fc-rejected' || e.code === 'unsupported-by-build' || e.code === 'short-payload' || e.code === 'transport-closed' || e.code === 'write-blocked' || e.code === 'not-allowlisted') break; // retrying cannot help
         }
       }
       throw last;

@@ -15,7 +15,11 @@ export const ALLOWED_REQUESTS = Object.freeze({
   // Read-only additions for the aircraft preview in the motor diagnostics workspace: board alignment, mixer mode and yaw direction, live attitude.
   // Ids and layouts verified against Betaflight 4.5.0, 4.5.5 and 2025.12.5 (docs/MOTOR_DIAGNOSTICS_MSP_COMPARISON.md section 9).
   MSP_BOARD_ALIGNMENT_CONFIG: 38, MSP_MIXER_CONFIG: 42, MSP_ATTITUDE: 108,
+  // Read-only additions for Aircraft Diagnostics Phase 2 (Flight Sensors): filtered IMU counts, processed altitude estimate, GPS fix/position/toggle.
+  // Ids and payload layouts verified against Betaflight 4.5.0 to 4.5.5 (API 1.46) and 2025.12.5 (API 1.47) in docs/AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md.
+  MSP_RAW_IMU: 102, MSP_RAW_GPS: 106, MSP_COMP_GPS: 107, MSP_ALTITUDE: 109,
 });
+export const ALLOW_EMPTY_RESPONSE = Object.freeze(new Set(['MSP_BOXIDS']));
 const ALLOWED_IDS = new Set(Object.values(ALLOWED_REQUESTS));
 export const NAME_BY_ID = Object.freeze(Object.fromEntries(Object.entries(ALLOWED_REQUESTS).map(([k, v]) => [v, k])));
 
@@ -116,6 +120,7 @@ const need = (p, n, name) => { if (p.length < n) throw new MspError('short-paylo
 const u16 = (p, o) => p[o] | (p[o + 1] << 8);
 const i16 = (p, o) => { const v = u16(p, o); return v & 0x8000 ? v - 0x10000 : v; };
 const u32 = (p, o) => (p[o] | (p[o + 1] << 8) | (p[o + 2] << 16) | (p[o + 3] << 24)) >>> 0;
+const i32 = (p, o) => (p[o] | (p[o + 1] << 8) | (p[o + 2] << 16) | (p[o + 3] << 24));
 
 export const DECODERS = Object.freeze({
   MSP_API_VERSION(p) { need(p, 3, 'API_VERSION'); return { protocol: p[0], major: p[1], minor: p[2], text: `${p[1]}.${p[2]}` }; },
@@ -203,6 +208,42 @@ export const DECODERS = Object.freeze({
   MSP_BOARD_ALIGNMENT_CONFIG(p) { need(p, 6, 'BOARD_ALIGNMENT_CONFIG'); return { rollDeg: i16(p, 0), pitchDeg: i16(p, 2), yawDeg: i16(p, 4) }; },
   // mixer mode (3 = quad X) and the "motor direction is reversed" (props out) flag. Only meaningful for Betaflight (the caller checks the variant).
   MSP_MIXER_CONFIG(p) { need(p, 2, 'MIXER_CONFIG'); return { mixerMode: p[0], yawMotorsReversed: p[1] === 1 }; },
+  // Phase 2 Flight Sensors (verified in Betaflight 4.5.0..4.5.5 and 2025.12.5, AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md section 3):
+  // MSP_RAW_IMU (102): 18 bytes, 9 x signed int16 counts. NOT raw ADC: acc is aligned, trim-corrected and low-passed; gyro is fully filtered.
+  // Driver scale is unexposed by MSP, so no physical unit conversion (g or deg/s) is performed here.
+  MSP_RAW_IMU(p) {
+    need(p, 18, 'RAW_IMU');
+    return {
+      acc: [i16(p, 0), i16(p, 2), i16(p, 4)],
+      gyro: [i16(p, 6), i16(p, 8), i16(p, 10)],
+      mag: [i16(p, 12), i16(p, 14), i16(p, 16)],
+    };
+  },
+  // MSP_ALTITUDE (109): 6 bytes. Processed altitude estimate in cm (signed int32) and vario in cm/s (signed int16).
+  // Source depends on arming and GPS fix (GPS MSL vs relative barometer); provenance must be classified separately.
+  MSP_ALTITUDE(p) { need(p, 6, 'ALTITUDE'); return { altitudeCm: i32(p, 0), varioCmS: i16(p, 4) }; },
+  // MSP_RAW_GPS (106): 16 bytes (no pDOP) or 18 bytes (with pDOP, decided by length rather than API number).
+  // Coordinates are unusable without fix = 1 (firmware may keep stale or invalid coordinates). Altitude is u16 whole metres MSL clipped to 0..65535.
+  MSP_RAW_GPS(p) {
+    need(p, 16, 'RAW_GPS');
+    const fix = p[0] === 1;
+    const altitudeM = u16(p, 10);
+    return {
+      fix,
+      fixRaw: p[0],
+      positionValid: fix,
+      numSat: p[1],
+      latE7: i32(p, 2),
+      lonE7: i32(p, 6),
+      altitudeM,
+      altitudeClipped: altitudeM === 0,
+      groundSpeedCmS: u16(p, 12),
+      groundCourseDeciDeg: u16(p, 14),
+      pdopCenti: p.length >= 18 ? u16(p, 16) : null,
+    };
+  },
+  // MSP_COMP_GPS (107): 5 bytes. Only the nav-update toggle bit (byte 4 bit 0) is read for freshness; home distance and direction are deliberately discarded.
+  MSP_COMP_GPS(p) { need(p, 5, 'COMP_GPS'); return { updateToggle: (p[4] & 1) === 1 }; },
 });
 
 export const SD_STATE = Object.freeze({ 0: 'not present', 1: 'fatal', 2: 'card init', 3: 'filesystem init', 4: 'ready' });
