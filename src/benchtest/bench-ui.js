@@ -4,7 +4,7 @@
 // `user: false` (the lab) adds the developer-only extras (raw state, trace, fault injection, stop-validation procedures) to the
 // same screens; it does not define any screen of its own.
 // Wording rule: never "safe to fly", airworthy, certified, fault free, or a guaranteed result, and never a motor-health verdict.
-import { renderReadiness, viewState } from '../preflight/readiness-ui.js';
+import { renderProgressive, renderReadiness, viewState } from '../preflight/readiness-ui.js';
 import { BATTERY_INSTRUCTION, BENCH_PROVISIONAL, BENCH_TIMINGS, CHECKLIST_ITEMS, EXPECTED_POSITIONS, MOTOR, POSITION_NONE, UNLOCK_PHRASE } from './constants.js';
 import { STATE } from './state-machine.js';
 import { drawResult } from './result-ui.js';
@@ -387,8 +387,19 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     below.push(act);
 
     const trouble = [el('p', 'hint', 'Read the flight controller again after fixing something in the Betaflight App, or after reconnecting the USB cable.'), button('Read again', () => controller.reread(), { id: 'btn-reread' })];
-    renderReadiness(holder, {
-      state: viewState({ connected: !!v.snapshot, reading: false, error: null, report }), report, attestations: v.attestations, message: '',
+    const state = viewState({ connected: !!v.snapshot, reading: false, error: null, report });
+    if (user) {
+      // the user workspace: ONE progressive card (checks and confirmations, then the unlock on real hardware, then continue). Every rule still comes from the
+      // controller: canProceed from the machine, the unlock through controller.unlock with the same phrase and acknowledgement.
+      renderProgressive(holder, {
+        state, report, attestations: v.attestations, message: '', extraChecks, onAttest: (p) => controller.setAttestation(p), troubleshooting: trouble,
+        mode: c.mode, unlocked: c.unlocked, phrase: UNLOCK_PHRASE, form, onUnlock: (phrase, ack) => controller.unlock(phrase, ack),
+        canProceed: c.canProceed, onProceed: () => controller.proceed(), identity: aircraft,
+        hint: 'Zero-output initialization happens first: the app sends external 1000 to all motors and reads it back, with USB power only. No motor can start until the safety checklist, the battery step and the zero check are done.',
+        secondary: [button('Disconnect', () => controller.disconnect(), { id: 'btn-disconnect' })],
+      });
+    } else renderReadiness(holder, {
+      state, report, attestations: v.attestations, message: '',
       onAttest: (p) => controller.setAttestation(p), extraChecks, below, troubleshooting: trouble,
     });
     if (!document.getElementById('btn-reread')) { // when nothing is left to troubleshoot the section is hidden; the lab and tests still need a way to read again

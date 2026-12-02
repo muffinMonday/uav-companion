@@ -113,7 +113,7 @@ try {
     ok((await p.locator('[data-gate="bb-mode"], [data-gate="blackbox"], [data-gate="storage"], select[data-attest="blackboxMode"]').count()) === 0 && !/blackbox/i.test(await text(p, '#bt-readiness')), 'no Blackbox readiness gate or mode control');
     ok((await p.locator('#bt-identity').count()) === 1 && /BTFL/.test(await text(p, '#bt-identity')), 'the detected aircraft is shown to confirm');
     ok((await p.locator('#btn-stopval, #btn-powered-stopval').count()) === 0, 'the owner-only stop-validation procedures are not offered');
-    ok(/Safety and readiness/i.test(await p.locator('#bt-sec-summary .eyebrow').textContent()) && /^Step 2 of 9/.test(await text(p, '#bt-step')), 'readiness is labelled as a safety check and the step is in plain language');
+    ok(/Safety and readiness/i.test(await p.locator('#bt-sec-flow .eyebrow').textContent()) && /^Step 2 of 9/.test(await text(p, '#bt-step')), 'readiness is labelled as a safety check and the step is in plain language');
     ok(await noHScroll(p), 'readiness has no horizontal scroll at 412 px');
     await p.check('[data-attest="armSwitchOff"]'); await p.check('[data-attest="throttleMin"]'); await p.check('[data-attest="batteryDisconnected"]');
     await p.waitForFunction(() => !document.querySelector('#btn-proceed').disabled);
