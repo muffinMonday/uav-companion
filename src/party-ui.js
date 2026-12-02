@@ -10,6 +10,7 @@ import { profileBits } from './profile-ui.js';
 import { profileTrigger, setProgressionSource } from './profile-popover.js';
 import { getProgression } from './progression-api.js';
 import { createLive, FRIENDS } from './live.js';
+import { settingHelp } from './setting-help.js';
 import { createLiveLayer } from './livemap.js';
 import { createAutoShare } from './autoshare.js';
 import { createSocial } from './social.js';
@@ -194,26 +195,10 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
 
   /** Which setting's help is open in a trip's Party Members section ('live', 'map' or none): kept here so toggling a switch (which redraws the section) does not close it. */
   const openHelp = new Map();
-  function settingRow(tripId, id, label, text) {
-    const row = el('div', 'switch party-setting');
-    const name = el('label', 'party-setting-name', label); name.htmlFor = id === 'live' ? 'party-live' : 'party-map';
-    const q = el('button', 'help-btn', '?'); q.type = 'button';
-    const noteId = `party-help-${id}-${tripId}`;
-    q.setAttribute('aria-label', `About “${label}”`); q.setAttribute('aria-controls', noteId);
-    const note = el('p', 'hint party-help', text); note.id = noteId;
-    const paint = () => { const on = openHelp.get(tripId) === id; note.hidden = !on; q.setAttribute('aria-expanded', String(on)); };
-    q.addEventListener('click', () => {
-      const on = openHelp.get(tripId) === id;
-      if (on) openHelp.delete(tripId); else openHelp.set(tripId, id);
-      for (const o of row.parentElement?.querySelectorAll('.party-help-owner') ?? []) o.dispatchEvent(new CustomEvent('repaint'));
-      paint();
-    });
-    q.classList.add('party-help-owner'); q.addEventListener('repaint', paint);
-    row.append(el('span', 'party-setting-label'));
-    row.firstChild.append(name, q);
-    paint();
-    return { row, note };
-  }
+  const settingRow = (tripId, id, label, text) => settingHelp({
+    group: { get: () => openHelp.get(tripId) ?? null, set: (v) => { if (v) openHelp.set(tripId, v); else openHelp.delete(tripId); } },
+    id, label, text, inputId: id === 'live' ? 'party-live' : 'party-map', noteId: `party-help-${id}-${tripId}`,
+  });
 
   function section(t) {
     const box = el('details', 'trip-party'); box.dataset.trip = t.id;

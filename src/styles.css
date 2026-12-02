@@ -1816,7 +1816,7 @@ body[data-mh=bottom] .leaflet-bottom{margin-bottom:calc(var(--mh-off) + max(var(
 .area-pop .area-h{margin:14px 0 6px;font-size:var(--fs-small);text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .area-pop .area-desc{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .area-pop .area-status{margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--community);background:var(--community-soft);font-size:var(--fs-small)}
-.area-pop .area-actions{margin:10px 0 0}.area-pop .area-secondary .btn{min-height:40px}.area-pop .area-confirm{flex:1 1 100%;font-size:var(--fs-small)}
+.area-pop .area-actions,.area-pop .area-actions-compact{margin:10px 0 0}.area-pop .area-actions{flex-wrap:wrap}.area-pop .area-actions .pop-primary,.area-pop .area-actions .area-secondary{flex:1 1 100%}.area-pop .area-actions .area-secondary{flex-wrap:wrap}.area-pop .area-actions-compact .pop-actions{margin:0}.area-pop .area-actions-compact .area-secondary{flex-wrap:wrap;margin-top:8px}.area-pop .area-wx .wxc{min-width:0}.area-pop .area-actions-compact .pop-overflow .tool-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.area-pop .area-secondary .btn{min-height:40px}.area-pop .area-confirm{flex:1 1 100%;font-size:var(--fs-small)}
 .area-spots-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .area-spot-item{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:6px 10px;text-align:left;font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);cursor:pointer}
 .area-spot-item:focus-visible{outline:2px solid var(--focus);outline-offset:2px}

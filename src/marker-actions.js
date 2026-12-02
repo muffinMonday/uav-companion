@@ -90,8 +90,8 @@ export function wireDisclosure({ root, more, menu, itemEls, onOpen }) {
  * button or, when there is not room below inside the scrolling body or the screen, above it (`data-dir`), and is kept inside the visible area with its own scroll.
  * Delete keeps its confirmation: the first press only arms it.
  */
-export function panelActions({ navigate, layout }) {
-  const root = el('div', 'pop-actions'); root.setAttribute('role', 'group'); root.setAttribute('aria-label', 'Marker actions');
+export function panelActions({ navigate, layout, noun = 'marker' }) {
+  const root = el('div', 'pop-actions'); root.setAttribute('role', 'group'); root.setAttribute('aria-label', `${noun[0].toUpperCase()}${noun.slice(1)} actions`);
   const primary = el('div', 'pop-primary'); if (navigate) primary.append(navigate);
   const row = el('div', 'pop-secondary');
   for (const a of layout.secondary) row.append(toolButton({ ...a, cls: ['tool-text', a.cls].filter(Boolean).join(' ') }));
@@ -102,7 +102,7 @@ export function panelActions({ navigate, layout }) {
   const more = toolButton({ icon: 'chevdown', label: 'More', cls: 'tool-text pop-more', onClick: () => {} });
   more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-controls', id);
   more.title = 'More actions';
-  const menu = el('div', 'pop-overflow'); menu.id = id; menu.hidden = true; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'More marker actions');
+  const menu = el('div', 'pop-overflow'); menu.id = id; menu.hidden = true; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', `More ${noun} actions`);
   /** Below the button when the menu fits there; otherwise on the side with more room, and no taller than that room (it scrolls). The room is the scrolling body's visible part, within the screen. */
   const place = () => {
     const sc = root.closest('.mh-body, .leaflet-popup-content') ?? document.documentElement;
@@ -124,7 +124,7 @@ export function panelActions({ navigate, layout }) {
   const wiring = wireDisclosure({ root, more, menu, itemEls: () => [...menu.querySelectorAll('[role=menuitem]')], onOpen: place });
   for (const a of layout.overflow) {
     const b = toolButton({ ...a, cls: ['tool-text', a.cls].filter(Boolean).join(' '), onClick: (e) => { wiring.close(false); a.onClick(e); } }); // only the confirmed press gets here
-    b.setAttribute('role', 'menuitem'); b.tabIndex = -1;
+    b.setAttribute('role', 'menuitem'); b.tabIndex = -1; if (a.act) b.dataset.act = a.act;
     menu.append(b);
   }
   row.append(more);

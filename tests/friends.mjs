@@ -227,6 +227,44 @@ await bea.p.check('#fr-online'); await bea.p.waitForTimeout(700); await wakeBoth
 await refreshFriends(p);
 ok(await p.locator('#fr-friends .presence.on').count() === 1, 'switched back on, she shows as online again');
 
+// ---------- contextual help on the settings (the shared "?" pattern, same as Party Members)
+{
+  const pg = bea.p, P = '#pane-friends';
+  const rows = pg.locator(`${P} .party-setting`), notes = pg.locator(`${P} .party-help`), qs = pg.locator(`${P} .party-setting .help-btn`);
+  const n = await rows.count();
+  ok(n >= 2 && await notes.count() === n && await qs.count() === n, `every setting row has a ? button and a description (${n} rows)`);
+  ok(await pg.evaluate((sel) => [...document.querySelectorAll(sel)].every((x) => x.hidden), `${P} .party-help`), 'all descriptions are folded by default');
+  const meta = await pg.evaluate((sel) => [...document.querySelectorAll(sel)].map((q) => ({ exp: q.getAttribute('aria-expanded'), lab: q.getAttribute('aria-label'), ctl: q.getAttribute('aria-controls'), tgt: !!document.getElementById(q.getAttribute('aria-controls')) })), `${P} .party-setting .help-btn`);
+  ok(meta.every((m) => m.exp === 'false' && /^About “.+”$/.test(m.lab) && m.tgt), 'each ? button is collapsed, named after its setting and points at its description');
+  ok(await pg.evaluate((sel) => [...document.querySelectorAll(sel)].every((r) => !r.querySelector('.help-btn').closest('label') && r.querySelector('label').htmlFor === r.querySelector('input').id), `${P} .party-setting`), 'the ? button sits beside the label (not inside it) and the label still targets its switch');
+  const req = pg.locator(`${P} .party-setting:has(#fr-accepts)`), onl = pg.locator(`${P} .party-setting:has(#fr-online)`);
+  await req.locator('.help-btn').click();
+  ok(await pg.locator('#fr-help-accepts').isVisible() && /^Off: your code stops working for new requests/.test(await pg.locator('#fr-help-accepts').textContent()), 'pressing ? opens the full original description inline');
+  ok(await req.locator('.help-btn').getAttribute('aria-expanded') === 'true' && await pg.locator('#fr-accepts').isChecked(), 'aria-expanded is true and the switch was not touched');
+  await onl.locator('.help-btn').click();
+  ok(await pg.locator('#fr-help-accepts').isHidden() && await pg.locator('#fr-help-online').isVisible(), 'opening another description closes the first (one at a time)');
+  await pg.locator('#fr-online').uncheck(); await pg.waitForTimeout(700);
+  ok(await pg.locator('#fr-help-online').isVisible() && await pg.locator('#fr-online').isChecked() === false, 'toggling a switch redraws the pane but leaves its description open, and the switch changed');
+  await pg.locator('#fr-online').check(); await pg.waitForTimeout(700);
+  await pg.locator(`${P} label[for=fr-online]`).click(); await pg.waitForTimeout(700);
+  ok(await pg.locator('#fr-online').isChecked() === false && await pg.locator('#fr-help-online').isVisible(), 'pressing the label toggles the switch and does not touch the description');
+  await pg.locator('#fr-online').check(); await pg.waitForTimeout(700);
+  await pg.locator(`${P} .party-setting:has(#fr-online) .help-btn`).click();
+  ok(await pg.locator('#fr-help-online').isHidden() && await pg.locator('#fr-online').isChecked(), 'pressing ? again collapses it, with the switch unchanged');
+  await pg.locator(`${P} .party-setting:has(#fr-online) .help-btn`).focus(); await pg.keyboard.press('Enter');
+  ok(await pg.locator('#fr-help-online').isVisible(), 'the ? button works from the keyboard (Enter)');
+  await pg.keyboard.press('Space');
+  ok(await pg.locator('#fr-help-online').isHidden(), 'and Space collapses it');
+  await onl.locator('.help-btn').click();
+  for (const w of [320, 375, 768, 1280]) {
+    await pg.setViewportSize({ width: w, height: 800 }); await pg.waitForTimeout(200);
+    const o = await pg.evaluate(() => { const r = document.querySelector('#fr-help-online').getBoundingClientRect(); return { x: document.documentElement.scrollWidth > innerWidth, r: r.right, w: innerWidth }; });
+    ok(!o.x && o.r <= o.w, `${w} px: the open description stays inside the screen with no horizontal scroll`);
+  }
+  await pg.setViewportSize(vp0);
+  await onl.locator('.help-btn').click();
+}
+
 // ---------- blocking
 await bea.p.click('#fr-friends >> text=Block'); await bea.p.waitForTimeout(700);
 ok(/Alex/.test(await bea.p.textContent('#fr-blocked')) && /No friends yet/.test(await bea.p.textContent('#fr-friends')), 'blocking removes the friend and lists them under Blocked');

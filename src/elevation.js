@@ -28,10 +28,10 @@ export function lookupElevation(lat, lon) {
 }
 
 /** Elevation for saved markers, cached per marker (it only changes if the marker moves). */
-export function createMarkerElevation({ getItems, onChange }) {
+export function createMarkerElevation({ getItems, onChange, storageKey = KEY }) {
   let cache = {};
   try {
-    const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+    const d = JSON.parse(localStorage.getItem(storageKey) || 'null');
     if (d && typeof d.items === 'object' && d.items) {
       for (const [id, e] of Object.entries(d.items)) if (e && Number.isFinite(e.lat) && Number.isFinite(e.lon) && Number.isFinite(e.m)) cache[id] = { m: e.m, lat: e.lat, lon: e.lon };
     }
@@ -39,7 +39,7 @@ export function createMarkerElevation({ getItems, onChange }) {
   const loading = new Set(), failed = new Set();
 
   const isOn = () => getPrivacy().fetchAltitude;
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, items: cache })); } catch { /* cache lives for this page only */ } };
+  const save = () => { try { localStorage.setItem(storageKey, JSON.stringify({ v: 1, items: cache })); } catch { /* cache lives for this page only */ } };
   const emit = () => onChange?.();
   const here = (id) => { const it = getItems().find((i) => i.id === id); return it && cache[id] && r4(cache[id].lat) === r4(it.lat) && r4(cache[id].lon) === r4(it.lon); };
 

@@ -75,6 +75,7 @@ Navigation index; read the file for exports and details. Paths under `src/` unle
 | `presence.js` | 30 s heartbeat | `initPresence` |
 | `sharedtrip/api.js`, `core.js` (pure merge), `engine.js` | Shared-trip RPCs, three-way merge, polling | `createTripsApi`, `createSharedTrips` |
 | `party-ui.js` | Party Members, invitations, live-location switch | handle, store |
+| `setting-help.js` | One setting row with its description behind a "?" button (one open per group); used by Party Members and the Friends settings | `settingHelp` |
 | `live.js` (pure rules), `livemap.js` | Sending positions (trips and the `FRIENDS` scope); pins on the map (friends drawn as rounded squares) | `createLive`, `createLiveLayer` |
 | `autoshare.js` (pure) | Decides when to start and stop sharing by itself (consent, who is online, by-hand stops); wired in `party-ui.js` | `createAutoShare` |
 

@@ -92,8 +92,8 @@ const PATHS = {
 export function toolButton({ icon, label, onClick, danger = false, cls = '' }) {
   const b = el('button', ['btn tool', danger && 'danger', cls].filter(Boolean).join(' '));
   b.type = 'button'; b.title = label;
-  const paths = [].concat(PATHS[icon]).map((d, i, all) => `<path d="${d}"${all.length > 2 && i === all.length - 1 ? ' class="slash"' : ''}/>`).join('');
-  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+  const paths = (PATHS[icon] ? [].concat(PATHS[icon]) : []).map((d, i, all) => `<path d="${d}"${all.length > 2 && i === all.length - 1 ? ' class="slash"' : ''}/>`).join('');
+  if (paths) b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`; // an action with no icon is its label only
   const text = el('span', 'tool-label', label);
   b.append(text);
   let armed = null;

@@ -4,7 +4,11 @@
 //     private draft, a pending/rejected/withdrawn submission and an approved public area comes from an adapter (adapter-private.js, adapter-public.js) as data + actions.
 //   - A community area is never a Saved Place, trip or POI: it has its own key ("area:<id>") and nothing here touches the marker store.
 //   - Weather reuses markerweather.js (own cache key, only the OPEN area is requested) and weather.js; with automatic weather off the existing "Show weather here" is used.
-import { el, tile, statsGrid, rainBlock } from '../cards.js';
+import { el, tile } from '../cards.js';
+import { weatherBlock, forgetWeatherPage } from '../weather-carousel.js';
+import { createMarkerElevation } from '../elevation.js';
+import { getPrivacy } from '../privacy.js';
+import { panelActions } from '../marker-actions.js';
 import { mapLinkIcons } from '../maplinks-ui.js';
 import { createMarkerWeather, formatWhen, rainOutlook, INTERVAL_MS } from '../markerweather.js';
 import { getWindLimit } from '../weather.js';
@@ -19,6 +23,8 @@ import { publicView } from './adapter-public.js';
 import { pickArea } from './geo.js';
 
 const WX_KEY = 'uavzones.v1.wxcache.areas'; // apart from the markers' own forecast cache
+const ELEV_KEY = 'uavzones.v1.elevcache.areas'; // and from the markers' own elevation cache
+const COMPACT = '(max-width: 899px)'; // phone, foldable and tablet: the host is a sheet or a narrow dock, so Navigate sits beside one More menu
 const fmtDate = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); };
 const f1 = (v, dp = 1) => (v === null || v === undefined ? '–' : v.toFixed(dp));
 /** The forecast key of a place: the area's id plus its centre, so a change of shape (a new centre) is a new place and is fetched again. */
@@ -33,6 +39,10 @@ export function createAreaDetails({ map, store, layer, submit, ops, isBusy = () 
   let publicView_ = null; // the open public view (a fixture today), kept so "View flying area" can come back to it
   const wxItems = () => (current ? [{ id: weatherId(current.view), lat: current.view.centre[1], lon: current.view.centre[0] }] : []);
   const mw = createMarkerWeather({ getItems: wxItems, onChange: () => current?.renderWeather?.(), storageKey: WX_KEY });
+  // Ground elevation at the area's centre: the markers' elevation service (same provider, same opt-in, same cache rules), with its own cache key like the forecast.
+  const elev = createMarkerElevation({ getItems: wxItems, onChange: () => current?.renderWeather?.(), storageKey: ELEV_KEY });
+  const compactMq = typeof matchMedia === 'function' ? matchMedia(COMPACT) : null;
+  compactMq?.addEventListener?.('change', () => current?.render?.());
 
   const viewOf = (key) => {
     if (publicView_?.key === key) return publicView_;
@@ -45,32 +55,50 @@ export function createAreaDetails({ map, store, layer, submit, ops, isBusy = () 
     const root = el('div', 'pop poi-pop area-pop');
     let confirming = null;
     const weatherBox = el('div', 'area-wx');
+    forgetWeatherPage(key); // a panel opened for an area starts on the Conditions page
     onPopupSwipe(root, { close: () => hostApi.closeSelf(), enabled: () => !confirming, vertical: false, borders: () => false });
 
     function renderWeather() {
       const view = current?.view;
       weatherBox.replaceChildren();
       if (!view) return;
-      const [lng, lat] = view.centre;
-      if (!mw.enabled()) { weatherBox.append(weatherButton(() => { hostApi.close(); showWeather(lat, lng, view.area.name); })); return; }
-      const s = mw.get(weatherId(view)), e = s.entry;
+      const [lng, lat] = view.centre, id = weatherId(view);
+      const wxOn = mw.enabled(), elOn = getPrivacy().fetchAltitude;
+      if (!elOn) elev.prune([]); // switching ground elevation off forgets what was fetched
+      if (!wxOn && !elOn) { weatherBox.append(weatherButton(() => { hostApi.close(); showWeather(lat, lng, view.area.name); })); return; }
       const tiles = [], notes = [];
-      if (!e) {
-        const v = s.loading ? '…' : '–';
-        tiles.push(tile('temp', 'Avg temp', v), tile('wind', 'Avg wind', v), tile('gust', 'Peak gust', v));
-        if (!s.loading) notes.push('Weather unavailable right now.');
-      } else {
-        const limit = getWindLimit(), over = limit !== null && e.gust !== null && e.gust > limit;
-        tiles.push(tile('temp', 'Avg temp', `${f1(e.temp)} °C`), tile('wind', 'Avg wind', `${f1(e.wind)} m/s`), tile('gust', 'Peak gust', `${f1(e.gust)} m/s`, over ? 'over' : ''));
-        if (e.temp !== null && e.temp <= 5) notes.push('Cold: batteries lose capacity and flight time');
-        notes.push(`${s.outdated ? 'Outdated. ' : ''}Next ${e.n} h · updated ${formatWhen(e.t)}${s.failed ? ' (latest refresh failed)' : ''} · forecast for the centre of the area, ${e.start} local time there`);
+      if (elOn) {
+        const g = elev.get(id);
+        tiles.push(tile('elev', 'Elevation', g.value !== null ? `${Math.round(g.value)} m` : g.loading ? '…' : '–'));
+        notes.push(g.value !== null ? 'Ground elevation from a terrain model, approximate.' : g.failed ? 'Elevation unavailable right now.' : '');
       }
-      weatherBox.append(statsGrid(tiles));
-      const outlook = rainOutlook(e); if (outlook) weatherBox.append(rainBlock(outlook));
+      const s = wxOn ? mw.get(id) : null, e = s?.entry;
+      if (wxOn) {
+        if (!e) {
+          const v = s.loading ? '…' : '–';
+          tiles.push(tile('temp', 'Avg temp', v), tile('wind', 'Avg wind', v), tile('gust', 'Peak gust', v));
+          if (!s.loading) notes.push('Weather unavailable right now.');
+        } else {
+          const limit = getWindLimit(), over = limit !== null && e.gust !== null && e.gust > limit;
+          tiles.push(tile('temp', 'Avg temp', `${f1(e.temp)} °C`), tile('wind', 'Avg wind', `${f1(e.wind)} m/s`), tile('gust', 'Peak gust', `${f1(e.gust)} m/s`, over ? 'over' : ''));
+          if (e.temp !== null && e.temp <= 5) notes.push('Cold: batteries lose capacity and flight time');
+          notes.push(`${s.outdated ? 'Outdated. ' : ''}Next ${e.n} h · updated ${formatWhen(e.t)}${s.failed ? ' (latest refresh failed)' : ''} · forecast for the centre of the area, ${e.start} local time there`);
+        }
+      }
+      // the shared two-page carousel (conditions, rain forecast): the same component and the same tiles as the marker and point-check windows
+      weatherBox.append(weatherBlock({
+        key: key, tiles, withRain: wxOn, outlook: wxOn ? rainOutlook(e) : null,
+        rainNote: s?.loading ? 'Rain forecast loading…' : e ? 'No rain forecast for this place.' : 'Rain forecast unavailable right now.',
+      }));
       for (const n of notes.filter(Boolean)) weatherBox.append(el('small', 'stats-note', n));
-      if (!e && !s.loading) { const r = el('button', 'btn', 'Try again'); r.type = 'button'; r.dataset.act = 'weather-retry'; r.addEventListener('click', () => mw.refresh([weatherId(view)])); weatherBox.append(r); }
-      if (!s.loading && (!e || Date.now() - e.t > INTERVAL_MS) && !loadedOnce.has(weatherId(view))) { loadedOnce.add(weatherId(view)); mw.refresh([weatherId(view)]); }
+      if (!wxOn) weatherBox.append(weatherButton(() => { hostApi.close(); showWeather(lat, lng, view.area.name); }));
+      const failedAny = (wxOn && !e && !s.loading) || (elOn && elev.get(id).failed);
+      if (failedAny) { const r = el('button', 'btn', 'Try again'); r.type = 'button'; r.dataset.act = 'weather-retry'; r.addEventListener('click', () => { if (wxOn) mw.refresh([id]); if (elOn) { elevAsked.delete(id); askElevation(id); } }); weatherBox.append(r); }
+      if (elOn) askElevation(id);
+      if (wxOn && !s.loading && (!e || Date.now() - e.t > INTERVAL_MS) && !loadedOnce.has(id)) { loadedOnce.add(id); mw.refresh([id]); }
     }
+    const elevAsked = new Set(); // one elevation request per place and open panel (a failure is not retried by a redraw)
+    const askElevation = (id) => { if (elevAsked.has(id)) return; elevAsked.add(id); elev.ensure(id); };
     const loadedOnce = new Set();
 
     function render() {
@@ -93,10 +121,14 @@ export function createAreaDetails({ map, store, layer, submit, ops, isBusy = () 
       titles.querySelector('.area-badges').append(chip);
       head.append(titles); root.append(head);
       // Navigate (the app-wide control: map app and coordinate conversion from the Maps settings) and the adapter's actions
-      const row = el('div', 'pop-actions area-actions');
-      const nav = el('div', 'pop-primary'); nav.append(mapLinkIcons({ lat, lon: lng, name: a.name })); row.append(nav);
-      if (view.actions.length) row.append(actionsEl(view.actions));
-      root.append(row);
+      const navigate = mapLinkIcons({ lat, lon: lng, name: a.name });
+      if (compactMq?.matches && view.actions.length) root.append(compactActions(navigate, view.actions));
+      else {
+        const row = el('div', 'pop-actions area-actions');
+        const nav = el('div', 'pop-primary'); nav.append(navigate); row.append(nav);
+        if (view.actions.length) row.append(actionsEl(view.actions));
+        root.append(row);
+      }
       if (view.status) { const st = el('p', 'area-status', view.status); st.dataset.status = view.context; root.append(st); }
       if (a.description) { root.append(el('h4', 'area-h', 'Description')); root.append(el('p', 'area-desc', a.description)); }
       { const ph = photoEl(view); if (ph) root.append(el('h4', 'area-h', 'Photo'), ph); }
@@ -108,24 +140,40 @@ export function createAreaDetails({ map, store, layer, submit, ops, isBusy = () 
       if (focus) root.querySelector(`[data-act="${focus}"]`)?.focus({ preventScroll: true });
     }
 
+    /** The confirmation step of an action (unchanged): the sentence, the confirming button and Cancel. */
+    function confirmEl(a) {
+      const box = el('div', 'pop-secondary area-secondary');
+      box.append(el('span', 'area-confirm', a.confirm));
+      const go = el('button', `btn${a.danger ? ' danger' : ' primary'}`, a.label); go.type = 'button'; go.dataset.act = `confirm-${a.act}`;
+      go.addEventListener('click', () => { confirming = null; a.run(); });
+      const no = el('button', 'btn', 'Cancel'); no.type = 'button'; no.dataset.act = 'cancel';
+      no.addEventListener('click', () => { confirming = null; render(); (root.querySelector(`[data-act="${a.act}"]`) ?? root.querySelector('.pop-more'))?.focus({ preventScroll: true }); });
+      box.append(go, no);
+      return box;
+    }
+    const press = (a) => { if (a.confirm) { confirming = a.act; render(); root.querySelector('[data-act^="confirm-"]')?.focus({ preventScroll: true }); } else a.run(); };
+
+    /** Compact layouts: Navigate and one More menu holding every action (the marker window's component). A confirmation, when one is pending, sits under that row. */
+    function compactActions(navigate, list) {
+      const pending = confirming ? list.find((x) => x.act === confirming) : null;
+      if (confirming && !pending) confirming = null;
+      const box = el('div', 'area-actions-compact');
+      const overflow = list.map((a) => ({ act: a.act, label: a.label, cls: a.danger ? 'danger' : '', onClick: () => press(a) }));
+      box.append(panelActions({ navigate, layout: { secondary: [], overflow }, noun: 'flying area' }));
+      if (pending) box.append(confirmEl(pending));
+      return box;
+    }
+
     function actionsEl(list) {
       const box = el('div', 'pop-secondary area-secondary');
       if (confirming) {
         const a = list.find((x) => x.act === confirming);
-        if (a) {
-          box.append(el('span', 'area-confirm', a.confirm));
-          const go = el('button', `btn${a.danger ? ' danger' : ' primary'}`, a.label); go.type = 'button'; go.dataset.act = `confirm-${a.act}`;
-          go.addEventListener('click', () => { confirming = null; a.run(); });
-          const no = el('button', 'btn', 'Cancel'); no.type = 'button'; no.dataset.act = 'cancel';
-          no.addEventListener('click', () => { confirming = null; render(); root.querySelector(`[data-act="${a.act}"]`)?.focus({ preventScroll: true }); });
-          box.append(go, no);
-          return box;
-        }
+        if (a) return confirmEl(a);
         confirming = null;
       }
       for (const a of list) {
         const b = el('button', `btn${a.primary ? ' primary' : ''}${a.danger ? ' danger' : ''}`, a.label); b.type = 'button'; b.dataset.act = a.act;
-        b.addEventListener('click', () => { if (a.confirm) { confirming = a.act; render(); root.querySelector('[data-act^="confirm-"]')?.focus({ preventScroll: true }); } else a.run(); });
+        b.addEventListener('click', () => press(a));
         box.append(b);
       }
       return box;
@@ -226,7 +274,8 @@ export function createAreaDetails({ map, store, layer, submit, ops, isBusy = () 
       const v = viewOf(key); if (!v) return;
       if (publicView_?.key === key) { layer.setExtra(publicView_.area); publicAreas?.skip(publicView_.area.id.slice(4)); } else { layer.setExtra(null); publicAreas?.skip(null); }
       layer.select(v.area.id);
-      mw.prune([weatherId(v), ...store.list().map((a) => weatherId(privateView({ store, submit, ops }, a.id)))]); // forget forecasts of deleted or reshaped areas
+      const live = [weatherId(v), ...store.list().map((a) => weatherId(privateView({ store, submit, ops }, a.id)))];
+      mw.prune(live); elev.prune(live); // forget forecasts and elevations of deleted or reshaped areas
     },
     onClose() { layer.select(null); layer.setExtra(null); publicAreas?.skip(null); current = null; publicView_ = null; },
     returnFocusTo: () => document.querySelector('#areas-panel:not([hidden]) .area-item .btn') ?? null,

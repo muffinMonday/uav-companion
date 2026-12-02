@@ -10,6 +10,7 @@ import { getProgression } from './progression-api.js';
 import { createBackoff, canPoll } from './backoff.js';
 import { createSessionsCard } from './sessions-ui.js';
 import { createNotificationsApi, createNotificationsFeed } from './notifications.js';
+import { settingHelp } from './setting-help.js';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c3 .3 5 2.6 5 5.8"/></svg>';
@@ -28,6 +29,7 @@ export function initFriendsUI({ panel, handle, toast, cloud }) {
   const pane = el('section'); pane.id = 'pane-friends';
   const tab = panel.addTab({ key: 'friends', label: 'Friends', icon: ICON, pane });
   let profile = null, list = [], blocked = [], message = '', busy = false, loadedFor = null;
+  let openHelp = null; const helpGroup = { get: () => openHelp, set: (v) => { openHelp = v; } }; // which setting's description is open (kept across redraws)
   const profileDialog = createProfileDialog({ social, progression, toast, onSaved: (p) => { profile = p; render(); handle.account?.reload?.(); } });
   const signedIn = () => !!handle.sync.status().session;
   const shown = () => panel.isOpen() && panel.getTab() === 'friends';
@@ -107,26 +109,24 @@ export function initFriendsUI({ panel, handle, toast, cloud }) {
     fresh.addEventListener('click', () => { if (confirm('Get a new friend code? The old one stops working. Friends you already have stay.')) act(async () => { profile = await social.newCode(); }, 'New code ready.'); });
     row.append(code, copy, fresh);
     me.append(row);
-    const sw = el('label', 'switch'); const sp = el('span', '', 'Let people send me requests'); sp.append(el('small', '', 'Off: your code stops working for new requests until you turn it back on.'));
-    const cb = el('input'); cb.type = 'checkbox'; cb.id = 'fr-accepts'; cb.checked = profile.accepts_requests;
-    cb.addEventListener('change', () => act(async () => { profile = await social.setAccepts(cb.checked); }));
-    sw.append(sp, cb); me.append(sw);
-    const sho = el('label', 'switch'); const sp2 = el('span', '', 'Show when I am online'); sp2.append(el('small', '', 'Friends and trip party members see "online" or when you were last seen. Off: nothing is recorded or shown, and you do not see theirs either.'));
-    const cb2 = el('input'); cb2.type = 'checkbox'; cb2.id = 'fr-online'; cb2.checked = profile.show_online !== false;
-    cb2.addEventListener('change', () => act(async () => { profile = await social.setShowOnline(cb2.checked); }));
-    sho.append(sp2, cb2); me.append(sho);
+    // Each setting is one row, "label ? switch"; its explanation sits behind the ? button, opens inline under the row (one open at a time) and survives the redraw a switch causes.
+    const help = (id, label, text, inputId) => settingHelp({ group: helpGroup, id, label, text, inputId, noteId: 'fr-help-' + id });
+    const addSwitch = (id, label, text, inputId, checked, onChange) => {
+      const r = help(id, label, text, inputId);
+      const cb = el('input'); cb.type = 'checkbox'; cb.id = inputId; cb.checked = checked;
+      cb.addEventListener('change', () => onChange(cb));
+      r.row.append(cb); me.append(r.row, r.note);
+    };
+    addSwitch('accepts', 'Let people send me requests', 'Off: your code stops working for new requests until you turn it back on.', 'fr-accepts', profile.accepts_requests,
+      (cb) => act(async () => { profile = await social.setAccepts(cb.checked); }));
+    addSwitch('online', 'Show when I am online', 'Friends and trip party members see "online" or when you were last seen. Off: nothing is recorded or shown, and you do not see theirs either.', 'fr-online', profile.show_online !== false,
+      (cb) => act(async () => { profile = await social.setShowOnline(cb.checked); }));
     const fs = cloud.party?.friendShare;
     if (fs) {
-      const shl = el('label', 'switch'); const sp3 = el('span', '', 'Share my location with friends');
-      sp3.append(el('small', '', 'Only while this page is open: all your friends see where you are on their map, marked as a friend. With automatic sharing on (privacy settings) it starts by itself when a friend is online; switching it off here keeps it off until you switch it on again. It stops when you close the page or sign out.'));
-      const cb3 = el('input'); cb3.type = 'checkbox'; cb3.id = 'fr-share'; cb3.checked = fs.sharing();
-      cb3.addEventListener('change', () => { if (!fs.setSharing(cb3.checked)) cb3.checked = false; });
-      shl.append(sp3, cb3); me.append(shl);
-      const shm = el('label', 'switch'); const sp4 = el('span', '', 'Show friends on the map');
-      sp4.append(el('small', '', 'Pins for friends who are sharing their location with you: a rounded square with the word Friend, so they are not mistaken for your party.'));
-      const cb4 = el('input'); cb4.type = 'checkbox'; cb4.id = 'fr-map'; cb4.checked = fs.shown();
-      cb4.addEventListener('change', () => fs.setShown(cb4.checked));
-      shm.append(sp4, cb4); me.append(shm);
+      addSwitch('share', 'Share my location with friends', 'Only while this page is open: all your friends see where you are on their map, marked as a friend. With automatic sharing on (privacy settings) it starts by itself when a friend is online; switching it off here keeps it off until you switch it on again. It stops when you close the page or sign out.', 'fr-share', fs.sharing(),
+        (cb) => { if (!fs.setSharing(cb.checked)) cb.checked = false; });
+      addSwitch('map', 'Show friends on the map', 'Pins for friends who are sharing their location with you: a rounded square with the word Friend, so they are not mistaken for your party.', 'fr-map', fs.shown(),
+        (cb) => fs.setShown(cb.checked));
     }
     me.append(el('p', 'hint', 'Share your code only with people you know. Someone with it can send you a request, which you can accept, decline or block.'));
     pane.append(me);
