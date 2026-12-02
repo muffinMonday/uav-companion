@@ -1,4 +1,4 @@
-## Latest: marker navigation across countries (2026-12-02; committed on `main`, NOT deployed)
+## Latest: marker navigation across countries (2026-12-02; `main` `c70ce47`, DEPLOYED)
 - **What:** Previous/Next no longer pans across a continent (one instant move), no second move after the window's async zone check, no archive of a region only passed over, one route draw per hop. Decisions: `DECISIONS.md` ("Marker navigation across countries").
 - **Benchmark** (`tests/bench-marker-nav.mjs`, desktop 1280x800, motion on, dev server, cold cache, same machine; before = `main` `dd0d86f`, after = this change):
   - SG to Chengdu: archives 14.0 MB → 8.3 MB; longest task 101 → 0 ms; route draws 3 → 1.
@@ -6,7 +6,8 @@
   - Rapid 12 far hops (SG to Shanghai): archives 31 MB (9 files) → 19 MB (5); zone layers attached 12 → 4; route draws 31 → 12.
   - Nearby hops: route draws 12 → 8 (4 clicks); click to window 13–17 → 8–17 ms (noise on this machine).
 - **Tests:** `marker-nav` 11/11 (new; on the previous code two move-count checks fail); `free-area-unit` (new far/near cases), `marker-host-unit`; browser `marker-host`, `marker-host-s5..s8`, `marker-host-explorer`, `routes`, `spider`, `zones-lifecycle`, `layers`, `maprotate`, `dayroute`, `trips-open`, `shell-nav*`, `gestures`, `popswipe`, `sidelist`, `tripview` all pass. `marker-content` fails 2 checks ("window DOM unchanged: home / checked-in") on the unmodified code too (verified with the changes stashed). Full `npm test` NOT run.
-- **Not measured:** phone-like CPU and tile/archive throttling after this change (the before numbers exist in the bench output for `main` `dd0d86f`); deploy not done.
+- **Deployment (done):** manual run of "Deploy frontend (GitHub Pages)" on `main` `c70ce47` (run `46819328888`, success; `deploy:check` passed first). gh-pages `5aa285d`; the live site serves `main-DwsxGGHR.js`, byte-identical to the published file (SHA-256 checked, prefix `d15704e5`). The live page took about 15 minutes to switch from the previous bundle.
+- **Not measured after deploy:** phone-like CPU and archive throttling after this change (`bench-marker-nav --mode mobile --cpu 4 --mbps 20` before numbers exist for `dd0d86f`; the after run was not done). Not checked by hand on the production page.
 
 ## Latest: opening a trip no longer freezes the UI (2026-12-02; `main` `6bc6b34`, DEPLOYED)
 - **Cause (measured):** one Open click drew the day's routes 3 times, rebuilt the hidden list and hero, forced layout twice (`movePill`), and a forecast answer rebuilt the whole screen again. Fix and decisions: `DECISIONS.md` ("Opening a trip"); files `src/trips-ui.js`, `src/panel.js`.
