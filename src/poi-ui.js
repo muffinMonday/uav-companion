@@ -1179,11 +1179,11 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
     map, panel, build: (id, edit, h) => (extOf(id) ? ext.build(id, edit, h) : content.buildContent(id, edit, h)), getExpanded: () => expanded,
     setExpanded: (on) => setWindowMode(on), latlngOf: (id) => (extOf(id) ? ext.latlngOf(id) : markers.get(id)?.getLatLng()),
     onOpen: (id) => {
-      if (extOf(id)) { tagLayer.clearLayers(); pickId = null; if (viewId) { viewId = null; relink(); } ext.onOpen(id); return; }
+      if (extOf(id)) { wxLine = null; tagLayer.clearLayers(); pickId = null; if (viewId) { viewId = null; relink(); } ext.onOpen(id); return; } // (an area panel replaced the marker window: a late forecast has no marker tiles to fill)
       ext?.onClose?.(); // an area panel is replaced by a marker: its selection goes
       tagLayer.clearLayers(); pickId = null; viewId = id; relink();
     },
-    onClose: (id) => { if (extOf(id)) { ext.onClose(id); return; } if (viewId === id) { viewId = null; relink(); } },
+    onClose: (id) => { if (extOf(id)) { ext.onClose(id); return; } if (wxLine?.id === id) wxLine = null; if (viewId === id) { viewId = null; relink(); } },
     returnFocusTo: (id) => (extOf(id) ? ext.returnFocusTo?.(id) : markers.get(id)?.getElement()) ?? null,
   });
   /** The shared host for other windows (see `ext` above): register(provider), open(id), close(), id() (the open id or null). */

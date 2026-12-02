@@ -145,9 +145,11 @@ export function createMarkerContent(d) {
       const zone = el('div', 'zone');
       zone.append(el('div', 'status skeleton', 'Checking zone…'));
       root.append(zone);
+      // the verdict is for this marker's window only: if the person has moved on (another marker, closed) the answer is dropped (host.update() would act on the window open now)
+      const stale = () => host.isCurrent?.() === false;
       checkPoint(it.lat, it.lon)
-        .then((res) => { zone.replaceChildren(statusEl(zoneSummary(res)), zoneExplanation(res)); host.update(); })
-        .catch(() => { zone.replaceChildren(el('div', 'status unk', 'Zone check unavailable right now.')); });
+        .then((res) => { if (stale()) return; zone.replaceChildren(statusEl(zoneSummary(res)), zoneExplanation(res)); host.update(); })
+        .catch(() => { if (!stale()) zone.replaceChildren(el('div', 'status unk', 'Zone check unavailable right now.')); });
 
       // the numbers (elevation and the 5-hour weather, when enabled), then how far this is from the nearest home point and hotel
       const dist = el('div', 'dist-wrap');

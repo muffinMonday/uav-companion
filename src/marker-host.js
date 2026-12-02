@@ -21,7 +21,8 @@ export const keyboardInset = (innerH, vv) => { const k = vv ? Math.round(innerH 
  * { map, panel, build(id, edit, host) -> element, getExpanded(), setExpanded(on), latlngOf(id), onOpen(id), onClose(id), returnFocusTo(id) -> element | null }
  * -> { open(id, { edit }), close(), isOpen(), id(), mode(), layout(), el }.
  * host.guardEdit / host.edit (S8): the content sets host.edit = { leave() } while its edit form is up; Escape and a sheet drag down then call leave() instead of closing.
- * host (given to `build`) = { close(), closeSelf(), update(), verticalSwipe: false, actions: 'panel' } (actions: 'panel' = the action layout of marker-actions.js).
+ * host (given to `build`) = { close(), closeSelf(), isCurrent(), update(), verticalSwipe: false, actions: 'panel' } (actions: 'panel' = the action layout of marker-actions.js).
+ * isCurrent() is true while the window this content was built for is the one open; an asynchronous answer checks it before it touches the host (update() always acts on the open window).
  */
 export function createMarkerHost({ map, panel, build, getExpanded, setExpanded, latlngOf, onOpen, onClose, returnFocusTo }) {
   let lastKb = 0, hostApi = null, isOpen = false, openId = null, mode = 'side', token = 0, raf = 0, opener = null, restorePanel = null, offUnsub = null, userMoved = false, drag = null;
@@ -43,11 +44,15 @@ export function createMarkerHost({ map, panel, build, getExpanded, setExpanded, 
     return { left: l, right: r, top: tp, bottom: b, width: r - l, height: b - tp };
   } };
   const area = createFreeArea(map, () => [mode === 'side' ? bar : root, mode === 'side' ? null : document.getElementById('panel'), document.getElementById('ses-explorer'), document.getElementById(SHELL_NAV_ID)]);
+  // The one wait for the end of a zoom animation (Leaflet ignores a view change asked for during one). A newer selection or a close takes the wait away instead of leaving it on the map.
+  let zoomWait = null;
+  const dropZoomWait = () => { if (zoomWait) { map.off('zoomend', zoomWait); zoomWait = null; } };
   function recentre({ animate = true } = {}) {
     const ll = openId != null ? latlngOf?.(openId) : null;
     if (!ll) return;
     const my = token;
-    if (map._animatingZoom) { map.once('zoomend', () => { if (my === token && isOpen && !userMoved) recentre({ animate }); }); return; } // Leaflet ignores a view change asked for during a zoom animation
+    dropZoomWait();
+    if (map._animatingZoom) { zoomWait = () => { dropZoomWait(); if (my === token && isOpen && !userMoved) recentre({ animate }); }; map.on('zoomend', zoomWait); return; }
     area.centerOn(ll, { animate: animate && !reduced() }); // keeps the zoom; rotation-aware
     centred = freeKey();
   }
@@ -153,7 +158,8 @@ export function createMarkerHost({ map, panel, build, getExpanded, setExpanded, 
       offUnsub = onOverlay((owner, phase) => { if (owner === 'explorer' && phase === 'open') close({ keepFocus: true }); });
     }
     openId = id; userMoved = false; // an explicit selection starts from the person's hands off the map
-    const host = hostApi = { close: () => close(), closeSelf: () => { if (mine === token) close(); }, update: () => { tagTitle(); schedule(); }, verticalSwipe: false, actions: 'panel', guardEdit: true, edit: null };
+    // isCurrent(): this content is still the open window. An answer that arrives after the person moved on (another marker, closed) checks it and does nothing: `update` acts on the window open now.
+    const host = hostApi = { close: () => close(), closeSelf: () => { if (mine === token) close(); }, isCurrent: () => mine === token, update: () => { tagTitle(); schedule(); }, verticalSwipe: false, actions: 'panel', guardEdit: true, edit: null };
     body.replaceChildren(build(id, edit, host));
     root.hidden = false;
     const h = tagTitle();
@@ -168,7 +174,7 @@ export function createMarkerHost({ map, panel, build, getExpanded, setExpanded, 
   function close({ keepFocus = false } = {}) {
     if (!isOpen) return;
     const id = openId;
-    hostApi = null; isOpen = false; openId = null; token++; cancelAnimationFrame(raf); raf = 0; drag = null;
+    hostApi = null; isOpen = false; openId = null; token++; cancelAnimationFrame(raf); raf = 0; drag = null; dropZoomWait();
     root.classList.remove('mh-dragging'); root.hidden = true; body.replaceChildren(); root.removeAttribute('aria-labelledby');
     delete document.body.dataset.mh; for (const v of ['--mh-off', '--mh-h']) document.documentElement.style.removeProperty(v);
     document.body.style.removeProperty('--panel-w');

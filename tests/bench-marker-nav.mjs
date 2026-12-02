@@ -175,7 +175,7 @@ async function runScenario(name) {
       requestAnimationFrame(() => { out.frame1 = performance.now() - t0; requestAnimationFrame(() => { setTimeout(() => { out.frame2 = performance.now() - t0; mo.disconnect(); res(out); }, 0); }); });
     }), [dir, plan.gap, targetName]);
     asked.push(dir);
-    await page.waitForTimeout(3200); // settle: tiles, archives, weather, routes
+    await page.waitForTimeout(SETTLE); // settle: tiles, archives (a throttled download needs longer, see --mbps), weather, routes
     if (PROFILE && !profiled.length) { profiled.push(summarise((await cdp.send('Profiler.stop')).profile)); }
     const cov = (await cdp.send('Profiler.takePreciseCoverage')).result;
     await cdp.send('Profiler.stopPreciseCoverage');

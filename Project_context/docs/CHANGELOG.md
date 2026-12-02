@@ -1,3 +1,6 @@
+## 2026-12-02 - Marker navigation: late answers cannot touch the open window
+- A zone verdict, forecast or elevation that arrives after the person moved to another marker no longer touches the window now open (zone verdicts are dropped when the window is no longer current; the zoom-animation wait and the forecast line are cleaned up on close). New suite `marker-nav-async`; benchmark protocol fixed for throttled downloads. Frontend only.
+
 ## 2026-12-02 - One photo journal entry point in the marker window
 - The bottom "Photos" disclosure is removed; the shortcut under the action row is the only entry point and opens the journal beneath it (thumbnails to the full-screen viewer, Add photo, delete when allowed, party check-ins, the explanation). Frontend only.
 
