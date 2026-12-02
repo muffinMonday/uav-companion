@@ -53,6 +53,14 @@ function summarise(prof) {
   return lines.join('\n') + '\n-- top self time --\n' + top.join('\n');
 }
 
+/** The stop the Previous/Next clicks of a large trip end on: the seed lists its stops in itinerary order. */
+function chainName(seed, start, clicks) {
+  const list = seed.items.filter((i) => i.tripId === 'big');
+  let i = list.findIndex((x) => x.name === start);
+  for (const c of clicks) i += c === 'next' ? 1 : -1;
+  return list[i].name;
+}
+
 async function runScenario(name) {
   const plan = PLANS[name]; if (!plan) throw new Error('unknown scenario ' + name);
   const seed = build({ big: !!plan.big });
@@ -183,7 +191,7 @@ async function runScenario(name) {
   const heap1 = await heap();
   const metrics = Object.fromEntries((await cdp.send('Performance.getMetrics').catch(() => ({ metrics: [] }))).metrics?.map?.((m) => [m.name, m.value]) ?? []);
   if (profiled[0]) console.log(`--- profile of the first click, ${name} ---\n` + profiled[0]);
-  const res = { scenario: name, final, expected: plan.big ? null : STOPS[at][0], heapMB: { before: +(heap0 / 1048576).toFixed(1), after: +(heap1 / 1048576).toFixed(1) }, errors: errs, clicks, net: { tiles: net.tiles, wx: net.wx, elev: net.elev } };
+  const res = { scenario: name, final, expected: plan.big ? chainName(seed, plan.start, plan.clicks) : STOPS[at][0], heapMB: { before: +(heap0 / 1048576).toFixed(1), after: +(heap1 / 1048576).toFixed(1) }, errors: errs, clicks, net: { tiles: net.tiles, wx: net.wx, elev: net.elev } };
   await ctx.close();
   return res;
 }

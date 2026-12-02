@@ -37,6 +37,7 @@ const fake = {
   getContainer: () => ({ getBoundingClientRect: () => MAP }),
   getSize: () => ({ x: 1000, y: 600 }),
   getZoom: () => 12,
+  getCenter: () => ({ lat: 1.3, lng: 103.8 }), // the view centre the fake map starts from
   project: (ll, z) => merc(ll, z),
   unproject: (p, z) => unmerc(p, z),
   setView: (ll, z, o) => calls.push({ ll, z, o }),
@@ -86,5 +87,17 @@ ok(near(withDock, -180, 1e-3) && near(without, 0, 1e-3), 'covers are re-read on 
 ok(dockMode(1200, 360, 320) === 'side' && dockMode(680, 360, 320) === 'side' && dockMode(679, 360, 320) === 'bottom' && dockMode(360, 300, 320) === 'bottom', 'dockMode: side while 320 px of map remain beside the dock, else bottom');
 ok(dockMode(660, 340) === 'side' && dockMode(640, 340) === 'bottom', 'dockMode: default minimum 320 (660 side, 640 bottom for a 340 px panel)');
 
+// distance-aware pan: a near destination keeps the smooth pan, a far one (another country) jumps
+{
+  const c = [];
+  const m = { ...fake, setView: (ll, z, o) => c.push(o) };
+  const fa2 = createFreeArea(m, () => []);
+  fa2.centerOn([1.31, 103.82], { animate: true }); // a few hundred metres away
+  fa2.centerOn([30.66, 104.07], { animate: true }); // Chengdu, about 3,200 km away
+  fa2.centerOn([1.31, 103.82], { animate: false });
+  ok(c[0].animate === true, 'near destination: animated pan kept');
+  ok(c[1].animate === false, 'far destination (another country): no animated pan');
+  ok(c[2].animate === false, 'animate: false is still honoured');
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

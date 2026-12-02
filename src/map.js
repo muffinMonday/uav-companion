@@ -156,6 +156,7 @@ const classSymbolizer = (c) => {
 
 /** A region's rendering layer exists only while the region meets the viewport. Its archive is held in memory meanwhile and released
  *  (evicted after a grace period; the Cache API copy stays) once the region has left the view. */
+const ZONE_SETTLE_MS = 200; // the view must stay put this long before its regions are attached or released
 export function createZones(map, regions) {
   const layers = new Map();
   let visible = true;
@@ -194,7 +195,10 @@ export function createZones(map, regions) {
       layers.set(r.id, layer);
     }
   }
-  map.on('moveend', sync);
+  // Only the view the map settles on counts: a run of moves (a marker hop, a fast pan) attaches the regions of the place it ends at, not of each place on the way.
+  let settle = 0;
+  map.on('moveend', () => { clearTimeout(settle); settle = setTimeout(sync, ZONE_SETTLE_MS); });
+  map.once('unload', () => clearTimeout(settle));
 
   return {
     sync,

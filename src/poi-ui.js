@@ -751,7 +751,12 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
       anyPending: legs.some((l) => l.pending),
     };
   }
+  // A relink and a map move that come in the same task (a marker hop: the window opens, the map pans) share one draw, in the next frame. The draw reads the state it
+  // runs in, so a selection that changed meanwhile is what gets drawn; a draw that happens at once (a day shown, a visibility change) takes the place of this one.
+  let frameRedraw = 0;
+  const redrawNextFrame = () => { if (!frameRedraw) frameRedraw = requestAnimationFrame(() => { frameRedraw = 0; redrawRoutes(); }); };
   function redrawRoutes() {
+    if (frameRedraw) { cancelAnimationFrame(frameRedraw); frameRedraw = 0; }
     clearTimeout(redrawTimer); redrawTimer = 0; lastRedraw = performance.now();
     routes.clearLayers(); dayLayer.clearLayers();
     if (!rotHooked && map._rot?.onChange) { rotHooked = true; let t = 0; map._rot.onChange(() => { clearTimeout(t); t = setTimeout(() => { if (viewId || shownDay) redrawRoutes(); }, 250); }); }
@@ -902,7 +907,7 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
   function relink() {
     links.clearLayers();
     refreshIcons(); // the open or selected marker decides which Side Quests are on show
-    redrawRoutes(); paintFocus(); paintCards();
+    redrawNextFrame(); paintFocus(); paintCards();
     const it = viewId && store.get(viewId);
     if (!it || !needsDistance(it) || !shownOnMap(it)) return;
     const b = nearestBases(it, store.items()), { units } = getDistanceSettings();
@@ -920,7 +925,7 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
   }
   map.on('popupopen', (e) => { tagLayer.clearLayers(); pickId = null; viewId = e.popup._poiId ?? null; relink(); });
   map.on('popupclose', (e) => { if (e.popup._poiId === viewId) { viewId = null; relink(); } });
-  map.on('moveend', () => { if (viewId || shownDay) redrawRoutes(); }); // bands, chevrons and labels are laid out in screen pixels: again after a zoom or a pan (no route is asked for)
+  map.on('moveend', () => { if (viewId || shownDay) redrawNextFrame(); }); // bands, chevrons and labels are laid out in screen pixels: again after a zoom or a pan (no route is asked for)
 
   /** Fills the tiles under the zone verdict in a marker window: elevation and the 5-hour weather, as enabled. */
   function renderStats(box, id) {

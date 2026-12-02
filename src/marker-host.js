@@ -49,6 +49,7 @@ export function createMarkerHost({ map, panel, build, getExpanded, setExpanded, 
     const my = token;
     if (map._animatingZoom) { map.once('zoomend', () => { if (my === token && isOpen && !userMoved) recentre({ animate }); }); return; } // Leaflet ignores a view change asked for during a zoom animation
     area.centerOn(ll, { animate: animate && !reduced() }); // keeps the zoom; rotation-aware
+    centred = freeKey();
   }
   const touched = () => { userMoved = true; }; // the visitor moved the map by hand: leave it until the next explicit selection
 
@@ -95,8 +96,12 @@ export function createMarkerHost({ map, panel, build, getExpanded, setExpanded, 
     }
     root.dataset.expanded = String(!!getExpanded?.());
   }
+  // The last centring: which marker and which free area it was made for. A layout that finds the same marker and the same free area leaves the map alone
+  // (a second, instant move of a map that is still panning to the same place used to cut the pan short and load the regions it passed).
+  let centred = null;
+  const freeKey = () => { const r = area.rect(); return [openId, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom), map.getSize().x, map.getSize().y, map.getZoom()].join('|'); };
   /** Places the host again and, unless the visitor has moved the map since the last selection, keeps the marker in the middle of what is left free. */
-  function layout() { place(); if (isOpen && !userMoved) recentre({ animate: false }); }
+  function layout() { place(); if (isOpen && !userMoved && freeKey() !== centred) recentre({ animate: false }); }
   const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; layout(); }); };
 
   // ---- the sheet's own gesture: drag the handle or the top bar up (expand), down (collapse; from compact, close). The sheet is outside the map, so it never pans the map.

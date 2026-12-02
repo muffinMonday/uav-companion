@@ -37,7 +37,12 @@ export function createFreeArea(map, covers) {
   /** Pans (and zooms to `zoom` if given) so `latlng` ends up at the middle of the free area. Rotation-aware: the map pane is turned about the container's centre. */
   function centerOn(latlng, { zoom = map.getZoom(), animate = true, duration = 0.35 } = {}) {
     const size = map.getSize(), c = centre(), d = unrotate({ x: c.x - size.x / 2, y: c.y - size.y / 2 }, bearing()), p = map.project(latlng, zoom);
-    map.setView(map.unproject({ x: p.x - d.x, y: p.y - d.y }, zoom), zoom, { animate, duration });
+    const target = map.unproject({ x: p.x - d.x, y: p.y - d.y }, zoom);
+    // A far destination (more than about one and a half screens away at this zoom, e.g. another country) is not panned: an animated pan would cross every
+    // place in between, loading their tiles and regional archives on the way. The map jumps; a near one keeps its smooth pan.
+    const from = map.project(map.getCenter(), zoom);
+    const far = Math.hypot(p.x - d.x - from.x, p.y - d.y - from.y) > 1.5 * Math.max(size.x, size.y);
+    map.setView(target, zoom, { animate: animate && !far, duration });
   }
   return { rect, centre, centerOn };
 }
