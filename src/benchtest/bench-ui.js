@@ -114,7 +114,7 @@ function holdControl({ label, ms, onComplete, id, disabled }) {
   return wrap;
 }
 
-export function mountBench(root, { controller, onConnectMock, onConnectReal, realAvailable, inject, user = false, backHref = null, notice = () => '' }) {
+export function mountBench(root, { controller, onConnectMock, onConnectReal, realAvailable, inject, user = false, backHref = null, notice = () => '', onShowHistory = null }) {
   const form = { phrase: '', ack: false, retain: false };
   const refs = {};
   let lastSig = '';
@@ -307,18 +307,34 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
       if (c.canFinishStop) { const a2 = el('div', 'dg-actions'); a2.append(button('Finish the stop check', () => controller.completeFinish(), { id: 'btn-finish-stop', primary: true })); s.append(a2); }
       body.append(s);
     } else if (st === STATE.BENCH_COMPLETE) {
-      const s = section('Bench session finished', 'bt-sec-complete', 'result');
-      s.append(el('p', '', c.poweredStopValidated ? 'The powered stop validation is complete. Disconnect the flight battery and confirm. Download the session record below for review; nothing here is a result about the aircraft.' : 'The stop proof is complete. Disconnect the flight battery and confirm. The observed result is shown below.'));
-      const a = el('div', 'dg-actions');
-      if (!c.batteryRemoved) a.append(button('The flight battery is disconnected', () => controller.confirmBatteryRemoved(), { id: 'btn-battery-removed', primary: true, disabled: !c.canConfirmBatteryRemoved }));
-      else {
-        if (c.markerClearFailed) {
+      // A normal completion is neutral (not the red recovery presentation, which is only for a fault or an unverified stop): the stop is verified,
+      // the user disconnects the flight battery and confirms, the recovery marker is deleted, and then the workspace stays open on the results.
+      const finished = c.canReset; // battery removal confirmed and the marker deletion confirmed
+      const s = section(finished ? 'Session finished' : 'Test session finished', 'bt-sec-complete', 'result');
+      s.dataset.completion = finished ? 'done' : 'battery';
+      if (!finished) {
+        s.append(el('p', '', c.poweredStopValidated ? 'The powered stop validation is complete. Disconnect the flight battery and confirm. Download the session record below for review; nothing here is a result about the aircraft.' : 'The stop was verified. Next, disconnect the flight battery and confirm below. The observed results stay on this page.'));
+        const a = el('div', 'dg-actions');
+        if (!c.batteryRemoved) a.append(button('The flight battery is disconnected', () => controller.confirmBatteryRemoved(), { id: 'btn-battery-removed', primary: true, disabled: !c.canConfirmBatteryRemoved }));
+        else if (c.markerClearFailed) {
           s.append(el('p', 'form-error', v.notes.markerError || 'The recovery marker could not be deleted. Keep the flight battery disconnected: ordinary testing cannot resume until it is removed.'));
           a.append(button('Retry deleting the recovery marker', () => controller.retryMarkerClear(), { id: 'btn-retry-marker' }));
         }
-        a.append(button('Start over', () => controller.reset(), { id: 'btn-reset', primary: true, disabled: !c.canReset }));
+        if (!user && c.batteryRemoved) a.append(button('Start over', () => controller.reset(), { id: 'btn-reset', primary: true, disabled: !c.canReset }));
+        s.append(a);
+      } else {
+        s.append(el('p', '', 'The flight battery is disconnected and this session is closed. The results and the aircraft stay on this page. The USB connection is still open, so you can start a new test without unplugging anything; a new test repeats every readiness check, the unlock, the physical safety checklist and the zero check.'));
+        const a = el('div', 'dg-actions');
+        if (c.canNewSession) a.append(button('New test', () => controller.newSession(), { id: 'btn-new-test', primary: true }));
+        else a.append(button('Start over', () => controller.reset(), { id: 'btn-reset', primary: true }));
+        if (user && onShowHistory) a.append(button('View session history', () => onShowHistory(), { id: 'btn-complete-history' }));
+        if (c.canDisconnectUsb && v.transportKind) a.append(button('Disconnect USB', () => controller.disconnect(), { id: 'btn-disconnect-usb' }));
+        s.append(a);
+        if (!c.canNewSession) s.append(el('p', 'hint', 'The USB connection is no longer available, so a new test needs a fresh connection. Start over returns to the connection step.'));
+        else s.append(el('p', 'hint', 'Starting a new test clears this session’s observations from this page. Save the result below first if you want to keep it.'));
+        if (!user) { const r2 = el('div', 'dg-actions'); r2.append(button('Start over', () => controller.reset(), { id: 'btn-reset' })); s.append(r2); }
       }
-      s.append(a); body.append(s);
+      body.append(s);
       drawResult(body, { controller, form });
     }
     if (!user && v.transportKind === 'mock' && inject && st !== STATE.DISCONNECTED) body.append(injectPanel());
@@ -558,7 +574,7 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     const c = v.caps;
     return JSON.stringify([c.state, c.mode, c.unlocked, c.selectedMotor, c.targetConfirmed, c.canStart, c.interlocks.map((i) => i.ok), controller.machine.ctx.checklist, c.proof.partsDone, c.proof.complete, c.proof.userNoRotation, c.proof.readbackOk, c.proof.zeroOk,
       c.proof.attempts >= BENCH_TIMINGS.stopMinAttempts, c.batteryDeclared, c.batteryRemoved, c.transportAvailable, c.fault && c.fault.reason, v.notes.markerError, v.notes.proofFailed, v.notes.error, v.notes.message, c.completedMotors, v.analysis && [v.analysis.sweeps, v.analysis.collecting],
-      c.policy && [c.policy.nonzeroOk, c.policy.stopValidationOk, c.policy.blockers.length], v.readiness && v.readiness.counts, v.attestations, c.canConfirmNoRotation, c.needsPosition, c.canReset, c.canCompleteRecovery, c.markerAvailable, !!v.snapshot,
+      c.policy && [c.policy.nonzeroOk, c.policy.stopValidationOk, c.policy.blockers.length], v.readiness && v.readiness.counts, v.attestations, c.canConfirmNoRotation, c.needsPosition, c.canReset, c.canNewSession, c.canDisconnectUsb, c.canCompleteRecovery, c.markerAvailable, !!v.snapshot,
       c.flow, canLeaveNow(c), notice(), c.batteryState, c.dshot.status, c.usbStopValidated, c.poweredStopValidated, c.canPoweredStopValidation, c.canFinishPoweredStopValidation, c.markerClearFailed, c.markerClearPending, c.canRetryMarkerClear,
       c.combined && [c.combined.active, c.combined.done, c.combined.interlocksOk, c.purpose], v.combined && [v.combined.eligibility.ok, v.combined.result && v.combined.result.status],
       c.esc && [c.esc.phase, c.esc.scanned, c.esc.acknowledged, c.esc.identityOk, c.esc.canAcknowledge], v.escScan && [v.escScan.phase, v.escScan.channels.map((x) => x.state)]]);

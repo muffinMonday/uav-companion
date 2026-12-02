@@ -171,10 +171,11 @@ try {
     await p.click('#btn-finish-stop'); await waitState(p, 'BENCH_COMPLETE');
     ok((await p.locator('#bt-back').count()) === 0, 'the way back is still withheld until the battery is disconnected and confirmed');
     await p.click('#btn-battery-removed');
-    await p.waitForSelector('#btn-reset:not([disabled])', { timeout: 10000 });
+    await p.waitForSelector('#btn-new-test', { timeout: 10000 });
+    ok(/Session finished/.test(await text(p, '#bt-sec-complete')) && (await p.locator('#btn-complete-history, #btn-disconnect-usb').count()) >= 1 && (await p.locator('#bt-overlay').count()) === 0, 'a normal completion is neutral (no emergency presentation) and offers a new test and Disconnect USB');
     await p.click('#btn-save-result');
     ok(/Saved/.test(await text(p, '#bt-save-status')) && await p.evaluate(() => localStorage.getItem('uavzones.aircraftdiag.samples.v1') === null), 'the result is saved on request, with no live samples by default');
-    await p.click('#btn-reset'); await waitState(p, 'DISCONNECTED');
+    await p.click('#btn-disconnect-usb'); await waitState(p, 'DISCONNECTED');
     ok((await p.locator('#bt-back').count()) === 1, 'after the battery is disconnected the way back to the dashboard returns');
     await p.waitForSelector('#bt-sec-history details');
     ok((await p.locator('#bt-sec-history details').count()) === 1, 'the saved result is listed in the history');

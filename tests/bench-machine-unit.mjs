@@ -16,6 +16,7 @@ const collect = () => { for (const h of harnesses) for (const e of h.m.trace) if
 {
   const A = await mk(); await A.toMotorReady(); await A.startMotor(0); await A.adv(30000); await A.finishStopProof(EXPECTED_POSITIONS[0]);
   A.c.finishBench(); await A.adv(3000); A.c.confirmNoRotation(); A.c.completeFinish(); A.c.confirmBatteryRemoved(); A.c.reset(); // BENCH_COMPLETE -> DISCONNECTED
+  const A2 = await mk(); await A2.toMotorReady(); A2.c.finishBench(); await A2.adv(3000); A2.c.confirmNoRotation(); A2.c.completeFinish(); A2.c.confirmBatteryRemoved(); await A2.c.newSession(); // BENCH_COMPLETE -> READ_ONLY_READINESS (a new test on the open connection)
   const B = await mk(); await B.toReadiness(); B.c.lock(); B.c.reset(); // lock then reset
   const B2 = await mk(); await B2.toReadiness(); B2.t.disconnect(); // read-only readiness lost
   const C = await mk({ }); await C.toReadiness(); C.c.startStopValidation(); await C.adv(3000); C.c.confirmNoRotation(); C.c.finishStopValidation();
@@ -92,7 +93,7 @@ const collect = () => { for (const h of harnesses) for (const e of h.m.trace) if
   const EVENTS = ['CONNECT', 'READINESS_UPDATE', 'UNLOCK', 'LOCK', 'READINESS_OK', 'ENTER_STOP_VALIDATION', 'STOP_VALIDATION_DONE', 'LEAVE_STOP_VALIDATION', 'SAFE_STATE_DONE', 'CHECKLIST_ITEM',
     'FINAL_HOLD_DONE', 'MARKER_RESULT', 'CHECKLIST_COMPLETE', 'BATTERY_DECLARED', 'ESC_READY', 'RECONNECTED', 'GRACE_EXPIRED', 'ZERO_VERIFIED', 'SELECT_MOTOR', 'CONFIRM_TARGET',
     'START_HOLD_COMPLETE', 'FINISH_BENCH', 'RUN_COMPLETE', 'RUN_ABORTED', 'USER_CONFIRMS_NO_ROTATION', 'POSITION_REPORTED', 'FINISH_STOP_DONE', 'BEGIN_BATTERY_REMOVAL',
-    'BATTERY_REMOVED_CONFIRMED', 'RECOVERY_COMPLETE', 'RESET', 'ENTER_POWERED_STOP_VALIDATION', 'ZERO_VERIFIED_STOPVAL', 'POWERED_STOP_VALIDATION_DONE', 'MARKER_CLEAR_RESULT', 'RETRY_MARKER_CLEAR', 'FOURWAY_FINISHED', 'FOURWAY_UNPROVEN', 'RESTORE_IDENTITY', 'RESTORE_COMPLETE', 'ESC_ACK', 'NOT_AN_EVENT', 'constructor', '__proto__', 'toString', 'hasOwnProperty', ''];
+    'BATTERY_REMOVED_CONFIRMED', 'RECOVERY_COMPLETE', 'RESET', 'NEW_SESSION', 'ENTER_POWERED_STOP_VALIDATION', 'ZERO_VERIFIED_STOPVAL', 'POWERED_STOP_VALIDATION_DONE', 'MARKER_CLEAR_RESULT', 'RETRY_MARKER_CLEAR', 'FOURWAY_FINISHED', 'FOURWAY_UNPROVEN', 'RESTORE_IDENTITY', 'RESTORE_COMPLETE', 'ESC_ACK', 'NOT_AN_EVENT', 'constructor', '__proto__', 'toString', 'hasOwnProperty', ''];
   const FAULTING = new Set([STATE.STOP_VALIDATION_ONLY, STATE.SAFE_STATE_INIT, STATE.SAFETY_CHECKLIST, STATE.READY_TO_CONNECT_POWER, STATE.POWER_CONNECT_RECONNECT,
     STATE.POWERED_ZERO_VERIFICATION, STATE.ESC_IDENTIFICATION, STATE.POST_SCAN_RESTORE, STATE.POWERED_STOP_VALIDATION, STATE.MOTOR_READY, STATE.RUNNING, STATE.VERIFYING_STOP]);
   const table = createMachine()._tableForTests;

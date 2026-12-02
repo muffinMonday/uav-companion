@@ -73,6 +73,7 @@ export function createBenchController(opts = {}) {
     const r = machine.dispatch(event, { ...payload, now: now() });
     for (const fx of r.effects || []) runEffect(fx);
     syncTimers();
+    settleTransport();
     analysisAfterDispatch(event, payload, r); // after every effect: the stop path never waits for analysis
     if (!['OBSERVE', 'STOP_SENT', 'STOP_ACKED', 'READBACK', 'ACK_RESULT'].includes(event) || r.effects.length) emit();
     return r;
@@ -531,9 +532,37 @@ export function createBenchController(opts = {}) {
         dispatch('ACK_RESULT', { ok: a.ok, consecutiveFailures: a.consecutiveFailures });
       },
     });
+    resetObservations();
+    t.onClose((reason) => onTransportClosed(t, reason));
+  }
+  function resetObservations() {
     obs.telemetry = null; obs.telemetryAt = null; obs.armed = null; obs.armedAt = null; obs.voltage_cV = null; obs.voltageAt = null; obs.readback = null; obs.lastSendAt = -1; obs.lastAck = null;
     Object.assign(att, { value: null, at: null, supported: null, failures: 0, disabled: false, sensors: null }); last.attAt = -Infinity; inflight.att = false;
-    t.onClose((reason) => onTransportClosed(t, reason));
+  }
+
+  // ---- transport ownership. The controller owns the one open transport. Whenever the machine is back in DISCONNECTED while a transport is still
+  // attached (a finished recovery, a reset, a refused connection), that transport is detached and closed here, and the next connect waits for the
+  // close. Before this, only a user disconnect closed the port: the SerialPort stayed open with its locks held and the next open() failed with
+  // "already open" until the cable was unplugged.
+  let closing = null;
+  function closeTransport(t) {
+    const run = (async () => {
+      try { await t.close(); return true; } catch (e) {
+        notes.error = 'The USB connection could not be closed cleanly (' + (e && e.message ? e.message : e) + '). If connecting again fails, unplug and reconnect the USB cable.';
+        return false;
+      } finally { emit(); }
+    })();
+    closing = run;
+    run.then(() => { if (closing === run) closing = null; });
+    return run;
+  }
+  function detachTransport(t) {
+    if (t !== transport) return;
+    stopPolling(); proofRun++; scanRun++; fwBusy = false; sweep = null;
+    transport = null; session = null; boundary = null;
+  }
+  function settleTransport() {
+    if (transport && machine.state === STATE.DISCONNECTED) { const t = transport; detachTransport(t); closeTransport(t); }
   }
 
   function onTransportClosed(t, reason) {
@@ -541,10 +570,13 @@ export function createBenchController(opts = {}) {
     stopPolling(); proofRun++; scanRun++; fwBusy = false; sweep = null;
     notes.message = `The connection closed (${reason}).`;
     dispatch('TRANSPORT_LOST', { reason: String(reason) });
+    emit();
   }
 
   async function connect(t) {
     notes.error = ''; notes.message = '';
+    if (closing) await closing; // a previous connection is still being released: never open the port before that has finished
+    if (transport && transport !== t) { const old = transport; await closeTransport(old); } // a lost connection is released before its port is opened again (idempotent)
     const st = machine.state;
     try {
       if (st === STATE.DISCONNECTED || st === STATE.UNCLEAN_EXIT_RECOVERY) {
@@ -556,7 +588,7 @@ export function createBenchController(opts = {}) {
         const r = dispatch('CONNECT', { transportKind: t.kind });
         if (!r.ok) { notes.error = r.reason; return r; }
         startPolling();
-        if (machine.state === STATE.READ_ONLY_READINESS) { snapshot = await session.collectSnapshot(); identityEpoch = sessionEpoch; const b = snapshot.reads.MSP_BOXIDS; boxIds = b && b.ok ? b.value : null; identityKey = rawKey(); fingerprint = await deriveFingerprint(((snapshot.reads.MSP_UID && snapshot.reads.MSP_UID.ok && snapshot.reads.MSP_UID.value.hex) || null), identity().targetName); refreshReadiness(); readAircraftConfig(); }
+        if (machine.state === STATE.READ_ONLY_READINESS) await readIdentity();
         emit();
         return r;
       }
@@ -582,6 +614,10 @@ export function createBenchController(opts = {}) {
       emit();
       return { ok: false, reason: notes.error };
     }
+  }
+
+  async function readIdentity() {
+    snapshot = await session.collectSnapshot(); identityEpoch = sessionEpoch; const b = snapshot.reads.MSP_BOXIDS; boxIds = b && b.ok ? b.value : null; identityKey = rawKey(); fingerprint = await deriveFingerprint(((snapshot.reads.MSP_UID && snapshot.reads.MSP_UID.ok && snapshot.reads.MSP_UID.value.hex) || null), identity().targetName); refreshReadiness(); readAircraftConfig();
   }
 
   function armEscTimer() {
@@ -632,9 +668,37 @@ export function createBenchController(opts = {}) {
     reset() { return dispatch('RESET'); },
     // page lifecycle: visibility hidden, pagehide, window blur, freeze. A hidden page may still attempt a stop; never relied on.
     notifyVisibilityLoss(kind = 'visibility') { return dispatch('VISIBILITY_LOST', { reason: `visibility-or-focus-lost:${kind}` }); },
-    async disconnect() { // pre-power states only; the UI offers it only there
+    // The USB connection is closed by the user only where nothing is powered and no output path is armed (the machine's canDisconnectUsb): in the
+    // readiness step, or after a normally completed session whose battery removal and marker deletion are confirmed. The close is awaited, and a
+    // failure to release the port is reported in notes.error, never swallowed.
+    async disconnect() {
+      if (!machine.capabilities().canDisconnectUsb) return { ok: false, reason: 'The USB connection can only be closed before power is connected, or after a finished session with the battery removed.' };
       const t = transport;
-      if (t) { try { await t.close(); } catch { /* closing */ } onTransportClosed(t, 'closed by user'); }
+      if (!t) return { ok: true };
+      const wasComplete = machine.state === STATE.BENCH_COMPLETE;
+      const closed = await closeTransport(t);
+      onTransportClosed(t, 'closed by user');
+      if (wasComplete && machine.state === STATE.BENCH_COMPLETE) dispatch('RESET');
+      return { ok: closed, reason: closed ? '' : notes.error };
+    },
+    // A new test on the connection that is still open, after a normally completed session. The machine rebuilds its whole context (see NEW_SESSION),
+    // and everything the controller kept for the old session is dropped here: readiness confirmations, observations, results, ESC and aircraft data.
+    async newSession() {
+      if (!machine.capabilities().canNewSession || !session || session.closed) return { ok: false, reason: 'A new test on this connection needs a finished session with the battery removal confirmed and the link alive.' };
+      notes.error = ''; notes.message = ''; notes.markerError = ''; notes.proofFailed = false;
+      const r = dispatch('NEW_SESSION', {});
+      if (!r.ok) { notes.error = r.reason; emit(); return r; }
+      proofRun++; scanRun++; fwBusy = false; sweep = null; combinedTarget = null; combinedRun = null; resultCache = { version: -1, value: null };
+      try { collector.clear(); combinedRec.clear(); } catch { /* analysis only */ }
+      attestations = {}; snapshot = null; boxIds = null; identityKey = null; fingerprint = null;
+      sessionEpoch++; cfgRun++; Object.assign(aircraftCfg, { status: 'idle', mixerMode: null, yawMotorsReversed: null, boardAlignment: null, errors: {}, readAt: null });
+      fwView.phase = 'idle'; fwView.channels = [0, 1, 2, 3].map((i) => ({ channel: i + 1, state: 'waiting' }));
+      resetObservations();
+      startPolling();
+      emit();
+      try { await readIdentity(); } catch (e) { notes.error = 'The flight controller could not be read: ' + (e && e.message ? e.message : e); }
+      emit();
+      return r;
     },
     view() {
       const t = now();

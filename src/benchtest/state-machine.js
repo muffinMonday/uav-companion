@@ -362,6 +362,12 @@ export function createMachine(opts = {}) {
         () => { ctx.markerClear = { pending: true, failed: false }; return [{ type: 'clear-marker' }]; }),
       MARKER_CLEAR_RESULT: T(SELF, () => (ctx.markerClear.pending ? true : 'no marker deletion is pending'),
         (p) => { if (p.ok === true) { ctx.markerCleared = true; ctx.markerClear = freshMarkerClear(); } else ctx.markerClear = { pending: false, failed: true }; return []; }),
+      // A new test on the USB connection that is still open. Allowed only after a normally completed session: the final stop proof is complete,
+      // the user confirmed the flight battery disconnected, the recovery marker is confirmed deleted and the link is alive. The context is rebuilt
+      // exactly as CONNECT builds it, so readiness, unlock, checklist, marker, zero verification, ESC scan and completed motors all start again; no attestation
+      // survives. The controller then re-reads the identity and runs the readiness checks again.
+      NEW_SESSION: T(S.READ_ONLY_READINESS, () => (!ctx.markerCleared ? 'battery removal and the marker deletion are not confirmed' : !ctx.batteryRemoved ? 'the flight battery is not confirmed disconnected' : !proofComplete(ctx) ? 'the stop proof is not complete' : ctx.transportAvailable !== true ? 'the USB connection is not available' : ctx.transportKind !== 'mock' && ctx.transportKind !== 'web-serial' ? 'unknown transport kind' : true),
+        () => { const kind = ctx.transportKind; ctx = freshCtx({ markerAvailable: ctx.markerAvailable }); ctx.transportKind = kind; ctx.mode = kind === 'mock' ? 'mock' : 'real'; ctx.transportAvailable = true; ctx.esc = freshEsc(!!fourwayFor(kind)); return []; }),
       RESET: T(S.DISCONNECTED, () => (ctx.markerCleared ? true : 'battery removal and the marker deletion are not confirmed'), () => { toDisconnected(); return []; }),
       TRANSPORT_LOST: T(SELF, null, () => { ctx.transportAvailable = false; return []; }),
     },
@@ -554,6 +560,8 @@ export function createMachine(opts = {}) {
       batteryRemoved: ctx.batteryRemoved,
       canCompleteRecovery: st === S.BATTERY_REMOVAL_RECOVERY && ctx.batteryRemoved && proofComplete(ctx) && !ctx.markerClear.pending && !ctx.markerClear.failed,
       canReset: st === S.BENCH_COMPLETE && ctx.markerCleared,
+      canDisconnectUsb: st === S.READ_ONLY_READINESS || (st === S.BENCH_COMPLETE && ctx.markerCleared === true && ctx.batteryRemoved === true),
+      canNewSession: st === S.BENCH_COMPLETE && ctx.markerCleared && ctx.batteryRemoved && proofComplete(ctx) && ctx.transportAvailable === true,
       transportAvailable: ctx.transportAvailable,
       fault: ctx.fault ? { ...ctx.fault } : null,
       graceStartedAt: ctx.graceStartedAt,
