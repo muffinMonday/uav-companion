@@ -4,6 +4,7 @@
 // offered here; a simulated flight controller is available only to tests and local development (never in a production build).
 import '../src/styles.css'; // the main app's own stylesheet: tokens, buttons, badges, cards, alerts, form controls
 import '../src/preflight/ui-parts.css'; // arrangement of the shared parts only (same tokens)
+import '../src/benchtest/aircraft/aircraft.css'; // the aircraft information panel, the aircraft preview and the guided motor steps (same tokens)
 import { applyTheme } from '../src/theme.js';
 import { benchEnabled, fourwayEnabledFor } from '../src/benchtest/flag.js';
 import { installLifecycle } from '../src/benchtest/lifecycle.js';
@@ -39,12 +40,14 @@ if (!benchEnabled()) {
     connectMock = async () => {
       say('');
       const t = benchFcTransport();
+      window.__synthFc = t.fc; // tests and local development only (this branch does not exist in a production build)
       if (fourwayEnabledFor('mock')) { const { attachFourWay } = await import('../src/fourway/mock-fourway-fc.js'); attachFourWay(t, { escCount: 4, channels: [{ kind: 'bluejay' }, { kind: 'bluejay' }, { kind: 'bluejay' }, { kind: 'bluejay' }], exit: 'ok', afterExit: { motorsDisabled: false } }); }
       await controller.connect(t);
     };
   }
 
   const ui = mountBench(root, { controller, onConnectReal: connectReal, onConnectMock: connectMock, realAvailable: hasWebSerial(), user: true, backHref: '../', notice: () => notice });
+  if (connectMock) { window.__benchUi = ui; window.__benchController = controller; } // tests and local development only
   installLifecycle(controller, { guardHistory: true, onBlockedNavigation: () => { notice = 'Going back is blocked while anything may be powered. Use Stop & zero, confirm the motors are still, then disconnect the battery.'; ui.render(); } });
   if (location.hash === '#history') setTimeout(() => { const h = document.getElementById('bt-sec-history'); if (h) h.scrollIntoView(); }, 0);
 }

@@ -13,6 +13,9 @@ import { canLeaveNow } from './lifecycle.js';
 import { DISCLAIMER } from './result.js';
 import { COMBINED_LOCKED_TEXT, COMBINED_TITLE } from './combined.js';
 import { escQuad, escSummary, RETAIL_NOTE } from './esc-ui.js';
+import { createInfoPanel } from './aircraft/info-ui.js';
+import { createAircraftWorkspace } from './aircraft/workspace.js';
+import { drawGuidedReady } from './aircraft/guided-ui.js';
 import { button, confirmRow, el, icon, plural, quadPicker, section, statusEl, stopBar, workspaceHeader } from '../preflight/ui-parts.js';
 
 const BATTERY_STATE_TEXT = Object.freeze({
@@ -123,7 +126,16 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
   const traceBox = el('details', 'dg-section dash-card'); traceBox.id = 'bt-tracebox';
   const stopHost = el('div'); stopHost.id = 'bt-stophost';
   root.replaceChildren(shell);
-  shell.append(headerHost, body, traceBox, stopHost);
+  // The user workspace adds the persistent aircraft information panel and the aircraft preview between the header and the step content. Both are
+  // built once and updated in place (never rebuilt by a redraw), and both only READ controller.view(): the preview's tap on a motor goes through
+  // the controller's own selectMotor, which the machine accepts only in MOTOR_READY.
+  let info = null, viz = null, chooseOpen = false;
+  if (user) {
+    info = createInfoPanel();
+    viz = createAircraftWorkspace({ controller, onMotorRequest: (m) => { if (controller.view().caps.canSelectMotor) controller.selectMotor(m); } });
+    viz.setAnalysis(() => controller.analysisResult());
+  }
+  shell.append(headerHost, ...(user ? [info.el, viz.el] : []), body, traceBox, stopHost);
   document.documentElement.classList.add('dg-page');
 
   function connectionOf(v) {
@@ -448,6 +460,7 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
 
   function drawMotorReady(v) {
     const c = v.caps;
+    if (user) { body.append(drawGuidedReady(v, { controller, holdControl, combinedCard, chooseOpen, onChooseToggle: (o) => { chooseOpen = o; } })); drawResult(body, { controller, form }); return; }
     const s = section('Choose a motor to test', 'bt-sec-ready', 'sweep');
     s.append(el('p', '', `Tested motors: ${c.completedMotors.length ? c.completedMotors.map((m) => m + 1).join(', ') : 'none yet'}. Outputs stay at 1000 until you start a sweep. The positions shown are the default quad-X order; the mixer is not read from the flight controller, so confirm the motor by eye.`));
     s.append(quadPicker({ cells: motorCells(c), selected: c.selectedMotor, onPick: (m) => controller.selectMotor(m) }));
@@ -476,7 +489,8 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     const s = section(all ? 'All four motors running (combined confirmation)' : `Motor ${c.selectedMotor + 1} running (${EXPECTED_POSITIONS[c.selectedMotor]})`, 'bt-sec-run', 'sweep');
     const big = el('p', 'dg-bigread'); big.id = 'rd-big'; big.setAttribute('role', 'status'); big.setAttribute('aria-live', 'off'); refs.live['rd-big'] = big; s.append(big);
     const prog = el('progress', 'dg-live-bar'); prog.id = 'rd-progress'; prog.max = MOTOR.cap - MOTOR.stopValue; prog.value = 0; prog.setAttribute('aria-label', 'Output command between stop and the cap'); refs.live['rd-progress'] = prog; s.append(prog);
-    s.append(quadPicker({ cells: motorCells(c).map((x, m) => (all || m === c.selectedMotor ? { ...x, state: 'checking', text: 'Running' } : x)), selected: all ? null : c.selectedMotor, onPick: null }));
+    if (!user) s.append(quadPicker({ cells: motorCells(c).map((x, m) => (all || m === c.selectedMotor ? { ...x, state: 'checking', text: 'Running' } : x)), selected: all ? null : c.selectedMotor, onPick: null }));
+    else s.append(el('p', 'hint', all ? 'All four motors are highlighted on the aircraft above.' : `Watch the ${EXPECTED_POSITIONS[c.selectedMotor]} motor: it is highlighted on the aircraft above.`));
     const dl = el('dl', 'dg-readout');
     for (const [k, id] of [['Phase', 'rd-phase'], ['Output command', 'rd-output'], [all ? 'RPM (all four)' : 'RPM (this motor)', 'rd-rpm'], ['Telemetry age', 'rd-age'], ['Elapsed', 'rd-elapsed']]) {
       const dt = el('dt', '', k); const dd = el('dd', '', '-'); dd.id = id; refs.live[id] = dd; dl.append(dt, dd);
@@ -564,9 +578,10 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
       if (keySel) { const again = shell.querySelector(keySel); if (again && again !== document.activeElement) try { again.focus({ preventScroll: true }); } catch { /* focus is a convenience */ } }
     }
     liveUpdate(v);
+    if (user) { info.update(v); viz.update(v); }
   }
 
   const unsub = controller.subscribe(render);
   render();
-  return { render, unsubscribe: unsub };
+  return { render, unsubscribe: unsub, destroy() { unsub(); if (viz) viz.destroy(); if (info) info.el.remove(); }, _viz: viz };
 }

@@ -20,6 +20,7 @@ import { APPROVED_FIRMWARE, SYNTHETIC_ALLOWLIST, matchAllowlist } from './allowl
 import { MotorBoundary } from './motor-control.js';
 import { fourwayEnabledFor } from './flag.js';
 import { deriveFingerprint } from './fingerprint.js';
+import { interpretAttitude } from './aircraft/attitude.js';
 import { createMarkerStore } from './recovery-marker.js';
 import { STATE, createMachine } from './state-machine.js';
 
@@ -48,8 +49,14 @@ export function createBenchController(opts = {}) {
   const collector = createLiveCollector({ clockNow: () => clock.now(), mono: typeof clock.mono === 'function' ? () => clock.mono() : undefined });
   const diagStorage = opts.diagStorage; // undefined: the browser's local storage; tests pass an in-memory one
   let resultCache = { version: -1, value: null };
-  const inflight = { tel: false, status: false, motor: false, analog: false };
-  const last = { statusAt: -Infinity, analogAt: -Infinity };
+  const inflight = { tel: false, status: false, motor: false, analog: false, att: false };
+  const last = { statusAt: -Infinity, analogAt: -Infinity, attAt: -Infinity };
+  // Aircraft preview data (read only, observation only). Attitude is the LOWEST priority read: it is requested only in the states listed in
+  // ATTITUDE_GAP_MS, only when the session queue is empty at the start of a tick, and after this tick's safety reads in the same queue. It never feeds
+  // the machine, the boundary or the sweep. `sessionEpoch` counts fresh connections: identity and ESC data of an older epoch are historical.
+  const att = { value: null, at: null, supported: null, failures: 0, disabled: false, sensors: null };
+  const aircraftCfg = { status: 'idle', mixerMode: null, yawMotorsReversed: null, boardAlignment: null, errors: {}, readAt: null };
+  let sessionEpoch = 0, identityEpoch = -1, cfgRun = 0;
   let sweep = null, combinedTarget = null;
   // the combined four-motor confirmation: samples while it runs, and its finished result (set once, at its stop proof or its abort)
   const combinedRec = createCombinedRecorder();
@@ -366,10 +373,61 @@ export function createBenchController(opts = {}) {
     try { if (sweep && sweep.combined && combinedRec.active()) combinedRec.sample({ at: now(), phase: sweep.phase, cmd: sweep.output, telemetry: obs.telemetry, telemetryAt: obs.telemetryAt, voltage_cV: obs.voltage_cV }); } catch { /* analysis only */ }
   }
 
+  // ---- attitude polling policy (the preview). Minimum gap between readings per state; a state that is not listed never polls.
+  const ATTITUDE_GAP_MS = { [STATE.READ_ONLY_READINESS]: 100, [STATE.SAFETY_CHECKLIST]: 150, [STATE.MOTOR_READY]: 250 };
+  const attitudeGap = () => {
+    if (att.supported === false || att.disabled || fwBusy) return null;
+    const st = machine.state;
+    if (st === STATE.READY_TO_CONNECT_POWER && !machine.ctx.batteryDeclared) return ATTITUDE_GAP_MS[STATE.SAFETY_CHECKLIST];
+    return Object.prototype.hasOwnProperty.call(ATTITUDE_GAP_MS, st) ? ATTITUDE_GAP_MS[st] : null;
+  };
+  function attitudePollInfo() {
+    if (att.supported === false) return { state: 'unsupported', reason: 'The flight controller rejected the attitude request.' };
+    if (att.disabled) return { state: 'unavailable', reason: 'Repeated attitude reads failed.' };
+    if (!session || session.closed) return { state: 'unknown', reason: '' };
+    if (fwBusy) return { state: 'paused', reason: 'Paused while the ESCs are being read.' };
+    if (attitudeGap() !== null) return { state: 'active', reason: '' };
+    const st = machine.state;
+    if (st === STATE.RUNNING || st === STATE.VERIFYING_STOP) return { state: 'paused', reason: 'Paused while a motor runs and its stop is verified, so the link stays free for the safety readings.' };
+    return { state: 'paused', reason: 'Paused in this step to keep the link free for the safety readings.' };
+  }
+  function pollAttitude() {
+    inflight.att = true;
+    session.request('MSP_ATTITUDE').then((v) => {
+      const a = interpretAttitude(v);
+      if (a) { att.value = a; att.at = now(); att.supported = true; att.failures = 0; }
+      else if (++att.failures >= 5) att.disabled = true; // an out-of-range reading is rejected, never shown
+    }).catch((e) => {
+      if (e && e.code === 'fc-rejected') att.supported = false;
+      else if (!e || e.code !== 'transport-closed') { if (++att.failures >= 5) att.disabled = true; }
+    }).finally(() => { inflight.att = false; });
+  }
+
+  // ---- read-only configuration reads for the preview: mixer mode, motor-direction flag and board alignment (Betaflight only; anything else is "unsupported")
+  async function readAircraftConfig() {
+    const id = ++cfgRun;
+    Object.assign(aircraftCfg, { status: 'reading', mixerMode: null, yawMotorsReversed: null, boardAlignment: null, errors: {}, readAt: null });
+    emit();
+    const ident = identity();
+    if (ident.variant !== 'BTFL') { aircraftCfg.status = 'unsupported'; emit(); return; }
+    const steps = [
+      ['MSP_MIXER_CONFIG', (v) => { aircraftCfg.mixerMode = v.mixerMode; aircraftCfg.yawMotorsReversed = v.yawMotorsReversed; }],
+      ['MSP_BOARD_ALIGNMENT_CONFIG', (v) => { aircraftCfg.boardAlignment = { rollDeg: v.rollDeg, pitchDeg: v.pitchDeg, yawDeg: v.yawDeg }; }],
+    ];
+    for (const [name, assign] of steps) {
+      if (id !== cfgRun || disposed || !session || session.closed || fwBusy || machine.state !== STATE.READ_ONLY_READINESS) { if (id === cfgRun) { aircraftCfg.status = 'partial'; } return; }
+      try { assign(await session.request(name)); } catch (e) { aircraftCfg.errors[name] = (e && e.code) || 'error'; }
+    }
+    if (id !== cfgRun) return;
+    aircraftCfg.status = 'done'; aircraftCfg.readAt = now();
+    emit();
+  }
+
   // ---- polling and watchdog
   function pollOnce() {
     if (!session || session.closed) return;
     const t = now();
+    const idleAtStart = session.idle();
     if (!inflight.tel) {
       inflight.tel = true;
       session.request('MSP_MOTOR_TELEMETRY').then((v) => { if (v.count === MOTOR.enabledMotors) { obs.telemetry = v; obs.telemetryAt = now(); } }).catch(() => {}).finally(() => { inflight.tel = false; });
@@ -378,7 +436,7 @@ export function createBenchController(opts = {}) {
       last.statusAt = t;
       if (!inflight.status) {
         inflight.status = true;
-        session.request('MSP_STATUS_EX').then((v) => { const a = armedFromStatus(v, boxIds); obs.armed = a; obs.armedAt = now(); }).catch(() => {}).finally(() => { inflight.status = false; });
+        session.request('MSP_STATUS_EX').then((v) => { const a = armedFromStatus(v, boxIds); obs.armed = a; obs.armedAt = now(); att.sensors = v.sensors; }).catch(() => {}).finally(() => { inflight.status = false; });
       }
       if (!inflight.motor) {
         inflight.motor = true;
@@ -390,6 +448,9 @@ export function createBenchController(opts = {}) {
       last.analogAt = t; inflight.analog = true;
       session.request('MSP_ANALOG').then((v) => { obs.voltage_cV = v.voltage_cV; obs.voltageAt = now(); }).catch(() => {}).finally(() => { inflight.analog = false; });
     }
+    // lowest priority, after every safety read of this tick, and only if the link was idle when the tick began
+    const gap = attitudeGap();
+    if (gap !== null && idleAtStart && !inflight.att && t - last.attAt >= gap) { last.attAt = t; pollAttitude(); }
   }
 
   function observe() {
@@ -471,6 +532,7 @@ export function createBenchController(opts = {}) {
       },
     });
     obs.telemetry = null; obs.telemetryAt = null; obs.armed = null; obs.armedAt = null; obs.voltage_cV = null; obs.voltageAt = null; obs.readback = null; obs.lastSendAt = -1; obs.lastAck = null;
+    Object.assign(att, { value: null, at: null, supported: null, failures: 0, disabled: false, sensors: null }); last.attAt = -Infinity; inflight.att = false;
     t.onClose((reason) => onTransportClosed(t, reason));
   }
 
@@ -488,11 +550,13 @@ export function createBenchController(opts = {}) {
       if (st === STATE.DISCONNECTED || st === STATE.UNCLEAN_EXIT_RECOVERY) {
         await t.open();
         if (st === STATE.DISCONNECTED) { try { collector.clear(); combinedRec.clear(); combinedRun = null; combinedTarget = null; } catch { /* analysis only */ } } // a new session starts with no analysis data
+        sessionEpoch++; cfgRun++; Object.assign(aircraftCfg, { status: 'idle', mixerMode: null, yawMotorsReversed: null, boardAlignment: null, errors: {}, readAt: null });
+        fwView.phase = 'idle'; fwView.channels = [0, 1, 2, 3].map((i) => ({ channel: i + 1, state: 'waiting' })); // ESC data of an older connection is never shown as this aircraft's
         attach(t);
         const r = dispatch('CONNECT', { transportKind: t.kind });
         if (!r.ok) { notes.error = r.reason; return r; }
         startPolling();
-        if (machine.state === STATE.READ_ONLY_READINESS) { snapshot = await session.collectSnapshot(); const b = snapshot.reads.MSP_BOXIDS; boxIds = b && b.ok ? b.value : null; identityKey = rawKey(); fingerprint = await deriveFingerprint(((snapshot.reads.MSP_UID && snapshot.reads.MSP_UID.ok && snapshot.reads.MSP_UID.value.hex) || null), identity().targetName); refreshReadiness(); }
+        if (machine.state === STATE.READ_ONLY_READINESS) { snapshot = await session.collectSnapshot(); identityEpoch = sessionEpoch; const b = snapshot.reads.MSP_BOXIDS; boxIds = b && b.ok ? b.value : null; identityKey = rawKey(); fingerprint = await deriveFingerprint(((snapshot.reads.MSP_UID && snapshot.reads.MSP_UID.ok && snapshot.reads.MSP_UID.value.hex) || null), identity().targetName); refreshReadiness(); readAircraftConfig(); }
         emit();
         return r;
       }
@@ -530,7 +594,7 @@ export function createBenchController(opts = {}) {
     machine,
     subscribe(l) { listeners.add(l); return () => listeners.delete(l); },
     connect,
-    async reread() { if (session && machine.state === STATE.READ_ONLY_READINESS) { snapshot = await session.collectSnapshot(); refreshReadiness(); } },
+    async reread() { if (session && machine.state === STATE.READ_ONLY_READINESS) { snapshot = await session.collectSnapshot(); identityEpoch = sessionEpoch; refreshReadiness(); readAircraftConfig(); } },
     setAttestation(p) { attestations = { ...attestations, ...p }; for (const k of Object.keys(attestations)) if (attestations[k] === undefined) delete attestations[k]; refreshReadiness(); },
     // The user accepts that ESC identification was incomplete (warning path). Only meaningful in POST_SCAN_RESTORE; the machine decides.
     acknowledgeEscWarning() { const r = dispatch('ESC_ACK'); if (r.ok) tryFinishRestore(); return r; },
@@ -581,9 +645,15 @@ export function createBenchController(opts = {}) {
         combined: { eligibility: api.combinedEligibility(), result: combinedRun ? combinedRun.result : null, running: !!(sweep && sweep.combined), target: combinedTarget },
         sweep: sweep ? { combined: sweep.combined === true, motor: sweep.motor, phase: sweep.phase, output: sweep.output, elapsedMs: t - sweep.startedAt, threshold: sweep.threshold } : null,
         analysis: api.analysisSummary(), commanded: boundary ? boundary.commandedValues() : null, transportKind: transport ? transport.kind : null,
+        // the aircraft preview and the aircraft information panel read only this: observations the controller already holds, never the raw UID
+        aircraft: {
+          epoch: sessionEpoch, identityCurrent: !!snapshot && identityEpoch === sessionEpoch,
+          attitude: att.value ? { ...att.value, ageMs: att.at === null ? null : t - att.at } : null, attitudePoll: attitudePollInfo(), sensors: att.sensors,
+          config: { status: aircraftCfg.status, mixerMode: aircraftCfg.mixerMode, yawMotorsReversed: aircraftCfg.yawMotorsReversed, boardAlignment: aircraftCfg.boardAlignment ? { ...aircraftCfg.boardAlignment } : null, errors: { ...aircraftCfg.errors } },
+        },
       };
     },
-    dispose() { disposed = true; stopPolling(); proofRun++; if (graceTimer !== null) clock.clearTimeout(graceTimer); if (escTimer !== null) clock.clearTimeout(escTimer); },
+    dispose() { disposed = true; stopPolling(); proofRun++; cfgRun++; if (graceTimer !== null) clock.clearTimeout(graceTimer); if (escTimer !== null) clock.clearTimeout(escTimer); },
     // ---- combined four-motor confirmation: the machine decides every start; the controller only supplies eligibility and runs the ramp
     combinedEligibility() { try { return combinedEligibility({ result: api.analysisResult(), completedMotors: machine.ctx.completedMotors, alreadyRan: machine.ctx.combinedDone }); } catch { return { ok: false, reasons: ['The individual results could not be read.'] }; } },
     startCombined(holdMs) { return dispatch('START_COMBINED_HOLD_COMPLETE', { holdMs, eligible: api.combinedEligibility().ok }); },

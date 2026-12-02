@@ -18,6 +18,7 @@
 | Open-Meteo | Weather forecast and ground elevation (terrain model), only when the visitor asks or opts in (privacy settings) | CC BY 4.0, credit shown in the weather card. Free API: non-commercial use only, under 10,000 calls a day ([terms](https://open-meteo.com/en/terms)). |
 | Photon (Komoot) | Online search | Public instance, fair-use limits. |
 | Leaflet | Map library | BSD-2-Clause |
+| three.js | 3D aircraft preview in the motor diagnostics workspace (lazy chunk, that page only) | MIT |
 | protomaps-leaflet, pmtiles | Vector tile rendering and reading | BSD-3-Clause |
 | @mapbox/vector-tile, pbf | Tile decoding for the point check | BSD-3-Clause |
 | geojson-vt, vt-pbf, shapefile | Build-time tooling | ISC / MIT / BSD-3-Clause |

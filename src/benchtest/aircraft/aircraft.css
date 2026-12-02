@@ -1,0 +1,113 @@
+/* Aircraft information panel, aircraft preview and guided motor testing (motor diagnostics workspace).
+   Arrangement only, in the app's own tokens (src/styles.css); no colour, size or radius of its own beyond what the tokens give. A state is
+   always carried by a word and a glyph or shape as well as by colour. */
+
+/* the hidden attribute must win over the display rules below */
+.dg-info [hidden],.dg-viz [hidden]{display:none!important}
+
+/* ---- persistent aircraft information panel: compact by default, details expandable, never sticky */
+.dg-info{margin:var(--sp-3) 0 0;padding:var(--sp-3);display:block;max-width:none;flex:none}
+.dg-info-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2);justify-content:space-between}
+.dg-info-title{margin:0;font-size:var(--fs-body)}
+.dg-info-badge{display:inline-flex;align-items:center;gap:var(--sp-1);margin-left:0;text-transform:none;letter-spacing:0;font-size:var(--fs-meta);padding:2px 9px}
+.dg-info-note{margin:var(--sp-1) 0 0;font-size:var(--fs-meta)}
+.dg-info-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:var(--sp-2) var(--sp-3);margin:var(--sp-2) 0 0}
+.dg-info-row{min-width:0}
+.dg-info-row dt{color:var(--muted);font-size:var(--fs-meta)}
+.dg-info-row dd{margin:0;font-weight:var(--fw-semibold);font-size:var(--fs-small);overflow-wrap:anywhere}
+.dg-info[data-historical="true"] .dg-info-row dd{color:var(--muted);font-style:italic}
+.dg-info-more>summary{cursor:pointer;display:flex;align-items:center;min-height:44px;font-weight:var(--fw-semibold);font-size:var(--fs-small)}
+.dg-info-body .dg-readout{margin:var(--sp-1) 0 var(--sp-2)}
+.dg-info-esc{list-style:none;margin:var(--sp-1) 0;padding:0;display:grid;gap:var(--sp-1);font-size:var(--fs-small)}
+.dg-info-esc-row{padding:var(--sp-1) var(--sp-2);border:1px solid var(--line);border-radius:var(--radius-sm);overflow-wrap:anywhere}
+.dg-esc-identified{border-left:4px solid var(--ok)}
+.dg-esc-unavailable,.dg-esc-mismatch{border-left:4px solid var(--unk);border-style:dashed}
+.dg-esc-connecting{border-left:4px solid var(--accent)}
+.dg-info-esc-more>summary{cursor:pointer;min-height:36px;display:flex;align-items:center;font-size:var(--fs-meta)}
+
+/* ---- aircraft preview card */
+.dg-viz{margin:var(--sp-3) 0 0;padding:var(--sp-3);display:block;max-width:none;flex:none}
+.dg-viz[hidden]{display:none}
+.dg-viz-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2);justify-content:space-between}
+.dg-viz-head .section-title{margin:0}
+.dg-viz-att{display:inline-flex;align-items:center;gap:var(--sp-1);margin-left:0;text-transform:none;letter-spacing:0;font-size:var(--fs-meta);padding:2px 9px}
+.av-host{position:relative;margin:var(--sp-2) 0;height:clamp(210px,38vh,340px);border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-2);overflow:hidden}
+.av-stage{position:absolute;inset:0}
+.av-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab;outline-offset:-3px}
+.av-canvas:active{cursor:grabbing}
+.av-2d{display:block;width:100%;height:100%}
+.dg-viz:not([data-attitude="live"]) .av-canvas{filter:grayscale(.65) opacity(.85)}
+.av-host[data-mode="loading"]::after{content:"Loading the 3D preview\2026";position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:var(--fs-small)}
+.dg-viz-attnote{margin:var(--sp-1) 0}
+.dg-viz-numbers{margin:0;font-variant-numeric:tabular-nums;font-size:var(--fs-small);font-weight:var(--fw-semibold);min-height:1.4em}
+.dg-viz-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:var(--sp-2) 0}
+.dg-viz-actions .btn{min-height:44px}
+.dg-viz-legend{list-style:none;margin:var(--sp-2) 0;padding:0;display:grid;grid-template-columns:1fr;gap:var(--sp-1);font-size:var(--fs-meta)}
+.dg-viz-leg{padding:var(--sp-1) var(--sp-2);border:1px solid var(--line);border-radius:var(--radius-sm);overflow-wrap:anywhere}
+.dg-viz-leg[data-status="recommended"]{border:2px solid var(--accent)}
+.dg-viz-leg[data-status="running"]{border:3px solid var(--accent);font-weight:var(--fw-semibold)}
+.dg-viz-leg[data-status="completed"]{border-left:6px solid var(--ok)}
+.dg-viz-leg[data-status="incomplete"]{border-style:dotted;border-color:var(--unk)}
+.dg-viz-leg[data-status="attention"]{border-style:dashed;border-color:var(--no)}
+.dg-viz-leg[data-status="verifying"]{border-color:var(--unk)}
+.dg-viz-review{display:grid;gap:var(--sp-2);margin:var(--sp-2) 0;padding:var(--sp-2) var(--sp-3);border:2px dashed var(--unk);border-radius:var(--radius);background:var(--unk-bg)}
+.dg-viz-review[hidden]{display:none}
+.dg-viz-review p{margin:0}
+.dg-viz-setup>summary{cursor:pointer;display:flex;align-items:center;min-height:44px;font-weight:var(--fw-semibold);font-size:var(--fs-small)}
+.dg-viz-fieldset{margin:var(--sp-2) 0;padding:var(--sp-2) var(--sp-3);border:1px solid var(--line);border-radius:var(--radius);min-width:0}
+.dg-viz-fieldset legend{font-weight:var(--fw-semibold);font-size:var(--fs-small);padding:0 var(--sp-1)}
+.dg-viz-radio{display:inline-flex;align-items:center;gap:var(--sp-1);min-height:44px;margin-right:var(--sp-3)}
+.dg-viz-radio input{width:22px;height:22px;accent-color:var(--accent)}
+.dg-viz-mount{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--sp-3)}
+.dg-viz-fieldset select{max-width:100%;min-height:44px}
+
+/* 2D fallback (top view): the same facts, drawn with tokens; shape and dash carry the state too */
+.av2-body{fill:var(--surface);stroke:var(--line);stroke-width:2}
+.av2-nose{fill:var(--accent)}
+.av2-front{fill:var(--fg);font-size:11px;font-weight:700}
+.av2-arm{stroke:var(--muted);stroke-width:7;stroke-linecap:round}
+.av2-fc{fill:var(--surface-2);stroke:var(--fg);stroke-width:2}
+.av2-fc-down{fill:var(--fg)}
+.av2-fc-arrow{fill:var(--accent)}
+.av2-fc-text{fill:var(--fg);font-size:8px;font-weight:700}
+.av2-motor{cursor:pointer}
+.av2-motor:focus-visible{outline:none}
+.av2-motor:focus-visible .av2-ring{stroke-width:6}
+.av2-ring{fill:var(--surface);stroke:var(--line);stroke-width:2}
+.av2-ring2{fill:none;stroke:var(--accent);stroke-width:2}
+.av2-recommended .av2-ring,.av2-selected .av2-ring{stroke:var(--accent);stroke-width:5}
+.av2-running .av2-ring{stroke:var(--accent);stroke-width:7}
+.av2-verifying .av2-ring{stroke:var(--unk);stroke-width:5}
+.av2-completed .av2-ring{stroke:var(--ok);stroke-width:5}
+.av2-incomplete .av2-ring{stroke:var(--unk);stroke-width:4;stroke-dasharray:2 5}
+.av2-attention .av2-ring{stroke:var(--no);stroke-width:4;stroke-dasharray:8 4}
+.av2-down .av2-ring{fill:var(--surface-2)}
+.av2-arrow{fill:none;stroke:var(--fg);stroke-width:2.5}
+.av2-head{fill:var(--fg)}
+.av2-unknown{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 4}
+.av2-num{fill:var(--fg);font-size:12px;font-weight:700}
+.av2-sub{fill:var(--fg);font-size:9px}
+
+/* ---- guided motor testing */
+.dg-guided-count{margin:0 0 var(--sp-1)}
+.dg-guided-steps{list-style:none;margin:var(--sp-2) 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-1);font-size:var(--fs-meta)}
+.dg-guided-step{padding:var(--sp-1) var(--sp-2);border:1px solid var(--line);border-radius:var(--radius-sm);overflow-wrap:anywhere}
+.dg-gs-completed{border-left:6px solid var(--ok)}
+.dg-gs-recommended,.dg-gs-selected,.dg-gs-running{border:2px solid var(--accent)}
+.dg-gs-incomplete{border-style:dotted}
+.dg-gs-attention{border-style:dashed;border-color:var(--no)}
+.dg-next{margin:var(--sp-3) 0;padding:var(--sp-3);border:2px solid var(--accent);border-radius:var(--radius);background:var(--accent-soft)}
+.dg-next-title{margin:0 0 var(--sp-1);font-size:var(--fs-head);line-height:var(--lh-tight)}
+.dg-next p{margin:var(--sp-2) 0}
+.dg-next .dg-combined{margin:var(--sp-2) 0}
+.dg-choose{margin:var(--sp-3) 0}
+.dg-choose>summary{cursor:pointer;display:flex;align-items:center;min-height:44px;font-weight:var(--fw-semibold);font-size:var(--fs-small)}
+
+@media (min-width:520px){.dg-viz-legend{grid-template-columns:repeat(2,minmax(0,1fr))}.dg-guided-steps{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (min-width:901px){.av-host{height:clamp(260px,42vh,400px)}}
+/* a short viewport (a phone on its side): nothing large stays pinned to the top, and the preview shrinks so the next action and Stop & zero stay reachable */
+@media (max-height:520px){
+  #bt-header{position:static}
+  .av-host{height:clamp(150px,52vh,230px)}
+}
+@media (prefers-reduced-motion:reduce){.av-canvas{cursor:default}}

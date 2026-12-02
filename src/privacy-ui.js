@@ -3,6 +3,7 @@ import { getPrivacy, setPrivacy } from './privacy.js';
 import { loadPrefs, savePrefs } from './prefs.js';
 import { diagnostics } from './log.js';
 import { approxSize as aircraftDiagSize, deleteAll as deleteAircraftDiag } from './aircraft-diag-data.js';
+import { approxSize as aircraftVizSize, deleteAll as deleteAircraftViz } from './aircraft-viz-prefs.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -41,6 +42,7 @@ export function initPrivacyUI({ mw, elev, toast = () => {}, routes = null }) {
   const attendance = initSessionAttendance(toast);
   initDiagnostics(toast);
   initAircraftDiagnostics(toast);
+  initAircraftViz(toast);
   if (routes) initRoutePrivacy(routes, toast);
   return attendance;
 }
@@ -130,6 +132,30 @@ function initAircraftDiagnostics(toast) {
     stat.textContent = s.totalBytes > 0 ? s.records + (s.records === 1 ? ' saved result, about ' : ' saved results, about ') + fmtSize(s.totalBytes) + (s.sampleBytes ? ' (' + fmtSize(s.sampleBytes) + ' of live samples).' : ', no live samples kept.') : '';
   }
   del.addEventListener('click', () => { const ok = deleteAircraftDiag(); refresh(); toast(ok ? 'Aircraft diagnostic data deleted.' : 'Could not delete the aircraft diagnostic data.'); });
+  $('privacy-btn')?.addEventListener('click', refresh);
+  refresh();
+}
+
+/** Aircraft preview choices (aircraft-viz-prefs.js): how the 3D aircraft is DRAWN for each aircraft (board mounting, motor up or down, a declared
+ *  motor direction). Drawing choices only: kept in this browser, keyed by a shortened fingerprint (never the flight controller's serial number), never
+ *  sent anywhere, not part of a trip export. Its own card, shown only while something is stored. */
+function initAircraftViz(toast) {
+  const anchor = $('aircraft-diag-card') || $('diag-card');
+  if (!anchor) return;
+  const card = document.createElement('div'); card.className = 'card'; card.id = 'aircraft-viz-card'; card.hidden = true;
+  const h = document.createElement('h2'); h.textContent = 'Aircraft preview choices';
+  const hint = document.createElement('p'); hint.className = 'hint';
+  hint.textContent = 'How you chose to draw each aircraft in the 3D aircraft preview (board mounting, whether each motor faces up or down, a declared motor direction). They are kept in this browser only, tied to a shortened code derived from the flight controller (never its serial number), and are never sent anywhere or shared.';
+  const stat = document.createElement('p'); stat.className = 'hint'; stat.id = 'aircraft-viz-stats'; stat.setAttribute('aria-live', 'polite');
+  const row = document.createElement('div'); row.className = 'btn-row';
+  const del = document.createElement('button'); del.type = 'button'; del.className = 'btn small'; del.id = 'aircraft-viz-delete'; del.textContent = 'Delete aircraft preview choices';
+  row.append(del); card.append(h, hint, stat, row); anchor.after(card);
+  function refresh() {
+    const s = aircraftVizSize();
+    card.hidden = !(s.available && s.aircraft > 0);
+    stat.textContent = s.aircraft > 0 ? 'Saved for ' + s.aircraft + (s.aircraft === 1 ? ' aircraft.' : ' aircraft.') : '';
+  }
+  del.addEventListener('click', () => { const ok = deleteAircraftViz(); refresh(); toast(ok ? 'Aircraft preview choices deleted.' : 'Could not delete the aircraft preview choices.'); });
   $('privacy-btn')?.addEventListener('click', refresh);
   refresh();
 }

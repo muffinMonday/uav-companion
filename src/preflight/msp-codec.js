@@ -12,6 +12,9 @@ export const ALLOWED_REQUESTS = Object.freeze({
   MSP_MOTOR_CONFIG: 131, MSP_ADVANCED_CONFIG: 90, MSP_ANALOG: 110, MSP_BLACKBOX_CONFIG: 80,
   MSP_MOTOR_TELEMETRY: 139, MSP_MOTOR: 104, MSP_STATUS_EX: 150, MSP_MOTOR_3D_CONFIG: 124,
   MSP_DATAFLASH_SUMMARY: 70, MSP_SDCARD_SUMMARY: 79, MSP_BOXIDS: 119,
+  // Read-only additions for the aircraft preview in the motor diagnostics workspace: board alignment, mixer mode and yaw direction, live attitude.
+  // Ids and layouts verified against Betaflight 4.5.0, 4.5.5 and 2025.12.5 (docs/MOTOR_DIAGNOSTICS_MSP_COMPARISON.md section 9).
+  MSP_BOARD_ALIGNMENT_CONFIG: 38, MSP_MIXER_CONFIG: 42, MSP_ATTITUDE: 108,
 });
 const ALLOWED_IDS = new Set(Object.values(ALLOWED_REQUESTS));
 export const NAME_BY_ID = Object.freeze(Object.fromEntries(Object.entries(ALLOWED_REQUESTS).map(([k, v]) => [v, k])));
@@ -185,12 +188,21 @@ export const DECODERS = Object.freeze({
     const extra = p[15];
     const o = 16 + extra;
     need(p, o + 5, 'STATUS_EX');
-    return { cycleTimeUs: u16(p, 0), flightModeFlags: u32(p, 6), pidProfileCount: p[13], ratesProfile: p[14], armingDisableCount: p[o], armingDisableFlags: u32(p, o + 1), extraFlagBytes: extra };
+    // sensors (u16 at offset 4): bit 0 ACC, 1 BARO, 2 MAG, 3 GPS, 4 RANGEFINDER, 5 GYRO. Reported presence only, not calibration.
+    return { cycleTimeUs: u16(p, 0), sensors: u16(p, 4), flightModeFlags: u32(p, 6), pidProfileCount: p[13], ratesProfile: p[14], armingDisableCount: p[o], armingDisableFlags: u32(p, o + 1), extraFlagBytes: extra };
   },
   MSP_MOTOR_3D_CONFIG(p) { need(p, 6, 'MOTOR_3D_CONFIG'); return { deadbandLow: u16(p, 0), deadbandHigh: u16(p, 2), neutral: u16(p, 4) }; },
   MSP_DATAFLASH_SUMMARY(p) { need(p, 13, 'DATAFLASH_SUMMARY'); return { ready: (p[0] & 1) === 1, supported: (p[0] & 2) === 2, sectors: u32(p, 1), totalBytes: u32(p, 5), usedBytes: u32(p, 9) }; },
   MSP_SDCARD_SUMMARY(p) { need(p, 11, 'SDCARD_SUMMARY'); return { supported: (p[0] & 1) === 1, state: p[1], lastError: p[2], freeKB: u32(p, 3), totalKB: u32(p, 7) }; },
   MSP_BOXIDS(p) { return { permanentIds: Array.from(p) }; },
+  // roll and pitch: signed 16-bit, tenths of a degree; heading: degrees, 0 to 359. Betaflight sign convention (imu.c, checked in the comparison doc):
+  // positive roll is the right side down, positive pitch is the nose DOWN, heading grows clockwise seen from above. The interpretation lives with the preview;
+  // this decoder only reads the three numbers.
+  MSP_ATTITUDE(p) { need(p, 6, 'ATTITUDE'); return { rollDeci: i16(p, 0), pitchDeci: i16(p, 2), headingDeg: u16(p, 4) }; },
+  // board alignment: roll, pitch, yaw offsets in whole degrees (signed 16-bit). The attitude above already includes them.
+  MSP_BOARD_ALIGNMENT_CONFIG(p) { need(p, 6, 'BOARD_ALIGNMENT_CONFIG'); return { rollDeg: i16(p, 0), pitchDeg: i16(p, 2), yawDeg: i16(p, 4) }; },
+  // mixer mode (3 = quad X) and the "motor direction is reversed" (props out) flag. Only meaningful for Betaflight (the caller checks the variant).
+  MSP_MIXER_CONFIG(p) { need(p, 2, 'MIXER_CONFIG'); return { mixerMode: p[0], yawMotorsReversed: p[1] === 1 }; },
 });
 
 export const SD_STATE = Object.freeze({ 0: 'not present', 1: 'fatal', 2: 'card init', 3: 'filesystem init', 4: 'ready' });

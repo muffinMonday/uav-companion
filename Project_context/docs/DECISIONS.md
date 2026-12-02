@@ -163,6 +163,20 @@ Current, constraining decisions only; superseded ones are removed (history: git,
 - **Not changed, measured small:** `scrollIntoView` after the rebuild (0 to 4 ms). **Left as is:** the first draw itself is one task (the lanes need every leg of the day), about 90 to 115 ms at 4x CPU, with its style, layout and paint after it; store changes still rebuild the open screen (state is now kept across it).
 - Suite `trips-open`; timing run `tests/bench-trip-open.mjs`. Numbers in `CURRENT_STATUS.md`.
 
+## Motor diagnostics: guided testing, aircraft preview and aircraft information panel (2026-12-02, owner brief)
+
+**The preview and the recommendation are observers, never authorities.** The recommended motor is the first one not in the machine's `completedMotors` (which only changes after a verified stop and a position report); combined and finish are offered from the controller's own eligibility and capabilities. `guided.js` and the viewer hold no completion or safety state. A tap on a motor in the 3D view calls the controller's `selectMotor`, which the machine accepts only in MOTOR_READY. Start still needs the position confirmation and the hold. Guided steps and the preview are for the user workspace only; the engineering lab keeps its screens.
+
+**Attitude is the lowest-priority read.** `MSP_ATTITUDE` goes through the existing read-only session queue, at most every 100 ms (readiness), 150 ms (checklist, battery not yet declared) or 250 ms (motor choice), only when the queue was empty when the tick began, and after that tick's safety reads. It is never requested in safe-state initialization, the powered zero check, the battery-connected wait, a running motor, stop verification, ESC identification, restore, fault or recovery. An unsupported or malformed answer stops the polling and leaves the workflow untouched. The controller adds no timer and no connection.
+
+**Board alignment is information, not a second transform.** MSP attitude already includes it. The "FC board mounting" choice (upright or upside down, arrow direction) only changes the drawing; a difference from the reported alignment is described as either a drawing choice or a possible Betaflight configuration question (the page never changes an FC setting). Physical orientation checks are encouraged while on USB power only; while powered the page says to keep the aircraft secured.
+
+**Directions are labelled by source.** Configured direction (read from the mixer), User-declared (fallback) or Unknown, never presented as proof of rotation. Only the plain quad-X mixer is mapped.
+
+**Preferences are drawing choices, stored apart from safety.** `uavzones.aircraftviz.v1`, keyed by the shortened fingerprint (12 hex digits), at most 12 aircraft; no UID, not synced or shared, a different key from the recovery marker. Deleted from Privacy ("Aircraft preview choices"). A changed mixer, direction flag, board alignment, protocol or motor count since the save asks the person to review; it never blocks anything. The store lives outside `src/benchtest/` because the safety scan allows browser storage there only for the recovery marker.
+
+**three.js, loaded on demand.** Procedural geometry, a 508 kB (127 kB gzip) lazy chunk fetched only on the motor diagnostics page, rendering only when something changes (no rAF at rest), disposed when the preview is hidden or the connection ends, a 2D SVG fallback when WebGL is unavailable or the context is lost.
+
 ## Testing and process
 **Tests live in `tests/`; browser suites need the dev server on :5173 and Edge; external services mocked; Supabase tests run the real SQL on PGlite.** Suites must be parallel-safe (rules in `DEVELOPMENT.md`).
 

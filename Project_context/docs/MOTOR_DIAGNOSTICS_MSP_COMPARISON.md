@@ -283,3 +283,22 @@ A tag may be added to that list only by a reviewed code change, and only when th
 This is **source-verified firmware compatibility**, not a statement about any aircraft. Each session still has to pass every readiness gate and runtime interlock, and a per-session powered-zero verification, before any nonzero command. Earlier supervised hardware traces are kept as engineering evidence (`HARDWARE_EVIDENCE`); a separate powered-stop trace per board is no longer required for firmware authorization.
 
 Review notes for the tags approved on 2026-11-30: `msp.c`, `msp_protocol.h`, `blackbox.c`, `blackbox.h`, `blackbox_fielddefs.h`, `drivers/dshot.c`, `drivers/motor.h`, `drivers/motor_types.h` and `cli/settings.c` are byte-identical across 4.5.0 to 4.5.5; `drivers/motor.c` differs only in `motorShutdown` (shutdown delay for PWM protocols, and a bitbang reboot condition) and not in the command or stop conversion. 2025.12.5 differs in layouts and mask bits (kept in its own `versions.js` row); its stop conversion is textually unchanged. 2026.6.2 moved the DShot throttle scaling into helper functions (the stop pattern in this script no longer matches), so it is not approved.
+
+## 9. Read-only requests added for the aircraft preview (2026-12-02)
+
+Checked by reading `msp_protocol.h`, `msp.c`, `imu.c`, `mixer.h`, `mixer_init.c` and `mixer.c` of the tags **4.5.0, 4.5.5 and 2025.12.5** (the first and last of the approved list; the 4.5.x tags share these code paths), and the Betaflight Configurator's model view and motor-order diagrams (`src/js/model.ts`, `resources/motor_order/quad_x.svg`, `quad_x_reversed.svg`). Not run on hardware: **VERIFIED-SOURCE**, hardware validation outstanding.
+
+| Request | Id | Payload (little-endian) | Use |
+|---|---|---|---|
+| `MSP_ATTITUDE` | 108 | `roll` i16 (tenths of a degree), `pitch` i16 (tenths), `heading` u16 (degrees, `DECIDEGREES_TO_DEGREES(yaw)`, 0 to 359) | live attitude |
+| `MSP_BOARD_ALIGNMENT_CONFIG` | 38 | `roll`, `pitch`, `yaw` as i16 degrees (`boardAlignment()`) | shown as information; **never applied a second time** |
+| `MSP_MIXER_CONFIG` | 42 | `mixerMode` u8 (3 = `MIXER_QUADX`, 26 = `MIXER_QUADX_1234`), `yaw_motors_reversed` u8 | configured spin direction |
+| `MSP_STATUS_EX` (already read) | 150 | bytes 4 to 5: sensors (bit 0 ACC, 1 BARO, 2 MAG, 3 GPS, 4 RANGEFINDER, 5 GYRO) | whether a magnetometer is REPORTED |
+
+Conventions (from `imu.c`: `roll = atan2(...)`, `pitch = 90 deg - acos(...)`, `yaw = -atan2(...)`, `yaw < 0 -> += 3600`; the configurator renders `x = -pitch`, `y = -heading`, `z = -roll`): **positive roll is the right side down, positive pitch is the nose down** (the GPS-rescue comment in `imu.c` treats positive pitch as flying forward), **heading grows clockwise** seen from above. The preview uses the three.js frame (x right, y up, front -z) and Euler order YXZ with `y = -heading`, `x = -pitch`, `z = -roll`. MSP attitude already includes the board alignment and the sensor alignment, so the preview applies no second transform; its "FC board mounting" choice only changes how the board is drawn.
+
+Configured spin (Quad X, `yaw_motors_reversed` off, the Betaflight default): motor 1 (rear right) CW, 2 (front right) CCW, 3 (rear left) CCW, 4 (front left) CW, seen from above, from the configurator's Quad X diagram (arrow heads decoded from the SVG) and `mixerQuadX` in `mixer_init.c`. "Motor direction is reversed" turns all four around (the configurator ships a separate reversed diagram). Only mixer mode 3 is mapped; any other mixer, `QUADX_1234` included, is shown as Unknown. **Configured direction is not proof of how the ESCs and motors actually turn**, and RPM telemetry does not show the sense of rotation. The reversed-diagram arrowheads were not decoded individually (the file uses relative path syntax); the "all four reverse" rule rests on the configurator's help text ("expect the motor direction to be reversed and the propellers to be on accordingly") and is outstanding for a hardware check.
+
+Heading: without a calibrated magnetometer it is a gyro-integrated relative yaw. The preview always draws yaw relative to the first reading and never calls the heading absolute or verified.
+
+The allowlist grows by these three ids only (`tests/preflight-codec-unit.mjs`, `tests/aircraft-msp-unit.mjs`); no write, CLI, 4-way or reboot id changes. Configuration reads are made only for `BTFL`.

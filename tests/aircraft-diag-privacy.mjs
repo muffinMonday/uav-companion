@@ -35,5 +35,19 @@ async function open(seed) {
   ok(await p.locator('#aircraft-diag-card').isHidden(), 'the card hides once nothing is stored');
   await ctx.close();
 }
+// Aircraft preview choices (drawing choices only, aircraft-viz-prefs.js): own card, only while something is stored, deleted on its own
+{
+  const ctx = await b.newContext({ viewport: { width: 1100, height: 800 } });
+  await ctx.addInitScript(() => { if (!sessionStorage.__seededViz) { sessionStorage.__seededViz = '1'; localStorage.setItem('uavzones.aircraftviz.v1', JSON.stringify({ v: 1, aircraft: { a1b2c3d4e5f6: { fc: { upsideDown: true, yaw: 0 }, mounts: ['up', 'down', 'up', 'up'], spin: null, configSig: null, savedAt: '2026-12-02T00:00:00.000Z' } } })); localStorage.setItem('uavzones.benchtest.unclean.v1', 'marker'); } });
+  const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message));
+  await p.goto(URL0, { waitUntil: 'networkidle' }); await p.click('#privacy-btn');
+  ok(await p.locator('#aircraft-viz-card').isVisible() && /1 aircraft/.test(await p.locator('#aircraft-viz-stats').innerText()), 'with saved preview choices their own card is shown');
+  ok(/never sent anywhere/.test(await p.locator('#aircraft-viz-card .hint').first().innerText()) && !/serial/i.test((await p.locator('#aircraft-viz-card .hint').first().innerText()).replace(/never its serial number/, '')), 'it says the choices stay on this device and are not the serial number');
+  await p.click('#aircraft-viz-delete'); await p.waitForTimeout(300);
+  ok(await p.evaluate(() => localStorage.getItem('uavzones.aircraftviz.v1') === null), 'Delete removes the preview choices');
+  ok(await p.evaluate(() => localStorage.getItem('uavzones.benchtest.unclean.v1') === 'marker'), 'the safety recovery marker is a separate key and is not touched');
+  ok(await p.locator('#aircraft-viz-card').isHidden(), 'the card hides once nothing is stored');
+  await ctx.close();
+}
 console.log('errors:', errs.length ? errs : 'none');
 await b.close();

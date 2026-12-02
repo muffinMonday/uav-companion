@@ -142,7 +142,7 @@ try {
     // all four motors, one at a time
     const POS = ['rear-right', 'front-right', 'rear-left', 'front-left'];
     for (let m = 0; m < 4; m++) {
-      await p.click(`#btn-motor-${m + 1}`); await p.click('#btn-confirm-target');
+      await p.click('#btn-select-next'); await p.click('#btn-confirm-target'); // guided: the recommended motor is the next one in order
       await p.waitForFunction(() => !document.querySelector('#hold-start').disabled, null, { timeout: 20000 });
       await hold(p, '#hold-start', 1300);
       await waitState(p, 'RUNNING');

@@ -57,10 +57,14 @@ export function payloadFor(name, fc) {
     case 'MSP_DATAFLASH_SUMMARY': { const d = fc.dataflash; return [(d.ready ? 1 : 0) | (d.supported ? 2 : 0), ...le32(d.sectors), ...le32(d.total), ...le32(d.used)]; }
     case 'MSP_SDCARD_SUMMARY': { const s = fc.sdcard; return s ? [1, s.state, 0, ...le32(s.freeKB), ...le32(s.totalKB)] : [0, 0, 0, ...le32(0), ...le32(0)]; }
     case 'MSP_BOXIDS': return fc.boxIds;
+    // aircraft preview reads (synthetic values; HARDWARE-UNVERIFIED like the rest of this fixture)
+    case 'MSP_ATTITUDE': { const a = fc.attitude || { rollDeci: 0, pitchDeci: 0, headingDeg: 0 }; return [...le16(a.rollDeci & 0xffff), ...le16(a.pitchDeci & 0xffff), ...le16(a.headingDeg)]; }
+    case 'MSP_BOARD_ALIGNMENT_CONFIG': { const b = fc.boardAlignment || { rollDeg: 0, pitchDeg: 0, yawDeg: 0 }; return [...le16(b.rollDeg & 0xffff), ...le16(b.pitchDeg & 0xffff), ...le16(b.yawDeg & 0xffff)]; }
+    case 'MSP_MIXER_CONFIG': return [fc.mixerMode ?? 3, fc.yawMotorsReversed ? 1 : 0];
     case 'MSP_STATUS_EX': {
       const i = fc.boxIds.indexOf(0);
       const flags = fc.armed && i >= 0 ? (1 << i) >>> 0 : 0;
-      return [...le16(fc.cycleTimeUs ?? 250), ...le16(0), ...le16(0), ...le32(flags), 0, ...le16(10), 3, 0, 0, 32, ...le32(fc.armingDisableFlags), 0];
+      return [...le16(fc.cycleTimeUs ?? 250), ...le16(0), ...le16(fc.sensors ?? 0), ...le32(flags), 0, ...le16(10), 3, 0, 0, 32, ...le32(fc.armingDisableFlags), 0];
     }
     case 'MSP_MOTOR': return fc.motors.flatMap(le16);
     case 'MSP_MOTOR_TELEMETRY': return [fc.telemetry.length, ...fc.telemetry.flatMap((t) => [...le32(t.rpm), ...le16(t.invalidPct), t.temp, ...le16(t.volt), ...le16(t.cur), ...le16(t.cons)])];

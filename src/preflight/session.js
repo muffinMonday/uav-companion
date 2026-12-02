@@ -21,6 +21,7 @@ export class ReadOnlySession {
     this.closed = false;
     this.ctx = {}; // filled from MSP_API_VERSION so later decoders can follow API-dependent layouts
     this.parseErrors = 0;
+    this.queued = 0; // requests accepted and not yet settled: lets a low-priority caller skip a tick instead of queueing behind a busy link
     transport.onData((b) => this._onData(b));
     transport.onClose((r) => { this.closed = true; this._settle({ error: new MspError('transport-closed', String(r)) }); });
   }
@@ -60,10 +61,13 @@ export class ReadOnlySession {
       }
       throw last;
     };
+    this.queued++;
     const p = this.chain.then(run, run);
     this.chain = p.catch(() => {});
+    p.then(() => { this.queued--; }, () => { this.queued--; });
     return p;
   }
+  idle() { return this.queued === 0 && !this.closed; }
   async collectSnapshot(names = SNAPSHOT_READS) {
     const reads = {};
     for (const n of names) {
