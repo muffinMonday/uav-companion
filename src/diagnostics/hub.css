@@ -1,0 +1,17 @@
+/* Aircraft diagnostics hub: arrangement only, with the app's own tokens (no colour, size or radius of its own). */
+.hub .hub-usb{margin-top:var(--sp-3)}
+.hub .hub-usb-line{display:flex;align-items:center;gap:var(--sp-2);margin:0;font-weight:var(--fw-bold)}
+.hub .hub-usb-line[data-kind="ok"]{color:var(--ok)}
+.hub .hub-usb-line[data-kind="no"]{color:var(--no)}
+.hub .hub-usb-note{margin:var(--sp-2) 0 0}
+.hub .hub-usb-actions{margin-top:var(--sp-2);display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+.hub .hub-cards{list-style:none;margin:var(--sp-3) 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-3)}
+.hub .hub-card{display:flex;flex-direction:column;gap:var(--sp-2);margin:0;max-width:none}
+.hub .hub-card>.section-title{margin:0}
+.hub .hub-card>p{margin:0}
+.hub .hub-card>.btn{margin-top:auto;min-height:44px;align-self:stretch}
+.hub .hub-card-note:empty{display:none}
+@media (max-width:420px){.hub .hub-cards{grid-template-columns:minmax(0,1fr)}}
+.hub-bar{max-width:760px;margin:0 auto;padding:var(--sp-2) var(--sp-4) 0;display:flex;flex-wrap:wrap;gap:var(--sp-2);align-items:center}
+.hub-bar .btn{min-height:44px}
+.hub-bar[hidden],.hub [hidden]{display:none}

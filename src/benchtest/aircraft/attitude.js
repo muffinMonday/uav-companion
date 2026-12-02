@@ -73,10 +73,16 @@ export function headingKind(sensors) {
   return (sensors & 4) ? { kind: 'mag-reported', label: 'Heading (magnetometer reported, not verified)' } : { kind: 'relative', label: 'Relative yaw (no magnetometer reported)' };
 }
 
+// Attitude is computed from the accelerometer (and gyro); without a reported accelerometer it is not live information. STATUS_EX sensors bit 0 = ACC.
+// Reported presence only: an unknown value (status not read yet) is not treated as missing.
+export const accelerometerMissing = (sensors) => Number.isInteger(sensors) && (sensors & 1) === 0;
+
 // How the preview should talk about the attitude right now.
-//   attitude: the last valid reading or null; ageMs: its age or null; connected: transport available; poll: the controller's polling state
-export function describeAttitude({ attitude, ageMs, connected, poll }) {
+//   attitude: the last valid reading or null; ageMs: its age or null; connected: transport available; poll: the controller's polling state;
+//   sensors: the STATUS_EX sensors mask or null
+export function describeAttitude({ attitude, ageMs, connected, poll, sensors }) {
   const state = poll && poll.state;
+  if (connected && accelerometerMissing(sensors)) return { status: 'unsupported', live: false, noAccelerometer: true, label: 'No accelerometer is reported by the flight controller, so the attitude is not live and the model is not driven.' };
   if (state === 'unsupported') return { status: 'unsupported', live: false, label: 'Live attitude is not available from this flight controller.' };
   if (!attitude) {
     if (state === 'paused') return { status: 'paused', live: false, label: 'Live attitude is paused (see the reason below). No reading yet.' };

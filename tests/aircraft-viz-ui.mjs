@@ -11,7 +11,7 @@ const VITE = path.join(ROOT, 'node_modules/vite/bin/vite.js');
 const PORT = 5241;
 const child = spawn(process.execPath, [VITE, '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { cwd: ROOT, env: { ...process.env, VITE_BENCH_PHASE3: '1', VITE_BENCH_FOURWAY: 'synthetic' }, stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('vite did not start')), 60000); child.stdout.on('data', (d) => { if (/Local:|ready in/i.test(String(d))) { clearTimeout(t); resolve(); } }); });
-const URL0 = `http://127.0.0.1:${PORT}/motor-diagnostics/?synthetic=1`;
+const URL0 = `http://127.0.0.1:${PORT}/motor-diagnostics/?synthetic=1&view=motors`;
 const b = await chromium.launch({ channel: CHANNEL, headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errs = [];
 const text = (p, s) => p.locator(s).innerText();

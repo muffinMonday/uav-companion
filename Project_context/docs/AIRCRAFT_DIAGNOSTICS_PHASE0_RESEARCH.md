@@ -1,7 +1,7 @@
 # Aircraft Diagnostics Expansion: Phase 0 research (MSP capability, shared USB, 3D altitude)
 
 **Status:** Phase 0 complete 2026-12-02 (documentation only; no application source changed, no MSP request or allowlist entry added, nothing deployed). Phase 1 is **not started**.
-**Owner decisions D-1 to D-7 recorded 2026-12-02** (all approved, D-1 with a refinement; section 10.3). The decision record is documentation only: no source change, no deployment, Phase 1 not begun and not yet authorized to begin.
+**Owner decisions D-1 to D-7 recorded 2026-12-02** (all approved, D-1 with a refinement; section 10.3). Phase 1 was implemented on 2026-12-03 (see `DECISIONS.md`, "Aircraft diagnostics Phase 1", and `CURRENT_STATUS.md`); Phases 2 to 5 are not started.
 **Backlog:** [`backlogs/for-review/UAV_COMPANION_AIRCRAFT_DIAGNOSTICS_EXPANSION_BACKLOG.md`](backlogs/for-review/UAV_COMPANION_AIRCRAFT_DIAGNOSTICS_EXPANSION_BACKLOG.md) (sections 3 and 9).
 **Prior evidence reused, not repeated:** [`MOTOR_DIAGNOSTICS_MSP_COMPARISON.md`](MOTOR_DIAGNOSTICS_MSP_COMPARISON.md) (identity, status, attitude, motor layouts; 4.5.x vs 2025.12.5 mask bits), [`MOTOR_DIAGNOSTICS_HAZARD_ANALYSIS.md`](MOTOR_DIAGNOSTICS_HAZARD_ANALYSIS.md), `DECISIONS.md` ("Motor diagnostics: USB ownership, session lifecycle and aircraft refinements").
 

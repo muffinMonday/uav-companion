@@ -10,7 +10,7 @@ import { createAircraftViewer } from './viewer.js';
 import { buildSceneSpec } from './scene-spec.js';
 import { guidedPlan } from './guided.js';
 import { ARROW_WORDS, compareAlignment, configSignature, describeFc, normalizeFc, normalizeMounts, resolveSpin } from './model.js';
-import { describeAttitude, headingKind } from './attitude.js';
+import { accelerometerMissing, describeAttitude, headingKind } from './attitude.js';
 import { batteryView, LIMITS as BATTERY_LIMITS, MAX_CELL_PRESETS, sanitizeBattery } from './battery.js';
 import { motorDetail } from './labels.js';
 import { defaultPrefs, loadPrefs, savePrefs } from '../../aircraft-viz-prefs.js';
@@ -237,8 +237,8 @@ export function createAircraftWorkspace({ controller, onMotorRequest = () => {},
     for (const m of spec.motors) m.focused = focused === m.motor;
     lastSpec = spec;
     const connected = !!v.caps.transportAvailable && v.caps.state !== STATE.DISCONNECTED;
-    const st = describeAttitude({ attitude: a.attitude, ageMs: a.attitude ? a.attitude.ageMs : null, connected, poll: a.attitudePoll });
-    const att = a.attitude ? { rollDeg: a.attitude.rollDeg, pitchDeg: a.attitude.pitchDeg, headingDeg: a.attitude.headingDeg } : null;
+    const st = describeAttitude({ attitude: a.attitude, ageMs: a.attitude ? a.attitude.ageMs : null, connected, poll: a.attitudePoll, sensors: a.sensors });
+    const att = a.attitude && !st.noAccelerometer ? { rollDeg: a.attitude.rollDeg, pitchDeg: a.attitude.pitchDeg, headingDeg: a.attitude.headingDeg } : null;
     if (viewer) viewer.update(spec, att);
     paint(v, spec, spin, st, att, a, plan, analysis);
   }
@@ -315,6 +315,7 @@ export function createAircraftWorkspace({ controller, onMotorRequest = () => {},
   // was the real limit of how quickly the model followed the aircraft.
   function onAtt(a) {
     if (!viewer || root.hidden || destroyedFlag) return;
+    if (lastView && lastView.aircraft && accelerometerMissing(lastView.aircraft.sensors)) return; // no accelerometer reported: not live
     const att = { rollDeg: a.rollDeg, pitchDeg: a.pitchDeg, headingDeg: a.headingDeg };
     viewer.liveAttitude(att);
     paintNumbers(att, viewer.relativeYaw());

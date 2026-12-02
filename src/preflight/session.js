@@ -22,8 +22,19 @@ export class ReadOnlySession {
     this.ctx = {}; // filled from MSP_API_VERSION so later decoders can follow API-dependent layouts
     this.parseErrors = 0;
     this.queued = 0; // requests accepted and not yet settled: lets a low-priority caller skip a tick instead of queueing behind a busy link
-    transport.onData((b) => this._onData(b));
-    transport.onClose((r) => { this.closed = true; this._settle({ error: new MspError('transport-closed', String(r)) }); });
+    this._onDataCb = (b) => this._onData(b);
+    this._onCloseCb = (r) => { this.closed = true; this._settle({ error: new MspError('transport-closed', String(r)) }); };
+    transport.onData(this._onDataCb);
+    transport.onClose(this._onCloseCb);
+  }
+  // Ends this session: detaches from the transport (so a later session on it never sees this one's traffic), fails the request in flight and
+  // makes every queued request fail at once. Idempotent. It does not close the transport.
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true; this.closed = true;
+    if (this.t.offData) this.t.offData(this._onDataCb);
+    if (this.t.offClose) this.t.offClose(this._onCloseCb);
+    this._settle({ error: new MspError('transport-closed', 'session ended') });
   }
   _settle(result) { const p = this.pending; if (!p) return; this.pending = null; clearTimeout(p.timer); result.error ? p.reject(result.error) : p.resolve(result.frame); }
   _onData(bytes) {

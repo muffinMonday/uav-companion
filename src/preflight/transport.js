@@ -13,6 +13,12 @@ export class Transport {
   constructor(kind) { this.kind = kind; this._data = []; this._close = []; }
   onData(cb) { this._data.push(cb); }
   onClose(cb) { this._close.push(cb); }
+  // Listener removal: a session that is finished must be able to detach, or a second session on the same transport would see its traffic.
+  offData(cb) { this._data = this._data.filter((f) => f !== cb); }
+  offClose(cb) { this._close = this._close.filter((f) => f !== cb); }
+  // A transport for the same underlying port, to open again after this one was closed (the USB handoff closes and reopens; it never shares an open port).
+  // Null when the kind cannot be reopened by the caller.
+  sibling() { return null; }
   _emitData(bytes) { for (const cb of this._data) cb(bytes); }
   _emitClose(reason) { for (const cb of this._close) cb(reason); }
   write(bytes) {
@@ -48,6 +54,7 @@ export class WebSerialTransport extends Transport {
     })();
   }
   info() { try { return this.port.getInfo ? this.port.getInfo() : {}; } catch { return {}; } }
+  sibling() { return new WebSerialTransport(this.port, { baudRate: this.baudRate }); } // a permitted port reopens without a new user gesture
   _write(bytes) { return this._writer.write(bytes); }
   // Cancels the reader, releases both locks and closes the port, once. Resolves to null, or to the first real failure (an already
   // closed or already lost port is not a failure). Never throws.
@@ -87,6 +94,7 @@ export class MockTransport extends Transport {
     const send = () => { if (!this.closed) this._emitData(out); };
     if (this.delayMs) setTimeout(send, this.delayMs); else queueMicrotask(send);
   }
+  sibling() { return this; } // the synthetic port reopens after a close
   disconnect(reason = 'disconnected') { this.closed = true; this._emitClose(reason); }
   async close() { if (this.openCount > this.closeCount) this.closeCount++; this.closed = true; if (this.failClose) throw new MspError('close-failed', 'The USB port could not be released'); }
 }

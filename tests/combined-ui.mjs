@@ -22,7 +22,7 @@ const vite = await startVite(5192, { VITE_BENCH_PHASE3: '1' });
 const b = await chromium.launch({ channel: CHANNEL, headless: true });
 const errs = [];
 const LAB = 'http://127.0.0.1:5192/tools/motor-bench-lab/';
-const USER = 'http://127.0.0.1:5192/motor-diagnostics/';
+const USER = 'http://127.0.0.1:5192/motor-diagnostics/?view=motors';
 const text = (p, sel) => p.locator(sel).innerText();
 const waitState = (p, s, timeout = 25000) => p.waitForSelector(`#bt-state[data-state="${s}"]`, { timeout, state: 'attached' });
 async function hold(p, sel, ms = 1200) {
