@@ -46,6 +46,16 @@ function attachOverflow(container, buttons) {
   container.append(more, menu);
 }
 
+/** Runs `fn` once, after the next frame has been painted (or after 300 ms: a hidden tab gets no frame). Returns a function that cancels it. */
+function afterFrame(fn) {
+  let done = false, raf = 0, t1 = 0, t2 = 0;
+  const stop = () => { done = true; cancelAnimationFrame(raf); clearTimeout(t1); clearTimeout(t2); };
+  const run = () => { if (done) return; stop(); fn(); };
+  raf = requestAnimationFrame(() => { t1 = setTimeout(run, 0); });
+  t2 = setTimeout(run, 300);
+  return stop;
+}
+
 export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
   const store = poi.store;
   const cin = poi.checkin;
@@ -63,12 +73,35 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
 
   // ---------- the list ----------
   let dayShown = null;    // the day the flip card shows, drawn on the map while the trip screen is on show
-  const syncDay = () => poi.showDay?.(dayShown && panel.isOpen() && panel.getTab() === 'trips' ? dayShown.tripId : null, dayShown?.date);
+  // The day on show is drawn on the map after the trip screen's first frame, not inside the click that opened it: a day of long road legs costs more than the screen itself.
+  // The work draws whatever is wanted when it runs (never what was wanted when it was queued), so a trip that was closed or switched in between is not drawn late;
+  // taking a day off the map is done at once. The same day is not handed to the map twice: the map redraws it itself when a marker, the selection or the view changes.
+  let drawnDay = null;    // "tripId|date" last handed to the map, or null
+  let dayWork = null;     // cancels the queued draw
+  const wantedDay = () => (dayShown && panel.isOpen() && panel.getTab() === 'trips' ? dayShown : null);
+  const dayKey = (d) => (d ? d.tripId + '|' + d.date : null);
+  function applyDay() {
+    dayWork?.(); dayWork = null;
+    const want = wantedDay(), key = dayKey(want);
+    if (key === drawnDay) return;
+    drawnDay = key;
+    poi.showDay?.(want ? want.tripId : null, want?.date);
+  }
+  const syncDay = () => {
+    const want = wantedDay();
+    if (!want) { applyDay(); return; }
+    if (dayKey(want) === drawnDay) { dayWork?.(); dayWork = null; return; } // back on the day already drawn: nothing to do
+    dayWork ??= afterFrame(() => { dayWork = null; applyDay(); });
+  };
   panel.onChange?.(syncDay);
   let openId = null;      // the trip whose detail screen is showing, or null for the list
   const forecastListeners = new Set();
   const detailListeners = new Set(); // fn(open: boolean), on every render(); see onDetailChange below
-  const tw = createTripWeather({ onChange: () => { render(); for (const fn of forecastListeners) fn(); } }); // per-day forecasts, only while automatic weather is on
+  // A forecast arriving changes the weather icons on the cards and the weather line of the day on show, nothing else: those are painted in place, once per frame however many
+  // answers came, and the trip screen is not built again (that lost the check-in buttons, typing and scroll position of the open page).
+  let refreshWeather = null;      // repaints the weather line of the page the open trip shows; null with no trip open
+  let weatherWork = null;
+  const tw = createTripWeather({ onChange: () => { weatherWork ??= afterFrame(() => { weatherWork = null; if (!openId) renderList({ ensure: false }); refreshWeather?.(); for (const fn of forecastListeners) fn(); }); } }); // per-day forecasts, only while automatic weather is on
   const pageOf = new Map();       // tripId -> the page (day) of its flip card, kept while the page is open
   let revealStop = null;          // while a trip's detail is drawn: brings one stop's row into view, turning to its day first
   const zoneChecks = new Map(); // tripId -> Map(markerId -> { sig, s }): what the map data says about each stop, until the page closes
@@ -166,7 +199,8 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     };
   }
 
-  function render() {
+  /** The list of trips (the cards, the hero, the past trips). `ensure: false`: do not ask for forecasts (a forecast arriving is not a reason to ask again). */
+  function renderList({ ensure = true } = {}) {
     const trips = sortTrips(store.trips());
     const items = store.items();
     const today = todayISO();
@@ -186,21 +220,53 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     // only) card read as an exact duplicate with no visual distinction a user could point to - so the list below the hero omits it.
     for (const t of trips) { if (t.id === heroId) continue; (past.includes(t) ? pastList : list).append(tripCard(t, items, today)); }
     pastBox.hidden = !past.length;
-    if (getPrivacy().autoWeather) {
+    if (ensure && getPrivacy().autoWeather) {
       tw.prune(trips.map((t) => t.id));
       for (const t of trips.filter((x) => !past.includes(x) && tripLength(x)).slice(0, 6)) tw.ensure(t.id, forecastSpots(planDays(items, t).days, today));
     }
     $('trips-past-title').textContent = 'Past trips (' + past.length + ')';
+  }
+  /** The screen of the open trip (or none: the list shows). Separate from the list, so opening a trip does not build the cards it is about to hide. */
+  function renderOpen() {
     const open = openId && store.getTrip(openId);
     if (!open) openId = null;
     listCard.hidden = !!open; aiCard.hidden = !!open; detail.hidden = !open;
     for (const fn of detailListeners) fn(!!open); // Review 01 S10.4 (TRIP-02/NAV-07): the new shell's full-screen expand and Back handling, wired in shell/nav.js; a no-op without a listener
-    revealStop = null;
-    if (open) renderDetail(open, items, today);
+    revealStop = null; refreshWeather = null;
+    if (!open) { cin.unbind('trips'); delete detail.dataset.tripId; return; } // nothing to keep up to date while the list shows
+    const keep = detail.dataset.tripId === open.id ? captureDetail() : null; // the same trip drawn again: what the person was doing stays
+    renderDetail(open, store.items(), todayISO());
+    detail.dataset.tripId = open.id;
+    if (keep) restoreDetail(keep);
+  }
+  function render() { renderList(); renderOpen(); }
+
+  // ---------- keeping the open page as it is across a redraw ----------
+  detail.addEventListener('input', (e) => { if (e.target?.dataset) e.target.dataset.dirty = '1'; }); // typed into, not yet saved
+  const fieldSig = (f) => `${f.tagName}|${f.type ?? ''}|${f.getAttribute('aria-label') || f.placeholder || f.name || f.textContent || ''}`;
+  function captureDetail() {
+    const scrolls = [];
+    for (let n = detail.parentElement; n; n = n.parentElement) if (n.scrollTop > 0) scrolls.push([n, n.scrollTop]);
+    const fields = [...detail.querySelectorAll('input, textarea')].filter((f) => f.dataset.dirty === '1' && f.type !== 'checkbox' && f.type !== 'radio').map((f) => ({ sig: fieldSig(f), value: f.value }));
+    const a = document.activeElement;
+    const focus = a && a !== document.body && detail.contains(a) && a.matches('input, textarea, button') ? { sig: fieldSig(a), start: a.selectionStart ?? null, end: a.selectionEnd ?? null } : null;
+    const folds = [...detail.querySelectorAll('details')].map((d) => d.open);
+    return { scrolls, fields, focus, folds };
+  }
+  function restoreDetail({ scrolls, fields, focus, folds }) {
+    const all = [...detail.querySelectorAll('input, textarea')];
+    for (const f of fields) { const x = all.find((e) => !e.dataset.dirty && fieldSig(e) === f.sig); if (x) { x.value = f.value; x.dataset.dirty = '1'; } }
+    const ds = [...detail.querySelectorAll('details')];
+    if (ds.length === folds.length) ds.forEach((d, i) => { d.open = folds[i]; });
+    if (focus) {
+      const x = [...detail.querySelectorAll('input, textarea, button')].find((e) => fieldSig(e) === focus.sig);
+      if (x) { x.focus({ preventScroll: true }); if (focus.start !== null && x.setSelectionRange) { try { x.setSelectionRange(focus.start, focus.end); } catch { /* a type that has no selection */ } } }
+    }
+    for (const [n, top] of scrolls) n.scrollTop = top;
   }
 
   // ---------- one trip: warnings, the days, notes and the checklist ----------
-  function openDetail(id) { openId = id; render(); panel.open('trips'); $('pane-trips').scrollTop = 0; detail.scrollIntoView({ block: 'start' }); }
+  function openDetail(id) { openId = id; renderOpen(); panel.open('trips'); $('pane-trips').scrollTop = 0; detail.scrollIntoView({ block: 'start' }); }
   function closeDetail() { openId = null; dayShown = null; syncDay(); render(); }
 
   async function runZoneCheck(t, stops, btn) {
@@ -273,7 +339,6 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     // the days
     const units = getDistanceSettings().units;
     const plan = planDays(items, t);
-    const fc = tw.get(t.id);
     const limit = getWindLimit();
     const sm = sideQuestMap(items); // each main stop's Side Quests, folded under it until it is tapped
     const stopRow = (it, day, dragKey, parentId) => { // dragKey: the date of the day page it is on (rows there can be held and dragged)
@@ -324,6 +389,15 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
       const nav = el('div', 'flip-nav'); nav.append(prev, title, next);
       const body = el('div', 'flip-body'), dots = el('div', 'flip-dots');
       flip.append(nav, body, dots);
+      const paintWeather = () => { // the day's forecast line, first in the page; also called on its own when a forecast arrives
+        const pg = pages[at], w = pg?.day && tw.get(t.id)?.[pg.day.date];
+        let line = body.querySelector(':scope > .plan-wx');
+        if (!w) { line?.remove(); return; }
+        if (!line) { line = el('small', 'plan-wx'); body.prepend(line); }
+        line.className = 'plan-wx' + (limit !== null && w.wind !== null && w.wind > limit ? ' over' : '');
+        line.textContent = dayWeatherText(w); line.title = weatherInfo(w.code).label;
+      };
+      refreshWeather = paintWeather;
       const paint = (dir) => {
         const pg = pages[at];
         body.replaceChildren(); dots.replaceChildren();
@@ -331,8 +405,7 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
         title.textContent = pg.day ? 'Day ' + pg.day.day + ' of ' + plan.days.length + ' · ' + formatDate(pg.day.date) : pg.label + ' (' + pg.list.length + ')';
         if (pg.day) {
           const d = pg.day;
-          const w = fc?.[d.date];
-          if (w) { const line = el('small', 'plan-wx' + (limit !== null && w.wind !== null && w.wind > limit ? ' over' : ''), dayWeatherText(w)); line.title = weatherInfo(w.code).label; body.append(line); }
+          paintWeather();
           const seen = visitedCount(stops);
           if (seen.done || (cin.enabled() && seen.total)) body.append(el('small', 'plan-km', seen.done + ' of ' + seen.total + ' visited'));
           if (d.km >= 0.1) body.append(el('small', 'plan-km', '≈ ' + fmtDistance(d.km * 1000, units) + ' between stops'));
@@ -391,7 +464,7 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     notes.append(el('h3', '', 'Notes'));
     const ta = el('textarea'); ta.rows = 4; ta.maxLength = MAX_NOTES; ta.value = t.notes ?? ''; ta.placeholder = 'Anything to remember for this trip';
     ta.setAttribute('aria-label', 'Trip notes');
-    ta.addEventListener('change', () => { store.updateTrip(t.id, { notes: ta.value }); });
+    ta.addEventListener('change', () => { delete ta.dataset.dirty; store.updateTrip(t.id, { notes: ta.value }); }); // saved: no longer "typed, not yet saved"
     notes.append(ta, el('small', 'hint', 'Saved in this browser when you leave the box.'));
     detail.append(notes);
 
@@ -417,6 +490,7 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
       const text = input.value.trim();
       if (!text) return;
       if (list0.length >= MAX_CHECKLIST) { toast('A checklist can have ' + MAX_CHECKLIST + ' items.'); return; }
+      input.value = ''; delete input.dataset.dirty; // taken: the redraw the save causes must not put the text back
       store.updateTrip(t.id, { checklist: [...list0, { text, done: false }] });
       detail.querySelector('.check-add input')?.focus();
     };

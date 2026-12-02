@@ -34,6 +34,8 @@ export const OWNERS = [
   ['src/pointweather.js', ['pointcheck-weather', 'pointcheck-popup']],
   ['src/view.js', ['pointcheck-weather', 'pointcheck-popup']],
   ['src/party-ui.js', ['live', 'party']],
+  ['src/trips-ui.js', ['trips-open', 'trips', 'tripplan', 'tripstouch', 'tripview', 'shell-nav']],
+  ['src/panel.js', ['trips-open', 'tabpill', 'paneltall', 'gestures', 'shell-nav']],
   ['src/shell/route-summary.js', ['mobile-ux-shell', 'shell-nav']],
   ['src/checkin-ui.js', ['checkin', 'checkin-states', 'tripstouch']],
   ['src/marker-actions.js', ['marker-actions-menu', 'marker-host-s6', 'tools']],

@@ -30,7 +30,8 @@ export function initPanel() {
   }
   new ResizeObserver(() => movePill(false)).observe(tabBar);
 
-  function selectTab(name, focus = false) {
+  /** `notify: false` is for open(), whose setOpen() tells the listeners once, with both the tab and the panel in their final state. */
+  function selectTab(name, focus = false, notify = true) {
     if (!panes.has(name)) return;
     const was = current;
     current = name;
@@ -41,8 +42,9 @@ export function initPanel() {
       if (on && focus) t.focus();
     }
     for (const [k, el] of panes) el.hidden = k !== name;
-    movePill(was !== name && !panel.hidden);
-    changed();
+    // the pill only moves for another tab, or when the panel was closed (it could not be measured then); a tab opened again is where the pill already is (a resize is the observer's)
+    if (was !== name || panel.hidden) movePill(was !== name && !panel.hidden);
+    if (notify) changed();
   }
 
   function openPrivacy() {
@@ -59,12 +61,13 @@ export function initPanel() {
   }
 
   function setOpen(open) {
+    const wasHidden = panel.hidden;
     panel.hidden = !open;
     dock.hidden = open;
     if (!open) closePrivacy({ focus: false });
     for (const b of dock.querySelectorAll('#dock-expand, button[data-tab]')) b.setAttribute('aria-expanded', String(open));
     mark();
-    if (open) movePill(false);
+    if (open && wasHidden) movePill(false);
     if (open) openers.forEach((fn) => fn());
     changed();
   }
@@ -103,7 +106,7 @@ export function initPanel() {
   onSwipe(dock, { direction: 'down', distance: 28, follow: circle, ignore: '[data-no-swipe]', enabled: () => isFolded() && !dock.hidden, onDismiss: () => setFolded(false) });
   if (loadPrefs().railFolded) setFolded(true, { save: false, focus: false });
 
-  function open(tab, { save = true } = {}) { selectTab(tab || current); setOpen(true); if (save) remember(false); }
+  function open(tab, { save = true } = {}) { selectTab(tab || current, false, false); setOpen(true); if (save) remember(false); }
   function close({ instant = false } = {}) {
     if (panel.hidden) { setOpen(false); return; }
     const done = () => { setOpen(false); remember(true); (isFolded() ? circle : $('dock-expand'))?.focus(); };
