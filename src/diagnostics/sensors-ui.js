@@ -417,10 +417,13 @@ export function mountFlightSensors(root, opts) {
     const cv = coordinator.view();
     compat = evaluateSensorCompatibility(cv.identity);
     const idStr = identityText(cv.identity);
-    connBadge.className = `badge dg-conn ${cv.state === COORD.READ_ONLY ? 'ok' : cv.state === COORD.RECOVERY ? 'no' : ''}`.trim();
-    connBadge.replaceChildren(icon('usb'), document.createTextNode(cv.state === COORD.READ_ONLY ? (idStr ? `Connected · ${idStr}` : 'Connected') : 'Not connected'));
+    const badgeTail = idStr
+      ? (cv.identityStatus === 'retrying' ? `Connected · ${idStr} (retrying…)` : cv.identityStatus === 'incomplete' ? `Connected · ${idStr} (incomplete)` : `Connected · ${idStr}`)
+      : (cv.identityStatus === 'identifying' || cv.identityStatus === 'retrying' ? 'Connected · Identifying…' : cv.identityStatus === 'incomplete' ? 'Connected · Identity incomplete' : 'Connected');
+    connBadge.className = `badge dg-conn ${cv.state === COORD.READ_ONLY ? (compat.status === 'transport-error' ? 'no' : 'ok') : cv.state === COORD.RECOVERY ? 'no' : ''}`.trim();
+    connBadge.replaceChildren(icon('usb'), document.createTextNode(cv.state === COORD.READ_ONLY ? badgeTail : 'Not connected'));
     compatLine.textContent = cv.state === COORD.READ_ONLY
-      ? (compat.verified ? compat.label : compat.reason)
+      ? (compat.verified || compat.status === 'identifying' ? compat.label : compat.reason)
       : 'Connect a flight controller over USB to run read-only Flight Sensor diagnostics.';
 
     const v = wf.view();
@@ -452,6 +455,9 @@ export function mountFlightSensors(root, opts) {
     if (cv.state !== COORD.READ_ONLY) {
       msg = cv.error || 'Flight controller is not connected in read-only mode. Connect USB below or from the hub.';
       kind = 'no';
+    } else if (compat.status === 'identifying') {
+      msg = compat.reason || compat.label;
+      kind = 'unk';
     } else if (!compat.verified) {
       msg = compat.reason;
       kind = 'no';
@@ -522,11 +528,24 @@ export function mountFlightSensors(root, opts) {
     stageCard.append(gpsRow);
 
     const acts = el('div', 'fs-actions');
+    const canRetryId = !compat.verified && compat.status !== 'unverified' && cv.canRetryIdentity && coordinator.retryIdentity;
+    if (canRetryId) {
+      acts.append(button('Retry identification', async () => {
+        releaseLease();
+        lastLeaseError = '';
+        await coordinator.retryIdentity();
+        const nextCv = coordinator.view();
+        if (visible && nextCv.state === COORD.READ_ONLY && evaluateSensorCompatibility(nextCv.identity).verified) {
+          await ensureLease();
+        }
+        paintAll();
+      }, { id: 'fs-btn-retry-id', primary: true }));
+    }
     const startBtn = button('Start Flight Sensor checks', async () => {
       const ok = await ensureLease();
       if (!ok) return;
       wf.startWorkflow();
-    }, { id: 'fs-btn-start', primary: true, disabled: !compat.verified });
+    }, { id: 'fs-btn-start', primary: !canRetryId, disabled: !compat.verified });
     acts.append(startBtn);
     stageCard.append(acts);
   }
@@ -828,13 +847,18 @@ export function mountFlightSensors(root, opts) {
     return Object.values(stats).reduce((a, s) => a + (s.dropouts || 0), 0);
   }
 
-  // Rebuilds ONLY the discrete stage card when screen / stage / substep / tiltIndex / exercisePhase / connection changes!
+  // Rebuilds ONLY the discrete stage card when screen / stage / substep / tiltIndex / exercisePhase / connection / identity changes!
   function paintStructure() {
     const cv = coordinator.view();
+    // Always evaluate fresh compatibility from current coordinator identity BEFORE comparing lastStructureKey
+    // so identity completion or retry transitions are never dropped by a stale cached compat.verified value.
+    compat = evaluateSensorCompatibility(cv.identity);
     const v = wf.view();
     const st = v.stage;
     const key = [
-      cv.state, compat.verified, v.screen, v.includeGps, v.started,
+      cv.state, cv.identityStatus, cv.canRetryIdentity,
+      compat.verified, compat.status, compat.label,
+      v.screen, v.includeGps, v.started,
       v.sensors.known, v.sensors.raw,
       st ? st.id : '', st ? st.state : '', st ? st.substep : '',
       st ? st.paused : '', st ? st.tiltIndex : '', st ? st.exercisePhase : '',
@@ -1055,12 +1079,14 @@ export function mountFlightSensors(root, opts) {
   });
 
   const offCoord = coordinator.subscribe((cv) => {
+    compat = evaluateSensorCompatibility(cv.identity);
     if (cv.state !== COORD.READ_ONLY) {
       if (poller && poller.isRunning()) handleInterrupted('connection-ended');
       else { stopPolling(); lease = null; }
       fingerprint = null;
-    } else if (visible && !lease && !acquiring && wf.view().screen === 'setup') {
-      // Refresh compatibility & sensor presence when newly connected
+      wf.updateSensors(parseSensorsMask(null));
+    } else if (visible && compat.verified && !lease && !acquiring && wf.view().screen === 'setup') {
+      // Refresh sensor presence only after firmware/API identity is verified (never competes with identity reads/retries).
       ensureLease();
     }
     paintAll();
@@ -1073,7 +1099,9 @@ export function mountFlightSensors(root, opts) {
     async enter() {
       visible = true;
       lastLeaseError = '';
-      if (coordinator.view().state === COORD.READ_ONLY) {
+      const cv = coordinator.view();
+      compat = evaluateSensorCompatibility(cv.identity);
+      if (cv.state === COORD.READ_ONLY && compat.verified) {
         await ensureLease();
       }
       paintAll();
@@ -1084,6 +1112,7 @@ export function mountFlightSensors(root, opts) {
       if (v.stage && v.stage.state === STAGE_STATE.COLLECTING && !v.stage.paused) {
         wf.pauseCollection(performance.now());
       }
+      if (coordinator.cancelIdentityRetry) coordinator.cancelIdentityRetry();
       releaseLease();
       releaseCharts();
       if (viewer) { viewer.destroy(); viewer = null; }

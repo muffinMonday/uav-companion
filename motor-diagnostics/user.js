@@ -56,7 +56,9 @@ if (!benchEnabled()) {
     } else { returnBtn.disabled = false; returnNote.textContent = ''; }
   }
   function show(next) {
+    const switching = view !== next;
     if (view === 'sensors' && next !== 'sensors') sensorsUi.leave();
+    if (switching && coordinator.cancelIdentityRetry) coordinator.cancelIdentityRetry();
     view = next;
     hubRoot.hidden = next !== 'hub'; sensorsRoot.hidden = next !== 'sensors'; root.hidden = next !== 'motors'; histRoot.hidden = next !== 'history'; bar.hidden = next === 'hub';
     if (next !== 'history' && historyDestroy) { historyDestroy(); historyDestroy = null; histRoot.replaceChildren(); }

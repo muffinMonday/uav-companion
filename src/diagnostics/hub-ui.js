@@ -4,6 +4,7 @@
 // Text goes in through textContent (the app's el() builder); nothing from the flight controller is interpreted as markup.
 import { button, el, icon } from '../preflight/ui-parts.js';
 import { COORD } from './coordinator.js';
+import { evaluateSensorCompatibility } from './sensor-compat.js';
 
 const VARIANT_NAMES = Object.freeze({ BTFL: 'Betaflight', CLFL: 'Cleanflight', INAV: 'INAV', EMUF: 'EmuFlight', QUIC: 'Quicksilver' });
 const clip = (v, n = 32) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e]/g, '').trim().slice(0, n) : '');
@@ -19,7 +20,19 @@ export function identityText(identity) {
 
 export function usbSummary(view) {
   switch (view.state) {
-    case COORD.READ_ONLY: { const id = identityText(view.identity); return { text: id ? `Connected · ${id}` : 'Connected', kind: 'ok', icon: 'usb' }; }
+    case COORD.READ_ONLY: {
+      const id = identityText(view.identity);
+      const idSt = view.identityStatus;
+      if (id) {
+        if (idSt === 'retrying') return { text: `Connected · ${id} (retrying identification…)`, kind: 'ok', icon: 'usb' };
+        if (idSt === 'incomplete') return { text: `Connected · ${id} (identity incomplete)`, kind: 'ok', icon: 'usb' };
+        return { text: `Connected · ${id}`, kind: 'ok', icon: 'usb' };
+      }
+      if (idSt === 'identifying' || idSt === 'retrying') return { text: 'Connected · Identifying…', kind: 'ok', icon: 'usb' };
+      if (idSt === 'incomplete') return { text: 'Connected · Identity incomplete', kind: 'ok', icon: 'usb' };
+      if (idSt === 'transport-error') return { text: 'Connected · Identification error', kind: 'no', icon: 'alert' };
+      return { text: 'Connected', kind: 'ok', icon: 'usb' };
+    }
     case COORD.CLOSING: return { text: 'Closing the USB connection…', kind: '', icon: 'clock' };
     case COORD.MOTOR_OWNED: return { text: 'In use by the Motor Bench', kind: '', icon: 'usb' };
     case COORD.RECOVERY: return { text: 'Motor Bench recovery in progress', kind: 'no', icon: 'alert' };
@@ -72,13 +85,17 @@ export function mountHub(root, opts) {
     const s = usbSummary(v);
     usbLine.replaceChildren(icon(s.icon), document.createTextNode(s.text));
     usbLine.dataset.state = v.state; usbLine.dataset.kind = s.kind;
-    usbNote.textContent = v.error || (v.state === COORD.DISCONNECTED ? (opts.realAvailable ? 'Connect a flight controller over USB, or open the Motor Bench or the saved results without one.' : 'Web Serial is not available in this browser, so no flight controller can be connected here. Saved results can still be viewed.') : '');
+    const idCompat = v.state === COORD.READ_ONLY && (v.identityStatus === 'incomplete' || v.identityStatus === 'transport-error' || v.identityStatus === 'retrying')
+      ? evaluateSensorCompatibility(v.identity)
+      : null;
+    usbNote.textContent = v.error || (idCompat ? idCompat.reason : v.state === COORD.DISCONNECTED ? (opts.realAvailable ? 'Connect a flight controller over USB, or open the Motor Bench or the saved results without one.' : 'Web Serial is not available in this browser, so no flight controller can be connected here. Saved results can still be viewed.') : '');
     usbActions.replaceChildren();
     if (v.canConnect) {
       if (opts.realAvailable) usbActions.append(button('Connect USB', () => opts.onConnectReal(), { id: 'hub-connect', primary: true }));
       if (opts.onConnectMock) usbActions.append(button('Connect simulated aircraft', () => opts.onConnectMock(), { id: 'hub-connect-mock' }));
     }
     if (v.canReconnect) usbActions.append(button('Reconnect USB', () => opts.onReconnect && opts.onReconnect(), { id: 'hub-reconnect' }));
+    if (v.canRetryIdentity && coordinator.retryIdentity) usbActions.append(button('Retry identification', () => coordinator.retryIdentity(), { id: 'hub-retry-id' }));
     if (v.canDisconnect) usbActions.append(button('Disconnect USB', () => coordinator.disconnect(), { id: 'hub-disconnect' }));
     sensorsBtn.disabled = v.state === COORD.MOTOR_OWNED || v.state === COORD.RECOVERY || v.state === COORD.CLOSING || v.connecting;
     sensorsNote.textContent = v.state === COORD.READ_ONLY ? 'Uses this read-only USB session directly (disarmed only).' : '';

@@ -37,22 +37,83 @@ const REFUSALS = Object.freeze({
   'armed-unknown': 'The armed state could not be read, so read-only diagnostics will not start.',
 });
 
-export function createCoordinator() {
+const DEFAULT_IDENTITY_RETRY_DELAYS = Object.freeze([150, 350]);
+const KNOWN_MSP_ERROR_CODES = new Set([
+  'timeout', 'fc-rejected', 'unsupported-by-build', 'short-payload',
+  'transport-closed', 'write-blocked', 'not-allowlisted', 'lease-ended', 'malformed-response',
+]);
+const RETRYABLE_IDENTITY_CODES = new Set(['timeout', 'msp-error']);
+const sanitizeErrorCode = (e) => {
+  const c = e && typeof e.code === 'string' ? e.code : '';
+  return KNOWN_MSP_ERROR_CODES.has(c) ? c : 'msp-error';
+};
+const cleanAscii = (v) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e]/g, '').trim() : '');
+
+export function createCoordinator(opts = {}) {
+  const retryDelays = Array.isArray(opts.identityRetryDelaysMs) ? opts.identityRetryDelaysMs : DEFAULT_IDENTITY_RETRY_DELAYS;
+  const maxIdentityAttempts = 1 + retryDelays.length;
+  const sessionOpts = opts.sessionOpts || {};
+
   let state = COORD.DISCONNECTED;
   let transport = null, session = null, portHandle = null, boxIds = null;
   let epoch = 0, leaseSeq = 0, lease = null, benchState = null, benchSeenActive = false;
-  let identity = null, error = '', lastRefusal = null, connecting = false;
+  let identity = null, identityStatus = 'idle', identityWork = null;
+  let identityRun = 0, identityInFlightRun = 0, identityTimer = null;
+  let error = '', lastRefusal = null, connecting = false;
   const listeners = new Set();
   const emit = () => { for (const l of listeners) { try { l(view()); } catch { /* a listener never breaks the coordinator */ } } };
   const set = (s) => { if (s !== state) { state = s; } };
 
-  function view() {
+  function makeEmptyIdentityWork() {
     return {
-      state, epoch, identity, error, benchState, connecting,
+      api: null, variant: null, version: null, versionWithoutApi: false,
+      errors: { api: null, variant: null, version: null },
+      attempts: 0,
+    };
+  }
+  function snapshotIdentity(work, status, maxAttempts) {
+    if (!work) return null;
+    return {
+      api: work.api,
+      variant: work.variant,
+      version: work.versionWithoutApi ? null : work.version,
+      errors: {
+        api: work.errors.api ? { code: work.errors.api.code } : null,
+        variant: work.errors.variant ? { code: work.errors.variant.code } : null,
+        version: work.errors.version ? { code: work.errors.version.code } : null,
+      },
+      status,
+      attempts: work.attempts,
+      maxAttempts,
+    };
+  }
+
+  function clearIdentityTimer() {
+    if (identityTimer !== null) { clearTimeout(identityTimer); identityTimer = null; }
+  }
+  function cancelIdentityRetry({ silent = false } = {}) {
+    const hadPending = identityTimer !== null || identityInFlightRun !== 0 || identityStatus === 'retrying' || identityStatus === 'identifying';
+    clearIdentityTimer();
+    identityRun++;
+    identityInFlightRun = 0;
+    if (state === COORD.READ_ONLY && (identityStatus === 'retrying' || identityStatus === 'identifying')) {
+      identityStatus = 'incomplete';
+      if (identityWork) identity = snapshotIdentity(identityWork, identityStatus, maxIdentityAttempts);
+      if (!silent) emit();
+    } else if (hadPending && !silent && state === COORD.READ_ONLY) {
+      emit();
+    }
+  }
+
+  function view() {
+    const busy = !!(lease && lease.active) || identityInFlightRun !== 0 || identityStatus === 'identifying' || identityStatus === 'retrying';
+    return {
+      state, epoch, identity, identityStatus, error, benchState, connecting,
       leaseHolder: lease && lease.active ? lease.module : null,
       canConnect: state === COORD.DISCONNECTED && !connecting,
       canReconnect: state === COORD.DISCONNECTED && !connecting && !!portHandle,
       canDisconnect: state === COORD.READ_ONLY && !connecting,
+      canRetryIdentity: state === COORD.READ_ONLY && !connecting && !busy && identityStatus !== 'complete',
       canOpenMotorBench: (state === COORD.READ_ONLY || state === COORD.DISCONNECTED) && !connecting,
       canReturnFromMotorBench: (state === COORD.MOTOR_OWNED || state === COORD.RECOVERY) && benchState === BENCH_DISCONNECTED,
       refusal: lastRefusal,
@@ -60,19 +121,144 @@ export function createCoordinator() {
   }
 
   function endLease(reason) { if (lease && lease.active) { lease.active = false; lease.endedBecause = reason; } lease = null; }
-  function dropSession() { if (session) { session.dispose(); session = null; } transport = null; boxIds = null; endLease('connection-ended'); epoch++; }
+  function dropSession() {
+    clearIdentityTimer();
+    identityRun++;
+    identityInFlightRun = 0;
+    identityWork = null;
+    identity = null;
+    identityStatus = 'idle';
+    if (session) { session.dispose(); session = null; }
+    transport = null; boxIds = null; endLease('connection-ended'); epoch++;
+  }
   const lostHandler = (r) => {
     // device unplugged or the stream ended: one `lost` event for the coordinator, its leases and its UI
     if (state === COORD.READ_ONLY || state === COORD.CLOSING) { error = `The USB connection ended (${String(r)}).`; }
     if (state === COORD.READ_ONLY) { dropSession(); set(COORD.DISCONNECTED); emit(); }
   };
 
-  async function readIdentity() {
-    const out = { api: null, variant: null, version: null };
-    for (const [k, n] of [['api', 'MSP_API_VERSION'], ['variant', 'MSP_FC_VARIANT'], ['version', 'MSP_FC_VERSION']]) {
-      try { out[k] = await session.request(n); } catch { /* identity is information only */ }
+  function isIdentityComplete(work) {
+    return !!(work && work.api && work.variant && work.version && !work.versionWithoutApi);
+  }
+
+  function shouldAutoRetryIdentity(work) {
+    if (!work) return false;
+    const checks = [
+      [!work.api, work.errors.api],
+      [!work.variant, work.errors.variant],
+      [!work.version || work.versionWithoutApi, work.errors.version],
+    ];
+    for (const [missing, err] of checks) {
+      if (!missing) continue;
+      if (!err && work.versionWithoutApi) return true;
+      if (err && RETRYABLE_IDENTITY_CODES.has(err.code)) return true;
     }
-    return out;
+    return false;
+  }
+
+  // Runs one serialized pass over missing identity fields (MSP_API_VERSION -> MSP_FC_VARIANT -> MSP_FC_VERSION).
+  // Never competes with an active lease or Motor Bench ownership, and discards late responses after epoch/run changes.
+  async function runIdentityPass(mine, runId, allowAutoRetry) {
+    const stillValid = () => mine === epoch && runId === identityRun && state === COORD.READ_ONLY && !!session && !(lease && lease.active);
+    if (!stillValid() || !identityWork) return false;
+    identityInFlightRun = runId;
+    identityWork.attempts++;
+    let transportFailed = false;
+    try {
+      // 1. MSP_API_VERSION first so session.ctx has { apiMajor, apiMinor } before MSP_FC_VERSION decodes CalVer.
+      if (!identityWork.api && stillValid()) {
+        try {
+          const v = await session.request('MSP_API_VERSION');
+          if (!stillValid()) return false;
+          if (v && Number.isInteger(v.major) && Number.isInteger(v.minor)) {
+            identityWork.api = v;
+            identityWork.errors.api = null;
+            if (identityWork.version && identityWork.versionWithoutApi) {
+              identityWork.version = null;
+              identityWork.versionWithoutApi = false;
+            }
+          } else {
+            identityWork.errors.api = { code: 'malformed-response' };
+          }
+        } catch (e) {
+          if (!stillValid()) return false;
+          const code = sanitizeErrorCode(e);
+          identityWork.errors.api = { code };
+          if (code === 'transport-closed') transportFailed = true;
+        }
+      }
+      // 2. MSP_FC_VARIANT
+      if (!transportFailed && !identityWork.variant && stillValid()) {
+        try {
+          const v = await session.request('MSP_FC_VARIANT');
+          if (!stillValid()) return false;
+          if (v && cleanAscii(v.variant).length > 0) {
+            identityWork.variant = v;
+            identityWork.errors.variant = null;
+          } else {
+            identityWork.errors.variant = { code: 'malformed-response' };
+          }
+        } catch (e) {
+          if (!stillValid()) return false;
+          const code = sanitizeErrorCode(e);
+          identityWork.errors.variant = { code };
+          if (code === 'transport-closed') transportFailed = true;
+        }
+      }
+      // 3. MSP_FC_VERSION (re-read later if API version was missing so CalVer is never mis-decoded as 25.12.5)
+      if (!transportFailed && (!identityWork.version || identityWork.versionWithoutApi) && stillValid()) {
+        try {
+          const hadApi = !!identityWork.api;
+          const v = await session.request('MSP_FC_VERSION');
+          if (!stillValid()) return false;
+          const hasText = v && (cleanAscii(v.versionString).length > 0 || cleanAscii(v.text).length > 0);
+          if (hasText) {
+            identityWork.version = v;
+            identityWork.versionWithoutApi = !hadApi;
+            identityWork.errors.version = null;
+          } else {
+            identityWork.errors.version = { code: 'malformed-response' };
+          }
+        } catch (e) {
+          if (!stillValid()) return false;
+          const code = sanitizeErrorCode(e);
+          identityWork.errors.version = { code };
+          if (code === 'transport-closed') transportFailed = true;
+        }
+      }
+    } finally {
+      if (identityInFlightRun === runId) identityInFlightRun = 0;
+    }
+
+    if (!stillValid()) return false;
+    if (isIdentityComplete(identityWork)) {
+      identityStatus = 'complete';
+      identity = snapshotIdentity(identityWork, identityStatus, maxIdentityAttempts);
+      emit();
+      return true;
+    }
+    if (transportFailed) {
+      identityStatus = 'transport-error';
+      identity = snapshotIdentity(identityWork, identityStatus, maxIdentityAttempts);
+      emit();
+      return false;
+    }
+    const retryIdx = identityWork.attempts - 1;
+    if (allowAutoRetry && retryIdx < retryDelays.length && shouldAutoRetryIdentity(identityWork)) {
+      identityStatus = 'retrying';
+      identity = snapshotIdentity(identityWork, identityStatus, maxIdentityAttempts);
+      emit();
+      const delay = Math.max(0, Number(retryDelays[retryIdx]) || 0);
+      identityTimer = setTimeout(() => {
+        identityTimer = null;
+        runIdentityPass(mine, runId, true);
+      }, delay);
+      return false;
+    }
+    identityStatus = 'incomplete';
+    identity = snapshotIdentity(identityWork, identityStatus, maxIdentityAttempts);
+    emit();
+    return false;
   }
 
   // Opens `t` (a transport for a permitted port) and starts the read-only session. Must be called from a user gesture when `t` was just requested.
@@ -86,13 +272,35 @@ export function createCoordinator() {
       return { ok: false, reason: error };
     }
     transport = t; portHandle = t; epoch++;
-    session = new ReadOnlySession(t);
+    session = new ReadOnlySession(t, sessionOpts);
     t.onClose(lostHandler);
-    set(COORD.READ_ONLY); connecting = false; emit();
+    identityWork = makeEmptyIdentityWork();
+    identityStatus = 'identifying';
+    identity = snapshotIdentity(identityWork, identityStatus, maxIdentityAttempts);
     const mine = epoch;
-    const id = await readIdentity();
-    if (mine === epoch && state === COORD.READ_ONLY) { identity = id; emit(); }
+    const runId = ++identityRun;
+    set(COORD.READ_ONLY); connecting = false; emit();
+    await runIdentityPass(mine, runId, true);
     return { ok: true };
+  }
+
+  // Manual retry for incomplete identification when automatic recovery did not complete.
+  // Uses the existing serialized read-only session; refuses while a module lease is active or Motor Bench owns the link.
+  async function retryIdentity() {
+    if (state === COORD.DISCONNECTED) return refuse('not-connected');
+    if (state !== COORD.READ_ONLY) return refuse(state);
+    if (connecting || (lease && lease.active) || identityInFlightRun !== 0) return refuse('busy');
+    clearIdentityTimer();
+    const mine = epoch;
+    const runId = ++identityRun;
+    if (!identityWork) identityWork = makeEmptyIdentityWork();
+    // Preserve already-verified fields; reset attempt counter for a fresh bounded manual retry pass.
+    identityWork.attempts = 0;
+    identityStatus = 'identifying';
+    identity = snapshotIdentity(identityWork, identityStatus, maxIdentityAttempts);
+    emit();
+    const complete = await runIdentityPass(mine, runId, true);
+    return { ok: true, complete, identity };
   }
 
   async function closeTransport(t) {
@@ -136,6 +344,8 @@ export function createCoordinator() {
     if (state === COORD.DISCONNECTED) return refuse('not-connected');
     if (state !== COORD.READ_ONLY) return refuse(state);
     if (lease && lease.active) return refuse('busy');
+    // Stop any background identity retry so it never competes with an active module lease or polling.
+    cancelIdentityRetry({ silent: true });
     const mine = epoch;
     let armed;
     try { armed = await readArmed(); } catch { armed = null; }
@@ -185,8 +395,14 @@ export function createCoordinator() {
     return { ok: true, lease: handle };
   }
 
-  // The page went to the background, the user navigated away, a module was left: the lease ends and is never resumed silently.
-  function interrupt(reason = 'interrupted') { if (lease && lease.active) { endLease(reason); emit(); } }
+  // The page went to the background, the user navigated away, a module was left: the lease and any identity retry end and never resume silently.
+  function interrupt(reason = 'interrupted') {
+    const hadLease = !!(lease && lease.active);
+    const hadRetry = identityTimer !== null || identityInFlightRun !== 0 || identityStatus === 'retrying' || identityStatus === 'identifying';
+    if (hadLease) endLease(reason);
+    cancelIdentityRetry({ silent: true });
+    if (hadLease || hadRetry) emit();
+  }
 
   // Entering the Motor Bench: close, await the release, reopen through the Motor Bench's own controller. Returns an unopened transport for the same port
   // (or null when there was no hub connection: the Motor Bench then has its own Connect step).
@@ -223,6 +439,6 @@ export function createCoordinator() {
 
   return {
     view, subscribe(l) { listeners.add(l); return () => listeners.delete(l); },
-    connect, disconnect, reconnect, acquire, interrupt, beginMotorBench, motorOwnerChanged, returnFromMotorBench,
+    connect, disconnect, reconnect, retryIdentity, cancelIdentityRetry, acquire, interrupt, beginMotorBench, motorOwnerChanged, returnFromMotorBench,
   };
 }

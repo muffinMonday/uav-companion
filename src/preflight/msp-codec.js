@@ -130,7 +130,13 @@ export const DECODERS = Object.freeze({
   MSP_FC_VERSION(p, ctx = {}) {
     need(p, 3, 'FC_VERSION');
     const calver = ctx.apiMajor === 1 && ctx.apiMinor >= 47;
-    const str = p.length > 3 && 4 + p[3] <= p.length ? String.fromCharCode(...p.slice(4, 4 + p[3])) : null;
+    let str = null;
+    if (p.length > 3) {
+      const len = p[3];
+      if (4 + len > p.length) throw new MspError('short-payload', `FC_VERSION: version string declares ${len} bytes, got ${p.length - 4}`);
+      const raw = String.fromCharCode(...p.slice(4, 4 + len)).replace(/\0+$/, '');
+      str = raw.length ? raw : null;
+    }
     const text = calver ? `${2000 + p[0]}.${p[1]}.${p[2]}` : `${p[0]}.${p[1]}.${p[2]}`;
     return { b0: p[0], b1: p[1], b2: p[2], calver, text, versionString: str, stringMatches: str === null ? null : str === text };
   },

@@ -308,6 +308,47 @@ try {
     await ctx.close();
   }
 
+  // ---------- 4b. Connecting directly inside Flight Sensors, partial identity retry recovery, and unsupported firmware
+  {
+    const { ctx, p } = await open(BASE + '?view=sensors&synthetic=1&fast=1');
+    await p.waitForSelector('#fs-connect-mock', { state: 'visible' });
+    await p.click('#fs-connect-mock');
+    await waitCoord(p, 'read-only');
+    // Regression for Bug #1: connecting directly from Flight Sensors must update badge, compat line and enable Start!
+    await p.waitForFunction(() => /Betaflight 2025\.12\.5/.test(document.querySelector('#fs-conn-badge').textContent), null, { timeout: 8000 });
+    await p.waitForFunction(() => !document.querySelector('#fs-btn-start').disabled, null, { timeout: 8000 });
+    ok(await p.locator('#fs-btn-start').isEnabled(), 'connecting directly inside Flight Sensors updates compatibility and enables Start (no stale compat lock)');
+
+    // Disconnect -> make MSP_API_VERSION silent -> Reconnect -> verify missing field shown + Retry identification button recovers
+    await p.evaluate(async () => {
+      await window.__diagCoordinator.disconnect();
+      window.__synthFc.silent = ['MSP_API_VERSION'];
+    });
+    await p.waitForSelector('#fs-reconnect', { state: 'visible' });
+    await p.click('#fs-reconnect');
+    await p.waitForSelector('#fs-btn-retry-id', { state: 'visible', timeout: 10000 });
+    const incBanner = await text(p, '#fs-banner');
+    ok(/MSP API version/i.test(incBanner) && /timeout/i.test(incBanner) && await p.locator('#fs-btn-start').isDisabled(), 'incomplete identity names missing MSP API version with timeout code and keeps Start disabled');
+
+    // Now FC answers MSP_API_VERSION -> click Retry identification -> verified & Start enabled!
+    await p.evaluate(() => { window.__synthFc.silent = []; });
+    await p.click('#fs-btn-retry-id');
+    await p.waitForFunction(() => !document.querySelector('#fs-btn-start').disabled, null, { timeout: 8000 });
+    ok(/Betaflight 2025\.12\.5/.test(await text(p, '#fs-conn-badge')) && (await p.locator('#fs-btn-retry-id').count()) === 0, 'manual Retry identification recovers Betaflight 2025.12.5 / API 1.47 and enables Start');
+
+    // Unsupported firmware (4.4.3 / 1.45): distinct unverified state, Start stays disabled, no Retry button
+    await p.evaluate(async () => {
+      await window.__diagCoordinator.disconnect();
+      window.__synthFc.firmware = '4.4.3';
+      window.__synthFc.api = '1.45';
+    });
+    await p.waitForSelector('#fs-reconnect', { state: 'visible' });
+    await p.click('#fs-reconnect');
+    await p.waitForFunction(() => /Unverified firmware|4\.4\.3/.test(document.querySelector('#fs-banner').textContent), null, { timeout: 8000 });
+    ok(await p.locator('#fs-btn-start').isDisabled() && (await p.locator('#fs-btn-retry-id').count()) === 0, 'unsupported firmware 4.4.3 / 1.45 shows unverified banner, keeps Start disabled and offers no Retry button');
+    await ctx.close();
+  }
+
   // ---------- 5. Responsive UX: 320, 375, 720, 820, 1280 px and landscape 800x360
   for (const [w, h] of [[320, 640], [375, 700], [720, 900], [820, 1100], [1280, 800], [800, 360]]) {
     const { ctx, p } = await open(BASE + '?synthetic=1&fast=1', { width: w, height: h });
