@@ -257,10 +257,10 @@ const names = (written) => written.map((b) => Object.keys(ALLOWED_REQUESTS).find
     const c = code(f).replace(/^import .*$/gm, '');
     for (const [re, what] of [[/SET_MOTOR|setMotor|MotorBoundary|buildMotorFrame|\b214\b/, 'motor command'], [/\._write\s*\(|\.write\s*\(/, 'raw write'], [/MSP_SET_|MSP_EEPROM|MSP_REBOOT|DATAFLASH_ERASE/, 'MSP write'], [/4WAY|fourWay|passthrough/i, '4-way'], [/localStorage|sessionStorage|indexedDB|document\.cookie/, 'storage'], [/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon/, 'network'], [/\bsetInterval\s*\(/, 'repeating timer'], [/cliMode|enterCli|reflash|bootloader/i, 'CLI or reflash']]) assert.ok(!re.test(c), `${path.basename(f)} contains ${what}`);
   }
-  const imports = files.flatMap((f) => [...fs.readFileSync(f, 'utf8').matchAll(/^import .* from '(.*)';/gm)].map((m) => m[1]));
-  assert.ok(imports.every((i) => /^\.\.?\/(preflight|coordinator)/.test(i) || i === './coordinator.js'), 'imports only the preflight layer: ' + imports.join(', '));
+  const imports = files.flatMap((f) => [...fs.readFileSync(f, 'utf8').matchAll(/\bfrom\s+'([^']+)'/g)].map((m) => m[1]));
+  assert.ok(imports.every((i) => /^\.\.\/preflight\//.test(i) || /^\.\/[a-z0-9-]+\.js$/i.test(i)), 'imports only the preflight layer and sibling diagnostics modules: ' + imports.join(', '));
   assert.ok(!imports.some((i) => /motor-control|controller|state-machine|interlocks|allowlist/.test(i)), 'does not import a Motor Bench module');
   assert.ok(!files.some((f) => /benchtest|motor-bench/i.test(fs.readFileSync(f, 'utf8'))), 'does not name the Motor Bench modules');
-  pass('static: src/diagnostics has no write, motor, CLI, storage, network or timer path and imports only the preflight layer');
+  pass('static: src/diagnostics has no write, motor, CLI, storage, network or timer path and imports only the preflight layer and sibling diagnostics modules');
 }
 void encodeRequest; void MspError;

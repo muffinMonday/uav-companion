@@ -14,7 +14,7 @@ export const RELEASE_BROWSER = [
   'priv', 'aircraft-diag-privacy', 'storage', 'google-signin',     // privacy and storage promises, authentication
   'cloud', 'progression', 'steam-xp-ui', 'sessions', 'trips', 'marker-host', // signed-in account, XP (history dialog, Steam card), flight sessions, trips and shared data, marker window
   'toolbar', 'shell-nav', 'dashboard', 'search', 'gestures', 'pointcheck-weather', 'mobile-ux-shell',    // navigation shell, dashboard, search, touch gestures
-  'preflight-lab', 'motor-diagnostics-ui', 'diag-hub-ui', 'aircraft-preview-ui', 'aircraft-viz-ui', 'readiness-flow-ui', 'history-view-ui',                         // preflight and motor diagnostics workspaces (safety logic itself is in the unit suites)
+  'preflight-lab', 'motor-diagnostics-ui', 'diag-hub-ui', 'flight-sensors-ui', 'aircraft-preview-ui', 'aircraft-viz-ui', 'readiness-flow-ui', 'history-view-ui',                         // preflight and motor diagnostics workspaces (safety logic itself is in the unit suites)
 ];
 
 /** Cheap browser suites run by `fast` whatever changed under src/ (a canary that the app still starts, themes and draws its map). */
@@ -27,11 +27,11 @@ export const OWNERS = [
   ['src/areas/', ['areas', 'areas-admin', 'areas-admin-keyboard', 'areas-public']],
   ['src/sessions', ['sessions', 'sessions-explorer', 'session-preview', 'session-arrival']],
   ['src/preflight/', ['preflight-lab', 'motor-diagnostics-ui']],
-  ['src/diagnostics/', ['diag-hub-ui', 'motor-diagnostics-ui']],
+  ['src/diagnostics/', ['diag-hub-ui', 'flight-sensors-ui', 'motor-diagnostics-ui']],
   ['src/benchtest/', ['bench-lab', 'motor-diagnostics-ui', 'aircraft-preview-ui', 'aircraft-viz-ui', 'history-view-ui']],
   ['src/preflight/readiness-ui.js', ['preflight-lab', 'bench-lab', 'motor-diagnostics-ui', 'readiness-flow-ui']],
   ['src/aircraft-viz-prefs.js', ['aircraft-diag-privacy', 'aircraft-preview-ui']],
-  ['motor-diagnostics/', ['motor-diagnostics-ui', 'diag-hub-ui', 'aircraft-preview-ui', 'history-view-ui']],
+  ['motor-diagnostics/', ['motor-diagnostics-ui', 'diag-hub-ui', 'flight-sensors-ui', 'aircraft-preview-ui', 'history-view-ui']],
   ['src/privacy', ['priv', 'storage']],
   ['src/weather-carousel.js', ['weather-carousel', 'pointcheck-popup', 'rain', 'mw']],
   ['src/app/point-check.js', ['pointcheck-popup', 'pointcheck-weather', 'search', 'popswipe']],

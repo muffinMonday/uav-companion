@@ -43,7 +43,7 @@ try {
     await p.waitForSelector('#hub-shell');
     ok(await p.locator('#hub-shell').isVisible() && await p.locator('#bench').isHidden() && await p.locator('#hub-bar').isHidden(), 'the page opens on the hub; the Motor Bench and the way-back bar are hidden');
     ok((await p.locator('.hub-card').count()) === 4 && /Flight Sensors/.test(await text(p, '#hub-card-sensors')) && /Receiver/.test(await text(p, '#hub-card-receiver')) && /Motors & ESCs/.test(await text(p, '#hub-card-motors')) && /History/.test(await text(p, '#hub-card-history')), 'four cards: Flight Sensors, Receiver, Motors & ESCs, History');
-    ok(await p.locator('#hub-open-sensors').isDisabled() && await p.locator('#hub-open-receiver').isDisabled() && /Not available yet/.test(await text(p, '#hub-open-sensors')), 'Flight Sensors and Receiver are listed but offer no step yet');
+    ok(await p.locator('#hub-open-sensors').isEnabled() && /Open Flight Sensors/.test(await text(p, '#hub-open-sensors')) && await p.locator('#hub-open-receiver').isDisabled() && /Not available yet/.test(await text(p, '#hub-open-receiver')), 'Flight Sensors is available; Receiver is listed as not available yet');
     ok(/Not connected/.test(await text(p, '#hub-usb-status')) && (await coord(p)) === 'disconnected', 'one concise USB status: Not connected');
     ok(!/safe to fly|airworth|healthy|certified/i.test(await p.evaluate(() => document.body.innerText)), 'no readiness or health claim');
     ok((await p.title()) === 'Aircraft diagnostics — UAV Companion', 'page title');

@@ -8,11 +8,14 @@ import '../src/styles.css'; // the main app's own stylesheet: tokens, buttons, b
 import '../src/preflight/ui-parts.css'; // arrangement of the shared parts only (same tokens)
 import '../src/benchtest/aircraft/aircraft.css'; // the aircraft information panel, the aircraft preview and the guided motor steps (same tokens)
 import '../src/diagnostics/hub.css'; // the hub's arrangement (same tokens)
+import '../src/diagnostics/sensors.css'; // Flight Sensors guided workspace arrangement (same tokens)
 import { applyTheme } from '../src/theme.js';
 import { benchEnabled, fourwayEnabledFor } from '../src/benchtest/flag.js';
 import { installLifecycle } from '../src/benchtest/lifecycle.js';
 import { createCoordinator } from '../src/diagnostics/coordinator.js';
 import { mountHub } from '../src/diagnostics/hub-ui.js';
+import { mountFlightSensors } from '../src/diagnostics/sensors-ui.js';
+import { loadPrefs, savePrefs } from '../src/aircraft-viz-prefs.js';
 import { button, el } from '../src/preflight/ui-parts.js';
 
 applyTheme(); // the app's light/dark choice (the same preference the main app writes)
@@ -26,21 +29,23 @@ if (!benchEnabled()) {
   p.textContent = 'Motor diagnostics is not available in this build.';
   hubRoot.append(p);
 } else {
-  const [{ createBenchController }, { mountBench }, { WebSerialTransport, hasWebSerial }] = await Promise.all([
+  const [{ createBenchController }, { mountBench }, { WebSerialTransport, hasWebSerial }, { createAircraftViewer }, { buildSceneSpec }, { resolveSpin }] = await Promise.all([
     import('../src/benchtest/controller.js'), import('../src/benchtest/bench-ui.js'), import('../src/preflight/transport.js'),
+    import('../src/benchtest/aircraft/viewer.js'), import('../src/benchtest/aircraft/scene-spec.js'), import('../src/benchtest/aircraft/model.js'),
   ]);
   const controller = createBenchController();
   const coordinator = createCoordinator();
   const say = (t) => { status.textContent = t || ''; };
   let notice = '';
 
-  // ---- the three views: hub, Motor Bench, saved results. Exactly one is visible.
+  // ---- the four views: hub, Flight Sensors, Motor Bench, saved results. Exactly one is visible.
+  const sensorsRoot = el('main', ''); sensorsRoot.id = 'hub-sensors'; sensorsRoot.setAttribute('aria-label', 'Flight Sensors'); sensorsRoot.hidden = true;
   const histRoot = el('main', ''); histRoot.id = 'hub-history'; histRoot.setAttribute('aria-label', 'Saved results'); histRoot.hidden = true;
   const bar = el('nav', 'hub-bar'); bar.id = 'hub-bar'; bar.setAttribute('aria-label', 'Diagnostics navigation'); bar.hidden = true;
   const returnBtn = button('Diagnostics hub', () => leaveCurrent(), { id: 'hub-return' });
   const returnNote = el('p', 'hint'); returnNote.id = 'hub-return-note';
   bar.append(returnBtn, returnNote);
-  root.before(bar); root.after(histRoot);
+  root.before(bar); root.before(sensorsRoot); root.after(histRoot);
   let view = 'hub', historyDestroy = null;
 
   function paintBar() {
@@ -51,10 +56,12 @@ if (!benchEnabled()) {
     } else { returnBtn.disabled = false; returnNote.textContent = ''; }
   }
   function show(next) {
+    if (view === 'sensors' && next !== 'sensors') sensorsUi.leave();
     view = next;
-    hubRoot.hidden = next !== 'hub'; root.hidden = next !== 'motors'; histRoot.hidden = next !== 'history'; bar.hidden = next === 'hub';
+    hubRoot.hidden = next !== 'hub'; sensorsRoot.hidden = next !== 'sensors'; root.hidden = next !== 'motors'; histRoot.hidden = next !== 'history'; bar.hidden = next === 'hub';
     if (next !== 'history' && historyDestroy) { historyDestroy(); historyDestroy = null; histRoot.replaceChildren(); }
-    document.title = (next === 'hub' ? 'Aircraft diagnostics' : next === 'motors' ? 'Motors & ESCs' : 'Saved results') + ' — UAV Companion';
+    const label = next === 'hub' ? 'Aircraft diagnostics' : next === 'sensors' ? 'Flight Sensors' : next === 'motors' ? 'Motors & ESCs' : 'Saved results';
+    document.title = label + ' — UAV Companion';
     paintBar();
   }
 
@@ -83,8 +90,36 @@ if (!benchEnabled()) {
   const connectBenchMock = makeMock ? async () => { say(''); await controller.connect(await makeMock()); } : undefined;
   const hubMock = makeMock ? async () => { say(''); const r = await coordinator.connect(await makeMock()); if (!r.ok) say(r.reason || ''); } : undefined;
 
+  // ---- Flight Sensors (Phase 2): uses the shared read-only coordinator + injected 3D/2D viewer (zero Motor Bench coupling in src/diagnostics/)
+  const reducedMotion = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
+  const sensorSceneSpec = () => {
+    const spec = buildSceneSpec({ motors: [], spin: resolveSpin({ mixerMode: 3, yawMotorsReversed: false }) });
+    spec.hideLabels = true;
+    return spec;
+  };
+  const createSensorViewer = (host, vOpts = {}) => {
+    const v = createAircraftViewer(host, { reducedMotion: vOpts.reducedMotion ?? reducedMotion(), onMode: vOpts.onMode });
+    v.update(sensorSceneSpec(), null);
+    return v;
+  };
+  const fastDurations = !import.meta.env.PROD && new URLSearchParams(location.search).get('fast') === '1'
+    ? { accelerometer: 0.4, gyroscope: 0.4, altitude: 0.4, gps: 0.4 }
+    : undefined;
+  const sensorsUi = mountFlightSensors(sensorsRoot, {
+    coordinator,
+    realAvailable: hasWebSerial(),
+    onConnectReal: connectReal,
+    onConnectMock: hubMock,
+    onReconnect: reconnectHub,
+    createViewer: createSensorViewer,
+    loadPrefs: (id) => loadPrefs(id),
+    savePrefs: (id, p) => savePrefs(id, p),
+    reducedMotion,
+    durations: fastDurations,
+  });
+
   const ui = mountBench(root, { controller, onConnectReal: connectBenchReal, onConnectMock: connectBenchMock, realAvailable: hasWebSerial(), user: true, backHref: '../', notice: () => notice });
-  if (connectBenchMock) { window.__benchUi = ui; window.__benchController = controller; window.__diagCoordinator = coordinator; } // tests and local development only
+  if (connectBenchMock) { window.__benchUi = ui; window.__benchController = controller; window.__diagCoordinator = coordinator; window.__sensorsUi = sensorsUi; } // tests and local development only
   installLifecycle(controller, { guardHistory: true, onBlockedNavigation: () => { notice = 'Going back is blocked while anything may be powered. Use Stop & zero, confirm the motors are still, then disconnect the battery.'; ui.render(); } });
 
   // ---- Motors & ESCs: close the hub's session, await the release, reopen through the Bench's own controller
@@ -97,8 +132,13 @@ if (!benchEnabled()) {
     if (r.transport) await controller.connect(r.transport);
     return true;
   }
+  async function openSensors() {
+    say('');
+    show('sensors');
+    await sensorsUi.enter();
+  }
   function leaveCurrent() {
-    if (view === 'history') { say(''); show('hub'); return; }
+    if (view === 'history' || view === 'sensors') { say(''); show('hub'); return; }
     const r = coordinator.returnFromMotorBench();
     if (!r.ok) { say(r.reason); paintBar(); return; }
     say(''); show('hub');
@@ -117,17 +157,20 @@ if (!benchEnabled()) {
     show('history');
   }
 
-  mountHub(hubRoot, { coordinator, backHref: '../', realAvailable: hasWebSerial(), onConnectReal: connectReal, onConnectMock: hubMock, onReconnect: reconnectHub, onOpenMotors: openMotors, onOpenHistory: openHistory });
+  mountHub(hubRoot, { coordinator, backHref: '../', realAvailable: hasWebSerial(), onConnectReal: connectReal, onConnectMock: hubMock, onReconnect: reconnectHub, onOpenSensors: openSensors, onOpenMotors: openMotors, onOpenHistory: openHistory });
 
   // A hidden page ends any read-only lease and is never resumed silently (the Motor Bench has its own handling in installLifecycle).
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') coordinator.interrupt('hidden'); });
-  window.addEventListener('pagehide', () => coordinator.interrupt('pagehide'));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { coordinator.interrupt('hidden'); sensorsUi.interrupt('hidden'); } });
+  window.addEventListener('pagehide', () => { coordinator.interrupt('pagehide'); sensorsUi.interrupt('pagehide'); });
 
   // ---- entry: a recovery state is never reachable through the hub, so an unclean-exit marker opens the Motor Bench at once. The #history link of the
   // dashboard card and ?view=motors (bookmarks, tests) open the Motor Bench directly, as before the hub existed.
-  const wantsMotors = controller.machine.state !== 'DISCONNECTED' || location.hash === '#history' || new URLSearchParams(location.search).get('view') === 'motors';
+  const viewParam = new URLSearchParams(location.search).get('view');
+  const wantsMotors = controller.machine.state !== 'DISCONNECTED' || location.hash === '#history' || viewParam === 'motors';
   if (wantsMotors) {
     await openMotors();
     if (location.hash === '#history') setTimeout(() => { ui.openHistory(); }, 0); // the dashboard card's "View history" link opens the read-only history view
+  } else if (viewParam === 'sensors') {
+    await openSensors();
   } else show('hub');
 }

@@ -1,6 +1,5 @@
-// Aircraft diagnostics: the hub (Phase 1). Four cards, one concise USB status, nothing else. It renders the shared coordinator's state and calls the
-// callbacks the page gives it; it holds no transport, no session and no motor code. Flight Sensors and Receiver are listed but not available yet:
-// their cards say so instead of offering a step.
+// Aircraft diagnostics: the hub (Phases 1 and 2). Four cards, one concise USB status, nothing else. It renders the shared coordinator's state and calls
+// the callbacks the page gives it; it holds no transport, no session and no motor code. Flight Sensors is available; Receiver is listed as not available yet.
 //
 // Text goes in through textContent (the app's el() builder); nothing from the flight controller is interpreted as markup.
 import { button, el, icon } from '../preflight/ui-parts.js';
@@ -28,7 +27,7 @@ export function usbSummary(view) {
   }
 }
 
-// opts: { coordinator, backHref, realAvailable, onConnectReal, onConnectMock (tests and local development only), onOpenMotors, onOpenHistory }
+// opts: { coordinator, backHref, realAvailable, onConnectReal, onConnectMock (tests and local development only), onOpenSensors, onOpenMotors, onOpenHistory }
 export function mountHub(root, opts) {
   const { coordinator } = opts;
   const shell = el('div', 'dg-app hub'); shell.id = 'hub-shell';
@@ -52,15 +51,18 @@ export function mountHub(root, opts) {
     return li;
   };
   const unavailable = (id) => { const b = button('Not available yet', null, { id, disabled: true }); b.setAttribute('aria-disabled', 'true'); return b; };
+  const sensorsBtn = button('Open Flight Sensors', () => opts.onOpenSensors && opts.onOpenSensors(), { id: 'hub-open-sensors', primary: true });
   const motorsBtn = button('Open Motors & ESCs', () => opts.onOpenMotors(), { id: 'hub-open-motors', primary: true });
   const historyBtn = button('View saved results', () => opts.onOpenHistory(), { id: 'hub-open-history' });
+  const sensorsNote = el('p', 'hint hub-card-note'); sensorsNote.id = 'hub-sensors-note';
   const motorsNote = el('p', 'hint hub-card-note'); motorsNote.id = 'hub-motors-note';
   cards.append(
-    card('hub-card-sensors', 'Flight Sensors', 'Accelerometer, gyroscope, barometer and GPS checks. Read-only.', unavailable('hub-open-sensors')),
+    card('hub-card-sensors', 'Flight Sensors', 'Guided accelerometer, gyroscope, barometer/altitude and optional GPS checks. Read-only.', sensorsBtn),
     card('hub-card-receiver', 'Receiver', 'Receiver configuration and a guided stick and switch check. Read-only.', unavailable('hub-open-receiver')),
     card('hub-card-motors', 'Motors & ESCs', 'Guided, low-output motor test with propellers removed, and ESC inspection.', motorsBtn),
     card('hub-card-history', 'History', 'Results saved on this device. No flight controller needed.', historyBtn),
   );
+  cards.children[0].append(sensorsNote);
   cards.children[2].append(motorsNote);
   shell.append(usb, cards);
   root.replaceChildren(shell);
@@ -78,6 +80,8 @@ export function mountHub(root, opts) {
     }
     if (v.canReconnect) usbActions.append(button('Reconnect USB', () => opts.onReconnect && opts.onReconnect(), { id: 'hub-reconnect' }));
     if (v.canDisconnect) usbActions.append(button('Disconnect USB', () => coordinator.disconnect(), { id: 'hub-disconnect' }));
+    sensorsBtn.disabled = v.state === COORD.MOTOR_OWNED || v.state === COORD.RECOVERY || v.state === COORD.CLOSING || v.connecting;
+    sensorsNote.textContent = v.state === COORD.READ_ONLY ? 'Uses this read-only USB session directly (disarmed only).' : '';
     motorsBtn.disabled = !v.canOpenMotorBench;
     motorsNote.textContent = v.state === COORD.READ_ONLY ? 'Opening it closes this USB connection and reopens it for the Motor Bench, which keeps its own safety checks.' : '';
   }
