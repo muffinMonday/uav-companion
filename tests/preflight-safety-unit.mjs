@@ -10,7 +10,7 @@ import { overrideFlagForTests, preflightEnabled } from '../src/preflight/flag.js
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const pass = (t) => console.log('PASS  ' + t);
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-const code = (f) => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/(^|[^:'"`])\/\/.*$/, '$1')).join('\n');
+const code = (f) => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').split(/\r?\n/).map((l) => l.replace(/(^|[^:'"`])\/\/.*$/, '$1')).join('\n');
 
 const preflightFiles = walk(path.join(ROOT, 'src/preflight')).filter((f) => f.endsWith('.js'));
 const toolFiles = walk(path.join(ROOT, 'tools/preflight-spike')).filter((f) => /\.(js|html)$/.test(f));

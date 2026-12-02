@@ -18,6 +18,8 @@ const ICON_PATHS = Object.freeze({
   chip: 'M8 8h8v8H8zM10 4v4M14 4v4M10 16v4M14 16v4M4 10h4M4 14h4M16 10h4M16 14h4',
   back: 'M15 5l-7 7 7 7',
   stop: 'M7 7h10v10H7z',
+  settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 13a7.5 7.5 0 0 0 0-2l2-1.5-2-3.5-2.4 1a7.5 7.5 0 0 0-1.7-1L15 3.5h-4L10.7 6a7.5 7.5 0 0 0-1.7 1l-2.4-1-2 3.5 2 1.5a7.5 7.5 0 0 0 0 2l-2 1.5 2 3.5 2.4-1a7.5 7.5 0 0 0 1.7 1l.3 2.5h4l.3-2.5a7.5 7.5 0 0 0 1.7-1l2.4 1 2-3.5-2-1.5z',
+  battery: 'M3 8h15v8H3zM18 11h3v2h-3M6 10.5v3',
   dot: 'M12 12h.01',
 });
 export function icon(name, cls = '') {

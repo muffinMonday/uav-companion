@@ -5,7 +5,9 @@
 // owned by a different module).
 //
 // Key (shape change = version bump + docs/DATABASE.md note):
-//   uavzones.aircraftviz.v1   { v: 1, aircraft: { [id]: { fc, mounts, spin, configSig, savedAt } } }
+//   uavzones.aircraftviz.v1   { v: 1, aircraft: { [id]: { fc, mounts, spin, battery, configSig, savedAt } } }
+// `battery` ({ maxCellV: 3.7..4.5, cells: 1..8 or null for automatic }) was added without a version bump: it is optional, every reader falls back to the
+// default (4.20 V, automatic), and an older build simply drops it. It only labels the battery indicator; it is not a flight-controller setting.
 // `id` is the shortened, privacy-safe flight-controller fingerprint (12 hex digits of a hash; the raw UID is never stored). Without an id
 // nothing is saved. This module knows nothing about the flight controller itself, so the main app (Privacy panel) can depend on it.
 export const PREFS_KEY = 'uavzones.aircraftviz.v1';
@@ -19,6 +21,13 @@ function pick(storage) {
 }
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
+// maximum per-cell voltage (4.20 LiPo, 4.35 LiHV or a custom value) and the cell count the user chose (null: automatic)
+function sanitizeBattery(b) {
+  const o = isObj(b) ? b : {};
+  const mv = Number(o.maxCellV), cells = Number(o.cells);
+  return { maxCellV: Number.isFinite(mv) && mv >= 3.7 && mv <= 4.5 ? Math.round(mv * 100) / 100 : 4.2, cells: Number.isInteger(cells) && cells >= 1 && cells <= 8 ? cells : null };
+}
+
 // Stored data is untrusted: every field is checked and anything unexpected falls back to the default.
 export function sanitize(p) {
   if (!isObj(p)) return null;
@@ -27,6 +36,7 @@ export function sanitize(p) {
     fc: { upsideDown: fc.upsideDown === true, yaw: [0, 90, 180, 270].includes(fc.yaw) ? fc.yaw : 0 },
     mounts: Array.isArray(p.mounts) && p.mounts.length === 4 && p.mounts.every((m) => m === 'up' || m === 'down') ? [...p.mounts] : ['up', 'up', 'up', 'up'],
     spin: p.spin === 'default' || p.spin === 'reversed' ? p.spin : null,
+    battery: sanitizeBattery(p.battery),
     configSig: typeof p.configSig === 'string' && p.configSig.length <= 80 ? p.configSig : null,
     savedAt: typeof p.savedAt === 'string' && p.savedAt.length <= 40 ? p.savedAt : null,
   };

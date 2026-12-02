@@ -375,33 +375,65 @@ export function createBenchController(opts = {}) {
   }
 
   // ---- attitude polling policy (the preview). Minimum gap between readings per state; a state that is not listed never polls.
-  const ATTITUDE_GAP_MS = { [STATE.READ_ONLY_READINESS]: 100, [STATE.SAFETY_CHECKLIST]: 150, [STATE.MOTOR_READY]: 250 };
+  // About 18 Hz while only USB power is connected (readiness and the checklist), 4 Hz with the battery connected. The effective rate also adapts to the link:
+  // see attitudeGap (round trip) and attitudeTick (telemetry lateness, queue, the next safety tick).
+  const ATTITUDE_GAP_MS = { [STATE.READ_ONLY_READINESS]: 55, [STATE.SAFETY_CHECKLIST]: 70, [STATE.MOTOR_READY]: 250 };
+  const ATT_RETRY_MS = 2000, ATT_GUARD_MS = 8, ATT_RTT_FACTOR = 3, ATT_MAX_TELEMETRY_LATE_MS = 120;
+  let attTimer = null, attRtt = 0, lastLoopAt = -Infinity;
+  const attListeners = new Set();
   const attitudeGap = () => {
-    if (att.supported === false || att.disabled || fwBusy) return null;
+    if (att.supported === false || fwBusy) return null;
     const st = machine.state;
-    if (st === STATE.READY_TO_CONNECT_POWER && !machine.ctx.batteryDeclared) return ATTITUDE_GAP_MS[STATE.SAFETY_CHECKLIST];
-    return Object.prototype.hasOwnProperty.call(ATTITUDE_GAP_MS, st) ? ATTITUDE_GAP_MS[st] : null;
+    let gap = null;
+    if (st === STATE.READY_TO_CONNECT_POWER && !machine.ctx.batteryDeclared) gap = ATTITUDE_GAP_MS[STATE.SAFETY_CHECKLIST];
+    else if (Object.prototype.hasOwnProperty.call(ATTITUDE_GAP_MS, st)) gap = ATTITUDE_GAP_MS[st];
+    if (gap === null) return null;
+    if (att.disabled) return ATT_RETRY_MS; // repeated failures: one slow retry now and then (a success clears it), instead of giving up for the whole session
+    return Math.max(gap, Math.round(attRtt * ATT_RTT_FACTOR)); // a slow link lowers the rate instead of queueing
   };
   function attitudePollInfo() {
     if (att.supported === false) return { state: 'unsupported', reason: 'The flight controller rejected the attitude request.' };
-    if (att.disabled) return { state: 'unavailable', reason: 'Repeated attitude reads failed.' };
     if (!session || session.closed) return { state: 'unknown', reason: '' };
+    if (att.disabled) return { state: 'unavailable', reason: 'Repeated attitude reads failed.' };
     if (fwBusy) return { state: 'paused', reason: 'Paused while the ESCs are being read.' };
     if (attitudeGap() !== null) return { state: 'active', reason: '' };
     const st = machine.state;
     if (st === STATE.RUNNING || st === STATE.VERIFYING_STOP) return { state: 'paused', reason: 'Paused while a motor runs and its stop is verified, so the link stays free for the safety readings.' };
     return { state: 'paused', reason: 'Paused in this step to keep the link free for the safety readings.' };
   }
-  function pollAttitude() {
+  // One request at a time, on its own timer (not on the 25 Hz safety tick, which would cap it at that rate and tie it to the tick's work).
+  // Lowest priority: it is sent only when the session queue is empty, never when telemetry is late, and never within ATT_GUARD_MS of the next safety tick,
+  // so an RPM read, a status read or a stop proof never waits behind more than one short attitude answer. The viewer is told at once through
+  // onAttitude instead of waiting for the controller's slow general redraw (every 5th tick), which was the real limit of the model's responsiveness.
+  function scheduleAttitude(delay) { if (attTimer === null && polling && !disposed) attTimer = clock.setTimeout(attitudeTick, Math.max(0, delay)); }
+  function attitudeTick() {
+    attTimer = null;
+    if (!polling || disposed) return;
+    const gap = attitudeGap();
+    if (gap === null || !session || session.closed) { scheduleAttitude(50); return; } // not polling in this step: look again shortly
+    const t = now();
+    if (inflight.att) { scheduleAttitude(gap); return; }
+    if (obs.telemetryAt !== null && t - obs.telemetryAt > ATT_MAX_TELEMETRY_LATE_MS) { scheduleAttitude(gap); return; } // the safety reads are late: do not add load
+    const untilMain = lastLoopAt + n.telemetryPollMs - t;
+    const guard = ATT_GUARD_MS + attRtt; // an answer still in flight when the next safety tick is due would delay that tick's read
+    if (untilMain < guard) { scheduleAttitude(Math.max(1, untilMain + 1)); return; }
+    if (!session.idle()) { scheduleAttitude(4); return; }
+    pollAttitude(gap);
+  }
+  function pollAttitude(gap) {
     inflight.att = true;
+    const startedAt = now();
     session.request('MSP_ATTITUDE').then((v) => {
       const a = interpretAttitude(v);
-      if (a) { att.value = a; att.at = now(); att.supported = true; att.failures = 0; }
-      else if (++att.failures >= 5) att.disabled = true; // an out-of-range reading is rejected, never shown
+      if (a) {
+        att.value = a; att.at = now(); att.supported = true; att.failures = 0; att.disabled = false;
+        attRtt = attRtt ? attRtt * 0.7 + (att.at - startedAt) * 0.3 : att.at - startedAt;
+        for (const l of attListeners) { try { l({ ...a, at: att.at }); } catch { /* a viewer error never touches the link */ } }
+      } else if (++att.failures >= 5) att.disabled = true; // an out-of-range reading is rejected, never shown
     }).catch((e) => {
       if (e && e.code === 'fc-rejected') att.supported = false;
       else if (!e || e.code !== 'transport-closed') { if (++att.failures >= 5) att.disabled = true; }
-    }).finally(() => { inflight.att = false; });
+    }).finally(() => { inflight.att = false; scheduleAttitude(Math.max(0, gap - (now() - startedAt))); });
   }
 
   // ---- read-only configuration reads for the preview: mixer mode, motor-direction flag and board alignment (Betaflight only; anything else is "unsupported")
@@ -428,7 +460,7 @@ export function createBenchController(opts = {}) {
   function pollOnce() {
     if (!session || session.closed) return;
     const t = now();
-    const idleAtStart = session.idle();
+    lastLoopAt = t;
     if (!inflight.tel) {
       inflight.tel = true;
       session.request('MSP_MOTOR_TELEMETRY').then((v) => { if (v.count === MOTOR.enabledMotors) { obs.telemetry = v; obs.telemetryAt = now(); } }).catch(() => {}).finally(() => { inflight.tel = false; });
@@ -449,9 +481,6 @@ export function createBenchController(opts = {}) {
       last.analogAt = t; inflight.analog = true;
       session.request('MSP_ANALOG').then((v) => { obs.voltage_cV = v.voltage_cV; obs.voltageAt = now(); }).catch(() => {}).finally(() => { inflight.analog = false; });
     }
-    // lowest priority, after every safety read of this tick, and only if the link was idle when the tick began
-    const gap = attitudeGap();
-    if (gap !== null && idleAtStart && !inflight.att && t - last.attAt >= gap) { last.attAt = t; pollAttitude(); }
   }
 
   function observe() {
@@ -481,8 +510,8 @@ export function createBenchController(opts = {}) {
     }
     loopTimer = clock.setTimeout(loop, n.telemetryPollMs);
   }
-  function startPolling() { if (!polling) { polling = true; loopTimer = clock.setTimeout(loop, n.telemetryPollMs); } }
-  function stopPolling() { polling = false; if (loopTimer !== null) { clock.clearTimeout(loopTimer); loopTimer = null; } }
+  function startPolling() { if (!polling) { polling = true; loopTimer = clock.setTimeout(loop, n.telemetryPollMs); scheduleAttitude(n.telemetryPollMs); } }
+  function stopPolling() { polling = false; if (loopTimer !== null) { clock.clearTimeout(loopTimer); loopTimer = null; } if (attTimer !== null) { clock.clearTimeout(attTimer); attTimer = null; } }
 
   // ---- transport and readiness
   function identity() {
@@ -629,6 +658,8 @@ export function createBenchController(opts = {}) {
   const api = {
     machine,
     subscribe(l) { listeners.add(l); return () => listeners.delete(l); },
+    // the viewer's fast path: called for every valid attitude reading as it arrives (read-only data; never a command)
+    subscribeAttitude(l) { attListeners.add(l); return () => attListeners.delete(l); },
     connect,
     async reread() { if (session && machine.state === STATE.READ_ONLY_READINESS) { snapshot = await session.collectSnapshot(); identityEpoch = sessionEpoch; refreshReadiness(); readAircraftConfig(); } },
     setAttestation(p) { attestations = { ...attestations, ...p }; for (const k of Object.keys(attestations)) if (attestations[k] === undefined) delete attestations[k]; refreshReadiness(); },
@@ -704,7 +735,7 @@ export function createBenchController(opts = {}) {
       const t = now();
       return {
         caps: machine.capabilities(t), trace: machine.trace, attestations, escScan: { busy: fwBusy, phase: fwView.phase, channels: fwView.channels.map((c) => ({ ...c })) }, notes: { ...notes }, snapshot: redactedSnapshot(), identity: identity(),
-        telemetry: obs.telemetry, telemetryAgeMs: obs.telemetryAt === null ? null : t - obs.telemetryAt, armed: obs.armed, voltage_cV: obs.voltage_cV,
+        telemetry: obs.telemetry, telemetryAgeMs: obs.telemetryAt === null ? null : t - obs.telemetryAt, armed: obs.armed, voltage_cV: obs.voltage_cV, voltageAgeMs: obs.voltageAt === null ? null : t - obs.voltageAt,
         readiness: machine.ctx.readinessReport, markerStatus: marker.status(),
         combined: { eligibility: api.combinedEligibility(), result: combinedRun ? combinedRun.result : null, running: !!(sweep && sweep.combined), target: combinedTarget },
         sweep: sweep ? { combined: sweep.combined === true, motor: sweep.motor, phase: sweep.phase, output: sweep.output, elapsedMs: t - sweep.startedAt, threshold: sweep.threshold } : null,

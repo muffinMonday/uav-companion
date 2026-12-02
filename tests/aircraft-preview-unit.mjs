@@ -143,11 +143,11 @@ const spec = buildSceneSpec({ motors: guidedPlan(view({ completedMotors: [0] }))
 assert.deepEqual(spec.motors.map((m) => m.mount), ['up', 'down', 'up', 'up']); assert.equal(spec.motors[1].shaftDirection, 'CW', 'a motor facing down turns the other way seen from the shaft side');
 assert.deepEqual(spec.motors.map((m) => m.status), ['completed', 'recommended', 'idle', 'idle']);
 assert.ok(spec.motors.every((m) => m.aria.includes(`Motor ${m.number}`) && m.aria.includes(m.position)), 'every motor has a text label that does not depend on colour');
-assert.ok(spec.motors[1].sub === 'Next' && spec.motors[0].sub === 'Done');
+assert.ok(spec.motors[1].lines[2] === 'faces down · Next' && spec.motors[0].lines[2] === 'faces up · Done', 'before testing the label states mounting and test status');
 assert.deepEqual([spec.fc.upsideDown, spec.fc.yaw, spec.fc.arrowToward], [true, 90, 'right']);
 assert.ok(spec.motors[0].z > 0 && spec.motors[1].z < 0 && spec.motors[0].x > 0 && spec.motors[2].x < 0);
 const specRun = buildSceneSpec({ motors: guidedPlan(view({ state: STATE.RUNNING, selectedMotor: 0 })).motors, mounts: null, spin, fc: null, telemetry: { rpm: [1234, 0, 0, 0], fresh: true } });
-assert.equal(specRun.motors[0].rpm, 1234); assert.equal(specRun.motors[1].rpm, null); assert.match(specRun.motors[0].sub, /1234 RPM/);
+assert.equal(specRun.motors[0].rpm, 1234); assert.equal(specRun.motors[1].rpm, null); assert.match(specRun.motors[0].lines[0], /1234 RPM/);
 assert.equal(buildSceneSpec({ motors: guidedPlan(view({ state: STATE.RUNNING, selectedMotor: 0 })).motors, spin, telemetry: { rpm: [1234, 0, 0, 0], fresh: false } }).motors[0].rpm, null, 'stale RPM is not shown');
 assert.equal(buildSceneSpec({ motors: [], spin: resolveSpin(null, null) }).motors[0].arrow, '?');
 pass('the scene description carries positions, mounting, direction source, status words and live RPM only when fresh');
@@ -178,7 +178,7 @@ pass('preferences: per-aircraft, restored, sanitised, bounded, corrupt and unava
 
 // ---- static boundaries
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-const code = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/(^|[^:'"`])\/\/.*$/, '$1')).join('\n');
+const code = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').split(/\r?\n/).map((l) => l.replace(/(^|[^:'"`])\/\/.*$/, '$1')).join('\n');
 const VIEWER = ['viewer.js', 'viewer3d.js', 'viewer2d.js', 'camera.js', 'scene-spec.js', 'three-subset.js'].map((f) => 'src/benchtest/aircraft/' + f);
 for (const f of VIEWER) {
   const c = code(f);

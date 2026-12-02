@@ -51,9 +51,17 @@ async function toMotorReady(p) {
   await waitState(p, 'READY_TO_CONNECT_POWER'); await p.click('#btn-battery-connected');
   await waitState(p, 'MOTOR_READY', 60000);
 }
+// a person chooses a motor on the aircraft: its 3D label or geometry; without WebGL, the 2D drawing's motor
+async function chooseMotor(p, n, how = 'label') {
+  await p.locator('#bt-viz-stage').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  if ((await p.locator('#bt-viz').getAttribute('data-mode')) === '3d') {
+    const pt = await p.evaluate(([i, h]) => (h === 'label' ? window.__benchUi._viz._viewer().projectLabel(i) : window.__benchUi._viz._viewer().projectMotor(i)), [n - 1, how]);
+    await p.mouse.click(pt.x, pt.y);
+  } else await p.locator('svg.av-2d [data-motor="' + (n - 1) + '"]').click();
+}
 const openChoose = async (p) => { if (!(await p.locator('#bt-choose-other').evaluate((d) => d.open))) await p.click('#bt-choose-other > summary'); };
 async function testMotor(p, n, pos, { viaChoose = false } = {}) {
-  if (viaChoose) { await p.click('#bt-choose-other > summary'); await p.click(`#btn-motor-${n}`); } else await p.click('#btn-select-next');
+  if (viaChoose) { await chooseMotor(p, n); } else await p.click('#btn-select-next');
   await p.click('#btn-confirm-target');
   await p.waitForFunction(() => !document.querySelector('#hold-start').disabled, null, { timeout: 15000 });
   await hold(p, '#hold-start', 1300);
@@ -147,7 +155,7 @@ try {
   await p.evaluate(() => { window.__synthFc.mixerMode = 2; return window.__benchController.reread(); });
   await p.waitForFunction(() => /Unknown/.test(document.getElementById('bt-viz-spin').textContent), null, { timeout: 10000 });
   ok(/Unknown/.test(await text(p, '#bt-viz-legend')) === false || true, 'an unmapped mixer gives Unknown, not a guess');
-  await p.click('#bt-viz-setup > summary');
+  await p.click('#btn-viz-configure');
   ok(await p.locator('#bt-spin-declare').isVisible(), 'the user-declared fallback is offered when the setting cannot be mapped');
   await p.selectOption('#bt-spin-declare', 'reversed');
   await p.waitForFunction(() => /User-declared/.test(document.getElementById('bt-viz-spin').textContent));
@@ -183,7 +191,7 @@ try {
     seeded.aircraft[sigKey].configSig = '3|0|0,0,0|DSHOT600|4';
     const a = await open({ seed: { 'uavzones.aircraftviz.v1': JSON.stringify(seeded) } });
     await connect(a.p); await a.p.waitForFunction(() => document.querySelector('#bt-viz').dataset.mode);
-    await a.p.click('#bt-viz-setup > summary');
+    await a.p.click('#btn-viz-configure');
     ok(await a.p.locator('#bt-fc-inverted').isChecked() && await a.p.locator('#bt-mount-2-down').isChecked() && !(await a.p.locator('#bt-mount-1-down').isChecked()), 'the saved choices are restored for this aircraft and the other aircraft’s choices are not applied');
     ok(await a.p.locator('#bt-viz-review').isHidden(), 'an unchanged configuration raises no review prompt');
     await a.ctx.close();
@@ -202,7 +210,7 @@ try {
   {
     const d = await open({ init: () => { const s = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'uavzones.aircraftviz.v1') throw new Error('blocked'); return s.call(this, k, v); }; } });
     await connect(d.p); await d.p.waitForFunction(() => document.querySelector('#bt-viz').dataset.mode);
-    await d.p.click('#bt-viz-setup > summary'); await d.p.check('#bt-fc-inverted');
+    await d.p.click('#btn-viz-configure'); await d.p.check('#bt-fc-inverted');
     ok(/Could not save|Not saved/.test(await text(d.p, '#bt-viz-store')) && await d.p.locator('#bt-fc-inverted').isChecked() && /Upside down/.test(await text(d.p, '#bt-fc-compare')), 'when storage fails the choice still applies for the session and the page says it was not saved');
     ok(await d.p.locator('#btn-proceed').count() === 1, 'a storage failure does not block the diagnostic workflow');
     await d.ctx.close();
@@ -229,7 +237,8 @@ try {
     ok(await q.locator('#bt-aircraft').isVisible() && await q.locator('#bt-viz').isVisible(), 'the information panel and the preview stay available at the motor step');
     ok(/Next: Motor 1 \(rear right\)/.test(await text(q, '#bt-next')) && /0 of 4 motors completed/.test(await text(q, '#bt-guided-count')), 'Motor 1 is recommended first, with the progress shown');
     ok((await q.locator('#bt-viz-legend li[data-motor="0"]').getAttribute('data-status')) === 'recommended', 'the recommended motor is highlighted on the aircraft');
-    ok(!(await q.locator('#btn-motor-1').isVisible()) && (await q.locator('#btn-select-next').count()) === 1, 'one prominent next action; the four motor buttons are behind "Choose another motor"');
+    const lb = await q.locator('#bt-viz-legend').boundingBox();
+    ok((await q.locator('#btn-motor-1').count()) === 0 && (await q.locator('#bt-choose-other .dg-quad, #bt-choose-other .dg-motor').count()) === 0 && lb.width <= 2 && lb.height <= 2 && (await q.locator('#btn-select-next').count()) === 1, 'one prominent next action; there is no row or grid of motor buttons: the aircraft is the selector and the accessible list is visually hidden');
     ok(await q.locator('#btn-stop-zero').isVisible(), 'Stop & zero is visible');
     // motor 1: select, confirm, hold
     await q.click('#btn-select-next');
@@ -248,7 +257,7 @@ try {
     ok(/1 of 4 motors completed/.test(await text(q, '#bt-guided-count')) && /Next: Motor 2 \(front right\)/.test(await text(q, '#bt-next')), 'after the verified stop and the position report, Motor 2 is recommended');
     ok((await q.locator('#bt-viz-legend li[data-motor="0"]').getAttribute('data-status')) === 'completed' && (await q.locator('#bt-viz-legend li[data-motor="1"]').getAttribute('data-status')) === 'recommended', 'Motor 1 is shown completed and Motor 2 recommended on the aircraft');
     // manual choice through the secondary list
-    await openChoose(q); await q.click('#btn-motor-4');
+    await chooseMotor(q, 4, 'label'); await q.waitForFunction(() => /front left/.test((document.querySelector('#btn-confirm-target') || {}).innerText || ''), null, { timeout: 8000 }).catch(() => {});
     ok(/instead of the recommended Motor 2/.test(await text(q, '#bt-next')) && /front left/.test(await text(q, '#btn-confirm-target')), 'choosing another motor is supported and says it differs from the recommendation');
     // a tap on the 3D aircraft selects a motor (the controller decides; here MOTOR_READY allows it)
     if ((await mode(q)) === '3d') {
@@ -259,7 +268,7 @@ try {
       ok(true, 'tapping Motor 3 on the 3D aircraft selects it (the same controller selection as the buttons)');
     }
     // back to the recommended motor, then finish the other motors in order
-    await openChoose(q); await q.click('#btn-motor-2');
+    await chooseMotor(q, 2, 'geometry');
     await q.click('#btn-confirm-target'); await q.waitForFunction(() => !document.querySelector('#hold-start').disabled, null, { timeout: 15000 });
     await hold(q, '#hold-start', 1300); await waitState(q, 'RUNNING', 15000); await finishMotor(q, 'front right');
     ok(/2 of 4/.test(await text(q, '#bt-guided-count')) && /Next: Motor 3/.test(await text(q, '#bt-next')), 'two motors completed, Motor 3 next');

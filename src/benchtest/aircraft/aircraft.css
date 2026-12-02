@@ -29,10 +29,21 @@
 .dg-viz{margin:var(--sp-3) 0 0;padding:var(--sp-3);display:block;max-width:none;flex:none}
 .dg-viz[hidden]{display:none}
 .dg-viz-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2);justify-content:space-between}
-.dg-viz-head .section-title{margin:0}
+.dg-viz-head .section-title{margin:0;flex:1 1 auto}
+.dg-viz-config{display:inline-flex;align-items:center;gap:var(--sp-2);min-height:44px;font-weight:var(--fw-semibold)}
+.dg-viz-config .dg-icon{width:20px;height:20px}
+.dg-viz-config[aria-expanded="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .dg-viz-att{display:inline-flex;align-items:center;gap:var(--sp-1);margin-left:0;text-transform:none;letter-spacing:0;font-size:var(--fs-meta);padding:2px 9px}
 .av-host{position:relative;margin:var(--sp-2) 0;height:clamp(210px,38vh,340px);border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-2);overflow:hidden}
 .av-stage{position:absolute;inset:0}
+.av-wrap{position:relative}
+.av-battery{position:absolute;top:var(--sp-2);right:var(--sp-2);z-index:2;max-width:min(60%,230px);padding:var(--sp-1) var(--sp-2);border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:var(--fs-meta);line-height:1.3;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.av-battery-title{display:flex;align-items:center;gap:var(--sp-1);font-weight:var(--fw-semibold);font-variant-numeric:tabular-nums}
+.av-battery-title .dg-icon{width:16px;height:16px;flex:none}
+.av-battery-detail,.av-battery-note{overflow-wrap:anywhere}
+.av-battery-note{color:var(--muted)}
+.av-battery[data-state="disconnected"],.av-battery[data-state="unknown"],.av-battery[data-state="stale"]{border-style:dashed}
+.av-battery[data-state="telemetry"]{border-color:var(--ok)}
 .av-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab;outline-offset:-3px}
 .av-canvas:active{cursor:grabbing}
 .av-2d{display:block;width:100%;height:100%}
@@ -42,8 +53,12 @@
 .dg-viz-numbers{margin:0;font-variant-numeric:tabular-nums;font-size:var(--fs-small);font-weight:var(--fw-semibold);min-height:1.4em}
 .dg-viz-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:var(--sp-2) 0}
 .dg-viz-actions .btn{min-height:44px}
-.dg-viz-legend{list-style:none;margin:var(--sp-2) 0;padding:0;display:grid;grid-template-columns:1fr;gap:var(--sp-1);font-size:var(--fs-meta)}
-.dg-viz-leg{padding:var(--sp-1) var(--sp-2);border:1px solid var(--line);border-radius:var(--radius-sm);overflow-wrap:anywhere}
+/* the motors are chosen on the aircraft; this list is the accessible equivalent (screen readers and keyboard), visually hidden so it does not repeat the aircraft as a second grid */
+.dg-viz-legend{list-style:none;margin:0;padding:0;position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+.dg-viz-detail{margin:var(--sp-2) 0;padding:var(--sp-2) var(--sp-3);border:1px solid var(--accent);border-radius:var(--radius);background:var(--surface)}
+.dg-viz-detail-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2)}
+.dg-viz-detail-list{margin:var(--sp-1) 0 0;font-size:var(--fs-meta)}
+.dg-viz-leg{overflow-wrap:anywhere}
 .dg-viz-leg[data-status="recommended"]{border:2px solid var(--accent)}
 .dg-viz-leg[data-status="running"]{border:3px solid var(--accent);font-weight:var(--fw-semibold)}
 .dg-viz-leg[data-status="completed"]{border-left:6px solid var(--ok)}
@@ -53,7 +68,8 @@
 .dg-viz-review{display:grid;gap:var(--sp-2);margin:var(--sp-2) 0;padding:var(--sp-2) var(--sp-3);border:2px dashed var(--unk);border-radius:var(--radius);background:var(--unk-bg)}
 .dg-viz-review[hidden]{display:none}
 .dg-viz-review p{margin:0}
-.dg-viz-setup>summary{cursor:pointer;display:flex;align-items:center;min-height:44px;font-weight:var(--fw-semibold);font-size:var(--fs-small)}
+.dg-viz-setup{margin-top:var(--sp-2)}
+.dg-viz-setup .section-title{margin:var(--sp-1) 0}
 .dg-viz-fieldset{margin:var(--sp-2) 0;padding:var(--sp-2) var(--sp-3);border:1px solid var(--line);border-radius:var(--radius);min-width:0}
 .dg-viz-fieldset legend{font-weight:var(--fw-semibold);font-size:var(--fs-small);padding:0 var(--sp-1)}
 .dg-viz-radio{display:inline-flex;align-items:center;gap:var(--sp-1);min-height:44px;margin-right:var(--sp-3)}
@@ -85,6 +101,7 @@
 .av2-arrow{fill:none;stroke:var(--fg);stroke-width:2.5}
 .av2-head{fill:var(--fg)}
 .av2-unknown{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:3 4}
+.av2-focused .av2-ring{stroke:var(--accent);stroke-width:6}
 .av2-num{fill:var(--fg);font-size:12px;font-weight:700}
 .av2-sub{fill:var(--fg);font-size:9px}
 
@@ -103,7 +120,7 @@
 .dg-choose{margin:var(--sp-3) 0}
 .dg-choose>summary{cursor:pointer;display:flex;align-items:center;min-height:44px;font-weight:var(--fw-semibold);font-size:var(--fs-small)}
 
-@media (min-width:520px){.dg-viz-legend{grid-template-columns:repeat(2,minmax(0,1fr))}.dg-guided-steps{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (min-width:520px){.dg-guided-steps{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (min-width:901px){.av-host{height:clamp(260px,42vh,400px)}}
 /* a short viewport (a phone on its side): nothing large stays pinned to the top, and the preview shrinks so the next action and Stop & zero stay reachable */
 @media (max-height:520px){

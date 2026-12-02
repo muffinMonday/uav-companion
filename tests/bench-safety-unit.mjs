@@ -15,7 +15,7 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const pass = (t) => console.log('PASS  ' + t);
 const rel = (f) => path.relative(ROOT, f).replace(/\\/g, '/');
 const walk = (d) => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'node_modules' || e.name === 'out' ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)])) : []);
-const code = (f) => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/(^|[^:'"`])\/\/.*$/, '$1')).join('\n');
+const code = (f) => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').split(/\r?\n/).map((l) => l.replace(/(^|[^:'"`])\/\/.*$/, '$1')).join('\n');
 
 const BENCH = walk(path.join(ROOT, 'src/benchtest')).filter((f) => f.endsWith('.js'));
 const BOUNDARY = 'src/benchtest/motor-control.js';

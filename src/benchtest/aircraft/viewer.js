@@ -71,6 +71,8 @@ export function createAircraftViewer(host, { onMotorTap = () => {}, loadThree = 
       if (impl) impl.update(spec);
       pushAttitude(false);
     },
+    // the fast path: a new valid attitude reading, without a scene update
+    liveAttitude(att) { if (destroyed || !att) return; attitude = att; if (yawZero === null) yawZero = att.headingDeg; pushAttitude(false); },
     zeroYaw() { yawZero = attitude ? attitude.headingDeg : null; pushAttitude(true); },
     resetYaw() { yawZero = null; lastSent = ''; },
     resetCamera() { if (impl && impl.setCamera) impl.setCamera({ azimuth: 0, polar: 58, distance: 7.2 }); },
@@ -78,6 +80,9 @@ export function createAircraftViewer(host, { onMotorTap = () => {}, loadThree = 
     setCamera(c) { if (impl && impl.setCamera) impl.setCamera(c); },
     relativeYaw: () => (attitude && yawZero !== null ? wrap180(attitude.headingDeg - yawZero) : null),
     projectMotor: (i) => (impl && impl.projectMotor ? impl.projectMotor(i) : null),
+    projectLabel: (i) => (impl && impl.projectLabel ? impl.projectLabel(i) : null),
+    hitTest: (x, y) => (impl && impl.hitTest ? impl.hitTest(x, y) : null),
+    spinInfo: () => (impl && impl.spinInfo ? impl.spinInfo() : null),
     mode: () => mode,
     stats: () => (impl && impl.stats ? impl.stats() : { frames: 0, rafPending: false, disposed: destroyed }),
     destroy() { destroyed = true; if (impl) { try { impl.destroy(); } catch { /* ignore */ } impl = null; } stage.remove(); setMode('destroyed'); },
