@@ -35,7 +35,7 @@ for (const f of NEW) {
   const t = texts[f];
   for (const l of lines(t)) {
     if (!/secrets\./.test(l) || /^\s*#/.test(l)) continue; // comments may describe secrets
-    const envValue = /^\s+[A-Z][A-Z0-9_]*:\s+\$\{\{\s*secrets\.[A-Z][A-Z0-9_]*\s*\}\}\s*$/.test(l);
+    const envValue = /^\s+[A-Z][A-Z0-9_]*:\s+\$\{\{\s*(vars\.[A-Z][A-Z0-9_]*\s*\|\|\s*)?secrets\.[A-Z][A-Z0-9_]*\s*\}\}\s*$/.test(l); // a repository variable may fall back to a secret of the same name (the public Supabase URL)
     ok(envValue, `${f}: a secret is passed only as an env value: ${l.trim()}`);
   }
   ok(!/\b(sb_secret_|sb_publishable_|eyJ[A-Za-z0-9_-]{20,})/.test(t), `${f}: no key-like literal is written into the workflow`);
@@ -54,7 +54,7 @@ for (const f of NEW) {
   ok(check > 0 && live > check, 'frontend: the existing checks run first (deploy:check), then the publish (deploy:live)');
   ok(!/npm run deploy\b(?!:)/.test(t) && !/gh-pages -d/.test(t) && !/vite build/.test(t), 'frontend: no parallel build or publish path; it reuses the npm scripts');
   ok(!/VITE_[A-Z_]+:\s*['"]?[01a-z]/.test(t.replace(/VITE_(SUPABASE_URL|SUPABASE_PUBLISHABLE_KEY|CARTO_API_KEY):/g, '')), 'frontend: no feature flags are set here (they live only in scripts/deploy-config.js)');
-  for (const n of ['VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}', 'VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}', 'VITE_CARTO_API_KEY: ${{ secrets.VITE_CARTO_API_KEY }}']) ok(t.includes(n), `frontend: public setting read as ${n.split(':')[0]}`);
+  for (const n of ['VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}', 'VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}', 'VITE_CARTO_API_KEY: ${{ secrets.VITE_CARTO_API_KEY }}']) ok(t.includes(n), `frontend: public setting read as ${n.split(':')[0]}`);
   ok(/github\.ref|GITHUB_REF/.test(t) && /refs\/heads\/main/.test(t), 'frontend: refuses to run from any branch but main');
 }
 

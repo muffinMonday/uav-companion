@@ -33,8 +33,10 @@ jobs:
       url: https://uavcompanion.com/
     permissions:
       contents: write
+    # Repository-level values (Settings > Secrets and variables > Actions) reach this job, as do the production environment's own. The Supabase URL is public,
+    # so it may be saved as a variable or as a secret: the first one set wins. Values are never printed.
     env:
-      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
       VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
       VITE_CARTO_API_KEY: ${{ secrets.VITE_CARTO_API_KEY }}
     steps:
@@ -61,10 +63,13 @@ jobs:
 
       - name: Check that the public settings are present (values are not printed)
         run: |
+          for n in VITE_SUPABASE_URL VITE_SUPABASE_PUBLISHABLE_KEY VITE_CARTO_API_KEY; do
+            if [ -n "${!n}" ]; then echo "$n: set"; else echo "$n: not set"; fi
+          done
           missing=0
-          [ -n "$VITE_SUPABASE_URL" ] || { echo "::error::VITE_SUPABASE_URL is not set: add it as a production environment variable."; missing=1; }
-          [ -n "$VITE_SUPABASE_PUBLISHABLE_KEY" ] || { echo "::error::VITE_SUPABASE_PUBLISHABLE_KEY is not set: add it as a production environment secret."; missing=1; }
-          [ -n "$VITE_CARTO_API_KEY" ] || { echo "::error::VITE_CARTO_API_KEY is not set: add it as a production environment secret."; missing=1; }
+          [ -n "$VITE_SUPABASE_URL" ] || { echo "::error::VITE_SUPABASE_URL is not set: add it as a repository variable or repository secret (Settings > Secrets and variables > Actions)."; missing=1; }
+          [ -n "$VITE_SUPABASE_PUBLISHABLE_KEY" ] || { echo "::error::VITE_SUPABASE_PUBLISHABLE_KEY is not set: add it as a repository secret (Settings > Secrets and variables > Actions)."; missing=1; }
+          [ -n "$VITE_CARTO_API_KEY" ] || { echo "::error::VITE_CARTO_API_KEY is not set: add it as a repository secret (Settings > Secrets and variables > Actions)."; missing=1; }
           exit $missing
 
       - name: Validate the production configuration and a throwaway build
