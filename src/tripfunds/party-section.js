@@ -42,14 +42,18 @@ function ensure(client, trip, onChange) {
   return cache.get(trip);
 }
 
-function build({ client, trip, owner, members, onChange }) {
+function build({ client, trip, owner, members, onChange, inTab = false }) {
   const cur = ensure(client, trip, onChange);
   const box = el('div', 'tf-party'); box.dataset.tripFunds = trip;
   const s = cur?.summary;
   if (!cur || cur.state === 'loading') { box.append(el('small', 'hint', 'Trip Funds: checking…')); return box; }
   if (cur.state === 'error') { box.append(el('small', 'hint', 'Trip Funds is unavailable right now.')); return box; }
   if (!s.fund) {
-    if (!owner) return null;
+    if (!owner) {
+      if (!inTab) return null;
+      box.append(el('p', 'hint', 'Trip Funds is not enabled for this trip yet. Only the trip owner can enable it.'));
+      return box;
+    }
     const c = choice.get(trip) ?? { currency: 'SGD', manager: '' };
     box.append(el('b', '', 'Trip Funds'), el('p', 'hint', 'Keep a shared record of money the party pays in and spends. Bookkeeping only: the app does not move or check any money. Everyone in the trip can read it.'));
     const cs = el('select'); cs.setAttribute('aria-label', 'Currency'); for (const k of CURRENCIES) { const o = el('option', '', k); o.value = k; cs.append(o); } cs.value = c.currency;

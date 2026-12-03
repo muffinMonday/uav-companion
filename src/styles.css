@@ -1974,3 +1974,68 @@ dialog.area-dialog::backdrop{background:rgba(0,0,0,.4)}
 @media (max-width:520px){
   body.pc-open #dock,body.pc-open .leaflet-top.leaflet-left,body.pc-open .leaflet-top.leaflet-right{visibility:hidden;opacity:0;pointer-events:none}
 }
+
+/* ---------- Trips overview card simplification & unified Trip Management panel ---------- */
+.trip-card-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:6px;font-size:var(--fs-meta);color:var(--muted)}
+.trip-card-stat{display:inline-flex;align-items:center;gap:4px}
+.trip-card-warn-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:var(--radius-pill,999px);background:var(--unk-bg);color:var(--unk);font-size:var(--fs-meta);font-weight:var(--fw-semibold)}
+.trip-acts .trip-open-btn{flex:1 1 auto}
+.trip-acts .pop-overflow{z-index:6;box-shadow:var(--shadow-2);background:var(--surface)}
+.trip-acts .pop-overflow[data-dir="up"]{top:auto;bottom:calc(100% + 4px)}
+.trip-acts .pop-overflow[data-dir="down"]{top:calc(100% + 4px);bottom:auto}
+
+.trip-mgmt{margin:14px 0 6px;padding:12px 0 4px;border-top:1px solid var(--line)}
+.trip-mgmt-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.trip-mgmt-title{margin:0;font-size:var(--fs-small);font-weight:var(--fw-bold);text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.trip-mgmt-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-2);margin-bottom:10px}
+.trip-mgmt-tab{min-height:36px;padding:6px 10px;border:0;border-radius:calc(var(--radius-sm) - 2px);background:transparent;color:var(--muted);font:inherit;font-size:var(--fs-small);font-weight:var(--fw-semibold);cursor:pointer;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trip-mgmt-tab[aria-selected="true"]{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
+.trip-mgmt-tab:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.trip-mgmt-panel[hidden]{display:none}
+.trip-mgmt .funds-tab-body>div{margin:4px 0 0;border:0;padding:4px 0}
+.trip-mgmt .btn:not(.primary):not(.danger){border-color:transparent;background:var(--surface-2)}
+@media (hover:hover){.trip-mgmt .btn:not(.primary):not(.danger):hover{border-color:var(--accent)}}
+
+/* Compact party member rows, badges, pagination & contextual ⋯ menu */
+.party-list-wrap{touch-action:pan-y}
+.party-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid var(--line)}
+.party-row:first-child{border-top:0}
+.party-who{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
+.party-info{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
+.party-top{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;min-width:0}
+.party-name{overflow-wrap:anywhere}
+.party-meta{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:var(--fs-meta);color:var(--muted)}
+.party-live-btn{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border:1px solid var(--line);border-radius:var(--radius-pill,999px);background:var(--surface-2);color:var(--accent);font:inherit;font-size:var(--fs-meta);font-weight:var(--fw-semibold);cursor:pointer}
+.party-live-btn:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.badge.role-assistant{background:var(--accent-soft);color:var(--accent)}
+.badge.role-member{background:var(--surface-2);color:var(--muted)}
+
+.party-menu-wrap{position:relative;flex:none}
+.party-menu-btn{display:grid;place-items:center;min-width:36px;min-height:36px;padding:0 6px;border:1px solid transparent;border-radius:var(--radius-sm);background:transparent;color:var(--muted);font-size:var(--fs-head);line-height:1;cursor:pointer}
+.party-menu-btn:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.party-menu-btn:disabled{opacity:.45;cursor:wait}
+@media (hover:hover){.party-menu-btn:not(:disabled):hover{background:var(--surface-2);color:var(--fg)}}
+@media (pointer:coarse){.party-menu-btn,.trip-mgmt-tab,.party-pager .btn{min-height:44px}.party-menu-btn{min-width:44px}}
+.party-menu{position:absolute;right:0;z-index:8;box-sizing:border-box;min-width:190px;max-width:min(260px,calc(100vw - 32px));display:flex;flex-direction:column;gap:4px;padding:6px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);box-shadow:var(--shadow-2)}
+.party-menu[hidden]{display:none}
+.party-menu[data-dir="down"]{top:calc(100% + 4px);bottom:auto}
+.party-menu[data-dir="up"]{bottom:calc(100% + 4px);top:auto}
+.party-menu .btn{width:100%;justify-content:flex-start;text-align:left;min-height:36px}
+
+.party-pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 8px;padding-top:6px;border-top:1px solid var(--line)}
+.party-pager[hidden]{display:none}
+.party-page-label{font-size:var(--fs-meta);color:var(--muted);font-weight:var(--fw-semibold);text-align:center}
+
+@keyframes tmFadeIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+@keyframes partySlideNext{from{opacity:.45;transform:translateX(10px)}to{opacity:1;transform:none}}
+@keyframes partySlidePrev{from{opacity:.45;transform:translateX(-10px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:no-preference){
+  .trip-mgmt-panel.tm-entering{animation:tmFadeIn .16s var(--ease,ease)}
+  .party-list.party-page-next{animation:partySlideNext .16s var(--ease,ease)}
+  .party-list.party-page-prev{animation:partySlidePrev .16s var(--ease,ease)}
+}
+@media (max-width:360px){
+  .trip-card-meta{gap:4px 8px}
+  .party-pager{gap:4px}
+}
+

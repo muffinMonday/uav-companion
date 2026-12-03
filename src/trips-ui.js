@@ -35,16 +35,29 @@ let moreUid = 0;
  * to change). `buttons` are already-built, already-wired `<button>` elements (their own click handlers, including Delete's two-press
  * confirmation, are untouched) - this only relocates them into the menu and closes it after a press.
  */
-function attachOverflow(container, buttons) {
+function attachOverflow(container, buttons, { always = false } = {}) {
   if (!buttons.length) return;
-  if (!NEW_SHELL) { container.append(...buttons); return; } // production default: every action stays visible in the row, exactly as before S10.8
+  if (!always && !NEW_SHELL) { container.append(...buttons); return; }
   const id = `trip-more-${++moreUid}`;
-  const more = el('button', 'btn small', 'More'); more.type = 'button';
+  const more = el('button', 'btn small trip-more-btn', 'More'); more.type = 'button';
   more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', 'false'); more.setAttribute('aria-controls', id);
   more.title = 'More trip actions';
   const menu = el('div', 'pop-overflow'); menu.id = id; menu.hidden = true; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'More trip actions');
-  const wiring = wireDisclosure({ root: container, more, menu, itemEls: () => [...menu.querySelectorAll('[role=menuitem]')] });
-  for (const b of buttons) { b.setAttribute('role', 'menuitem'); b.tabIndex = -1; b.addEventListener('click', () => wiring.close(false)); menu.append(b); }
+  const place = () => {
+    const sc = container.closest('.sp-body') ?? document.documentElement;
+    const sr = sc.getBoundingClientRect(), br = more.getBoundingClientRect();
+    const bottom = Math.min(sr.bottom, window.visualViewport?.height ?? window.innerHeight, window.innerHeight);
+    const top = Math.max(sr.top, 0);
+    const below = bottom - br.bottom - 6, above = br.top - top - 6;
+    const need = menu.scrollHeight + 2;
+    menu.dataset.dir = need > below && above > below ? 'up' : 'down';
+  };
+  const wiring = wireDisclosure({ root: container, more, menu, itemEls: () => [...menu.querySelectorAll('[role=menuitem]')], onOpen: place });
+  for (const b of buttons) {
+    b.setAttribute('role', 'menuitem'); b.tabIndex = -1;
+    b.addEventListener('click', () => { if (b.dataset.armed !== '1') wiring.close(false); });
+    menu.append(b);
+  }
   container.append(more, menu);
 }
 
@@ -116,6 +129,7 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     const n = items.filter((i) => i.tripId === t.id).length;
     const isCurrent = poi.getCurrentTrip() === t.id;
     const li = el('li', 'trip-card clickable' + (isHero ? ' trip-hero-card' : ''));
+    li.dataset.tripId = t.id;
     const head = el('div', 'trip-card-head');
     const dot = el('i', 'trip-dot-sm'); dot.style.background = t.color;
     const name = el('b', '', t.name);
@@ -124,45 +138,51 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     const status = tripStatus(t, today);
     if (status) head.append(el('span', 'trip-countdown', countdownLabel(status)));
     li.append(head);
+
     const summary = tripSummary(t);
     if (summary) li.append(el('div', 'trip-card-sub', summary));
-    if (t.shared) { const c = party?.membersCount(t.id); li.append(el('div', 'trip-card-sub party-line', '👥 Shared · ' + (t.shared.owner ? 'you own it' : 'by ' + (t.shared.ownerName || 'a friend')) + (c ? ' · ' + c + ' in the party' : ''))); const fl = party?.fundsCard?.(t); if (fl) li.append(fl); } // Trip Funds: only when this trip's fund is on
-    if (!t.startDate || !t.endDate) li.append(el('div', 'trip-card-warn', 'No dates yet. Add them (Edit) to see day numbers and the countdown.'));
-    else {
-      const line = warningsLine(tripWarnings(items, t));
-      if (line) li.append(el('div', 'trip-card-warn', '⚠ ' + line));
+
+    const meta = el('div', 'trip-card-meta');
+    meta.append(el('span', 'trip-card-stat', n + ' marker' + (n === 1 ? '' : 's')));
+    if (t.shared) {
+      const c = party?.membersCount(t.id);
+      const ownerLabel = t.shared.owner ? 'Owner' : 'by ' + (t.shared.ownerName || 'a friend');
+      const sharedText = '👥 Shared · ' + ownerLabel + (c ? ' · ' + c : '');
+      const chip = el('span', 'trip-card-stat party-line', sharedText);
+      chip.dataset.shared = t.shared.owner ? 'owner' : 'member';
+      meta.append(chip);
     }
-    const fc = tw.get(t.id);
-    if (fc && tripLength(t)) {
-      const strip = el('div', 'trip-wx-strip');
-      for (const d of planDays(items, t).days) {
-        const w = fc[d.date];
-        if (!w) continue;
-        const cell = el('span', '', weatherInfo(w.code).icon);
-        cell.title = `${formatDate(d.date)}: ${weatherInfo(w.code).label}, ${dayWeatherText(w).replace(/^\S+ /, '')}`;
-        strip.append(cell);
+    if (!t.startDate || !t.endDate) {
+      const wBadge = el('span', 'trip-card-warn-badge', '⚠ No dates');
+      wBadge.title = 'No dates yet. Add them in Edit to see day numbers and the countdown.';
+      meta.append(wBadge);
+    } else {
+      const w = tripWarnings(items, t);
+      const wCount = (w.undated ? 1 : 0) + (w.outside ? 1 : 0) + w.noHotel.length;
+      if (wCount > 0) {
+        const wBadge = el('span', 'trip-card-warn-badge', '⚠ ' + wCount + ' warning' + (wCount === 1 ? '' : 's'));
+        wBadge.title = warningsLine(w);
+        meta.append(wBadge);
       }
-      if (strip.childNodes.length) li.append(strip);
     }
-    if (t.description) li.append(el('p', 'trip-card-desc', t.description));
-    const done = t.checklist ? t.checklist.filter((c) => c.done).length : 0;
-    const visited = visitedCount(items.filter((i) => i.tripId === t.id));
-    li.append(el('div', 'trip-card-count', [n + ' marker' + (n === 1 ? '' : 's'), (visited.done || (cin.enabled() && visited.total)) && visited.done + ' of ' + visited.total + ' visited', t.checklist && done + ' of ' + t.checklist.length + ' checked'].filter(Boolean).join(' · ')));
+    li.append(meta);
 
     const acts = el('div', 'btn-row trip-acts');
-    const btn = (text, fn, cls = '') => { const b = el('button', ('btn small ' + cls).trim(), text); b.type = 'button'; b.addEventListener('click', fn); acts.append(b); return b; };
-    btn('Open', () => openDetail(t.id), 'primary');
-    tripViewBtn(btn, t);
-    btn('Fit map', () => { if (poi.fitTrip(t.id)) panel.closeIfPhone(); });
-    deleteOrLeave(btn, t, n);
-    li.append(acts);
-    // TRIP-03: Use for new markers and Edit are the less-frequent pair, moved behind More (new-shell only; see attachOverflow above)
+    const openBtn = el('button', 'btn small primary trip-open-btn', 'Open trip');
+    openBtn.type = 'button';
+    openBtn.addEventListener('click', () => openDetail(t.id));
+    acts.append(openBtn);
+
     const overflow = [];
-    const obtn = (text, fn) => { const b = el('button', 'btn small', text); b.type = 'button'; b.addEventListener('click', fn); overflow.push(b); return b; };
+    const obtn = (text, fn, cls = '') => { const b = el('button', ('btn small ' + cls).trim(), text); b.type = 'button'; b.addEventListener('click', fn); overflow.push(b); return b; };
+    tripViewBtn(obtn, t);
+    obtn('Fit map', () => { if (poi.fitTrip(t.id)) panel.closeIfPhone(); });
     if (!isCurrent) obtn('Use for new markers', () => { poi.setCurrentTrip(t.id); render(); toast('New markers will go into “' + t.name + '”.', 4000); });
     obtn('Edit', () => openForm(t));
-    attachOverflow(acts, overflow);
-    li.addEventListener('click', (e) => { if (!e.target.closest('button, a, input')) openDetail(t.id); });
+    deleteOrLeave(obtn, t, n);
+    attachOverflow(acts, overflow, { always: true });
+    li.append(acts);
+    li.addEventListener('click', (e) => { if (!e.target.closest('button, a, input, [role="menu"]')) openDetail(t.id); });
     return li;
   }
   /** Show this trip on the map on its own (a toggle; the map shows every other trip again when it is off). Fit map is a separate button. */
@@ -187,11 +207,13 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     return async (e) => {
       const b = e.currentTarget;
       if (!armed) {
+        b.dataset.armed = '1';
         b.textContent = sharedOwner ? 'Confirm: deletes it for the whole party' : n ? 'Confirm: ' + n + ' marker' + (n === 1 ? '' : 's') + ' stay without a trip' : 'Confirm delete';
-        armed = setTimeout(() => { b.textContent = 'Delete'; armed = null; }, 5000);
+        armed = setTimeout(() => { delete b.dataset.armed; b.textContent = 'Delete'; armed = null; }, 5000);
         return;
       }
       clearTimeout(armed);
+      delete b.dataset.armed;
       if (sharedOwner) {
         if (!party?.ready()) { toast('Sign in to delete a shared trip.', 5000); b.textContent = 'Delete'; armed = null; return; }
         if (!(await party.deleteShared(t))) { b.textContent = 'Delete'; armed = null; return; }
@@ -268,8 +290,14 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
   }
 
   // ---------- one trip: warnings, the days, notes and the checklist ----------
-  function openDetail(id) { openId = id; renderOpen(); panel.open('trips'); $('pane-trips').scrollTop = 0; detail.scrollIntoView({ block: 'start' }); }
-  function closeDetail() { openId = null; dayShown = null; syncDay(); render(); }
+  function openDetail(id) {
+    if (openId !== id) party?.resetTab?.(id);
+    openId = id; renderOpen(); panel.open('trips'); $('pane-trips').scrollTop = 0; detail.scrollIntoView({ block: 'start' });
+  }
+  function closeDetail() {
+    if (openId) party?.resetTab?.(openId);
+    openId = null; dayShown = null; syncDay(); render();
+  }
 
   async function runZoneCheck(t, stops, btn) {
     btn.disabled = true;
@@ -300,6 +328,24 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     const sub = el('div', 'trip-card-sub', [tripSummary(t), status && countdownLabel(status)].filter(Boolean).join(' · '));
     detail.append(sub);
     if (t.description) detail.append(el('p', 'trip-card-desc full', t.description));
+    // Weather forecast strip moved from the overview card into the detail view
+    const wxStripSlot = el('div', 'trip-wx-strip'); wxStripSlot.hidden = true;
+    const paintWxStrip = () => {
+      const fc = tw.get(t.id);
+      wxStripSlot.replaceChildren();
+      if (fc && tripLength(t)) {
+        for (const d of planDays(items, t).days) {
+          const w = fc[d.date];
+          if (!w) continue;
+          const cell = el('span', '', weatherInfo(w.code).icon);
+          cell.title = `${formatDate(d.date)}: ${weatherInfo(w.code).label}, ${dayWeatherText(w).replace(/^\S+ /, '')}`;
+          wxStripSlot.append(cell);
+        }
+      }
+      wxStripSlot.hidden = !wxStripSlot.childNodes.length;
+    };
+    paintWxStrip();
+    detail.append(wxStripSlot);
     const acts = el('div', 'btn-row trip-acts');
     const btn = (text, fn, cls = '') => { const x = el('button', ('btn small ' + cls).trim(), text); x.type = 'button'; x.addEventListener('click', fn); acts.append(x); return x; };
     tripViewBtn(btn, t);
@@ -312,7 +358,7 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     const dobtn = (text, fn) => { const x = el('button', 'btn small', text); x.type = 'button'; x.addEventListener('click', fn); detailOverflow.push(x); return x; };
     if (poi.getCurrentTrip() !== t.id) dobtn('Use for new markers', () => { poi.setCurrentTrip(t.id); render(); toast('New markers will go into “' + t.name + '”.', 4000); });
     attachOverflow(acts, detailOverflow);
-    if (party) { detail.append(party.section(t)); const funds = party.fundsDetail?.(t); if (funds) detail.append(funds); } // Party Members: share the trip, invite friends, see who is in it; then its Trip Funds (phase 7: moved here from Party Members)
+    if (party) detail.append(party.managementPanel ? party.managementPanel(t) : party.section(t));
 
     const dated = !!tripLength(t);
     if (dated) {
@@ -418,7 +464,7 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
         line.className = 'plan-wx' + (limit !== null && w.wind !== null && w.wind > limit ? ' over' : '');
         line.textContent = dayWeatherText(w); line.title = weatherInfo(w.code).label;
       };
-      refreshWeather = paintWeather;
+      refreshWeather = () => { paintWxStrip(); paintWeather(); };
       const paint = (dir) => {
         const pg = pages[at];
         body.replaceChildren(); dots.replaceChildren();

@@ -6,7 +6,6 @@ import { log } from './log.js';
 import { describeWhen } from './sync/core.js';
 import { presenceText } from './social.js';
 import { avatarEl } from './avatars.js';
-import { profileBits } from './profile-ui.js';
 import { profileTrigger, setProgressionSource } from './profile-popover.js';
 import { getProgression } from './progression-api.js';
 import { createLive, FRIENDS } from './live.js';
@@ -18,6 +17,8 @@ import { getPrivacy, setPrivacy, onPrivacyChange } from './privacy.js';
 import { createBackoff, canPoll } from './backoff.js';
 import { showModalQuiet } from './touch.js';
 import { fundsSection, fundsCard } from './tripfunds/party-section.js';
+import { wireDisclosure } from './marker-actions.js';
+import { PARTY_PAGE_SIZE, memberRoleLabel, canInviteMembers, memberActionsFor, paginateMembers, swipeDirection } from './party-model.js';
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const WHO_KEY = 'uavzones.v1.sharedwho';
@@ -77,13 +78,18 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
   });
   onPrivacyChange(() => autoshare.evaluate()); // the master switch in the privacy settings
   let view = null; // the trips screen: { refresh() }
-  const members = new Map();   // trip id -> { rev, list }
+  const members = new Map();    // trip id -> { rev, list }
   const asking = new Set();
-  const openParty = new Set(); // trips whose Party Members section is unfolded
-  const invitable = new Map(); // trip id -> [{ friendship_id, display_name }]
+  const activeTab = new Map();  // trip id -> 'party' | 'funds' (remembered while detail stays open)
+  const memberPage = new Map(); // trip id -> 0-based page index
+  const busyMembers = new Set(); // member_id currently running a role/transfer/remove RPC
+  const invitable = new Map();  // trip id -> [{ friendship_id, display_name }]
   const openVersions = new Set(), versionsOf = new Map(); // the "Earlier versions" lists that are unfolded, and what they showed
+  let menuUid = 0;
 
   const refresh = () => view?.refresh?.();
+  const roleOf = (t) => eng.snapshot().trips[t.id]?.role ?? members.get(t.id)?.list?.find((m) => m.is_me)?.role ?? (t.shared?.owner ? 'owner' : 'editor');
+
   async function loadMembers(id, { force = false } = {}) {
     const rev = eng.snapshot().trips[id]?.members_rev ?? null;
     const have = members.get(id);
@@ -94,16 +100,21 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
       const list = await eng.members(id);
       changed = !have || JSON.stringify(have.list) !== JSON.stringify(list); // a refresh that finds nothing new does not redraw the screen
       members.set(id, { rev, list });
-      if (store.getTrip(id)?.shared?.owner) invitable.set(id, await eng.invitable(id));
+      const myRole = list.find((m) => m.is_me)?.role ?? eng.snapshot().trips[id]?.role ?? (store.getTrip(id)?.shared?.owner ? 'owner' : 'editor');
+      if (canInviteMembers(myRole)) {
+        try { invitable.set(id, await eng.invitable(id)); } catch { invitable.delete(id); }
+      } else {
+        invitable.delete(id);
+      }
     } catch { /* shown as loading; the next check tries again */ }
     asking.delete(id);
     if (changed) refresh();
   }
-  // while a trip's Party Members is open, look every 30 s for who is online
+  // while a trip's Party tab is open, look every 30 s for who is online
   setInterval(() => {
     if (!signedIn() || document.visibilityState !== 'visible') return;
-    const id = document.querySelector('#trip-detail:not([hidden]) .trip-party[open]')?.dataset.trip;
-    if (id) loadMembers(id, { force: true });
+    const id = document.querySelector('#trip-detail:not([hidden]) .trip-mgmt[data-active-tab="party"]')?.dataset.trip;
+    if (id && store.getTrip(id)?.shared) loadMembers(id, { force: true });
   }, 30000);
 
   // ---------- keeping the engine running while signed in
@@ -171,7 +182,7 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
   const fail = (e) => say(e.message || String(e));
   async function share(t) {
     if (!confirm(`Share “${t.name}” with friends? Its ${plural(store.items().filter((i) => i.tripId === t.id).length, 'marker')} and details are stored on the server and shown to the friends you invite, who can then edit them. Your Home marker and your check-ins are never shared.`)) return;
-    try { await eng.share(t.id); openParty.add(t.id); say('Shared. Invite friends in Party Members.'); } catch (e) { fail(e); }
+    try { await eng.share(t.id); activeTab.set(t.id, 'party'); say('Shared. Invite friends in Party.'); } catch (e) { fail(e); }
     refresh();
   }
   async function leave(t) {
@@ -193,90 +204,242 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
     return 'Up to date' + (st.lastBy ? ' · last change by ' + st.lastBy : '') + '.';
   };
 
-  /** Which setting's help is open in a trip's Party Members section ('live', 'map' or none): kept here so toggling a switch (which redraws the section) does not close it. */
+  /** Which setting's help is open in a trip's Party tab ('live', 'map' or none): kept here so toggling a switch (which redraws the section) does not close it. */
   const openHelp = new Map();
   const settingRow = (tripId, id, label, text) => settingHelp({
     group: { get: () => openHelp.get(tripId) ?? null, set: (v) => { if (v) openHelp.set(tripId, v); else openHelp.delete(tripId); } },
     id, label, text, inputId: id === 'live' ? 'party-live' : 'party-map', noteId: `party-help-${id}-${tripId}`,
   });
 
-  function section(t) {
-    const box = el('details', 'trip-party'); box.dataset.trip = t.id;
-    box.open = openParty.has(t.id);
-    box.addEventListener('toggle', () => { if (box.open) openParty.add(t.id); else openParty.delete(t.id); });
-    const mem = members.get(t.id)?.list;
-    box.append(el('summary', '', 'Party Members' + (t.shared ? ` (${mem ? mem.filter((m) => m.status === 'joined').length : eng.snapshot().trips[t.id]?.members ?? '…'})` : '')));
+  async function runMemberAction(t, m, actionId) {
+    if (busyMembers.has(m.member_id)) return;
+    if (actionId === 'assign_assistant') {
+      if (!confirm(`Assign ${m.display_name} as an Assistant? They will be able to invite friends and remove ordinary members, but cannot manage roles, transfer ownership, delete the trip, or change Trip Funds.`)) return;
+    } else if (actionId === 'revoke_assistant') {
+      if (!confirm(`Remove Assistant status from ${m.display_name}? They will become an ordinary member.`)) return;
+    } else if (actionId === 'transfer_ownership') {
+      if (!confirm(`Transfer ownership of “${t.name}” to ${m.display_name}?\n\n${m.display_name} will become the sole trip owner with full control (including deleting the trip and managing roles). You will become an ordinary member and immediately lose owner-only privileges. Trip Funds manager and balances will not change.`)) return;
+    } else if (actionId === 'remove_member') {
+      if (!confirm(`Remove ${m.display_name} from the trip? They keep a private copy.`)) return;
+    }
+    busyMembers.add(m.member_id);
+    refresh();
+    try {
+      if (actionId === 'assign_assistant') {
+        await eng.setMemberRole(t.id, m.member_id, 'assistant');
+        say(`${m.display_name} is now an Assistant.`);
+      } else if (actionId === 'revoke_assistant') {
+        await eng.setMemberRole(t.id, m.member_id, 'editor');
+        say(`${m.display_name} is no longer an Assistant.`);
+      } else if (actionId === 'transfer_ownership') {
+        await eng.transferOwnership(t.id, m.member_id);
+        say(`Ownership transferred to ${m.display_name}. You are now an ordinary member.`);
+      } else if (actionId === 'remove_member' || actionId === 'cancel_invite') {
+        await eng.removeMember(t.id, m.member_id);
+        say(actionId === 'cancel_invite' ? `Cancelled invitation for ${m.display_name}.` : `Removed ${m.display_name} from the trip.`);
+      }
+      members.delete(t.id);
+      invitable.delete(t.id);
+      await loadMembers(t.id, { force: true });
+    } catch (e) {
+      fail(e);
+      members.delete(t.id);
+      invitable.delete(t.id);
+      eng.poll().catch(() => {});
+    } finally {
+      busyMembers.delete(m.member_id);
+      refresh();
+    }
+  }
 
+  function buildMemberRow(t, m, viewerRole, sharers) {
+    const li = el('li', 'party-row');
+    li.dataset.memberId = m.member_id;
+    li.dataset.role = m.role;
+    li.dataset.status = m.status;
+
+    const who = el('div', 'party-who');
+    const pt = m.status === 'joined' ? presenceText(m, describeWhen) : '';
+    const avatarNode = avatarEl(m.avatar, m.display_name, 28);
+    who.append(m.status === 'joined' ? profileTrigger(avatarNode, m, pt) : avatarNode);
+
+    const info = el('div', 'party-info');
+    const topLine = el('div', 'party-top');
+    const nameEl = el('b', 'party-name', m.display_name);
+    topLine.append(m.status === 'joined' ? profileTrigger(nameEl, m, pt) : nameEl);
+    if (m.is_me) topLine.append(el('span', 'badge', 'You'));
+    if (m.status === 'invited') {
+      topLine.append(el('span', 'badge', 'Invited'));
+    } else {
+      const rLabel = memberRoleLabel(m);
+      if (rLabel) {
+        const rCls = m.role === 'owner' ? 'badge ok' : m.role === 'assistant' ? 'badge role-assistant' : 'badge role-member';
+        topLine.append(el('span', rCls, rLabel));
+      }
+    }
+    info.append(topLine);
+
+    const hasPresence = m.online !== null && m.online !== undefined;
+    const isSharing = sharers.has(m.member_id);
+    if (hasPresence || pt || isSharing) {
+      const meta = el('div', 'party-meta');
+      if (hasPresence) {
+        const dot = el('i', 'presence ' + (m.online ? 'on' : 'off'));
+        dot.setAttribute('aria-hidden', 'true');
+        meta.append(dot);
+      }
+      if (pt) meta.append(el('small', 'presence-text', pt));
+      if (isSharing) {
+        const sb = el('button', 'party-live-btn', '📍 Live');
+        sb.type = 'button';
+        sb.title = `Show ${m.display_name} on the map`;
+        sb.setAttribute('aria-label', `Show ${m.display_name} on the map`);
+        sb.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (layer?.focus(m.member_id)) panel.closeIfPhone();
+          else say('Turn on “Show the party on the map” to see them.');
+        });
+        meta.append(sb);
+      }
+      info.append(meta);
+    }
+    who.append(info);
+    li.append(who);
+
+    const actions = memberActionsFor(viewerRole, m);
+    if (actions.length) {
+      const wrap = el('div', 'party-menu-wrap');
+      const id = `party-menu-${++menuUid}`;
+      const trigger = el('button', 'icon-btn party-menu-btn', '⋯');
+      trigger.type = 'button';
+      trigger.setAttribute('aria-label', `Manage ${m.display_name}`);
+      trigger.setAttribute('aria-haspopup', 'menu');
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.setAttribute('aria-controls', id);
+      trigger.title = `Manage ${m.display_name}`;
+      if (busyMembers.has(m.member_id)) { trigger.disabled = true; trigger.dataset.busy = '1'; }
+      const menu = el('div', 'pop-overflow party-menu');
+      menu.id = id;
+      menu.hidden = true;
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', `Actions for ${m.display_name}`);
+      const place = () => {
+        const sc = wrap.closest('.sp-body') ?? document.documentElement;
+        const sr = sc.getBoundingClientRect(), br = trigger.getBoundingClientRect();
+        const bottom = Math.min(sr.bottom, window.visualViewport?.height ?? window.innerHeight, window.innerHeight);
+        const top = Math.max(sr.top, 0);
+        const below = bottom - br.bottom - 6, above = br.top - top - 6;
+        const need = menu.scrollHeight + 2;
+        menu.dataset.dir = need > below && above > below ? 'up' : 'down';
+      };
+      const wiring = wireDisclosure({ root: wrap, more: trigger, menu, itemEls: () => [...menu.querySelectorAll('[role=menuitem]')], onOpen: place });
+      for (const act of actions) {
+        const b = el('button', 'btn small' + (act.danger ? ' danger' : ''), act.label);
+        b.type = 'button';
+        b.setAttribute('role', 'menuitem');
+        b.tabIndex = -1;
+        b.dataset.action = act.id;
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          wiring.close(false);
+          runMemberAction(t, m, act.id);
+        });
+        menu.append(b);
+      }
+      wrap.append(trigger, menu);
+      li.append(wrap);
+    }
+    return li;
+  }
+
+  function buildPartyContent(t) {
+    const body = el('div', 'party-tab-body');
     if (!t.shared) {
-      box.append(el('p', 'hint', 'Plan this trip with friends. Party members can edit the trip and its markers; only you can delete it.'));
+      body.append(el('p', 'hint', 'Plan this trip with friends. Party members can edit the trip and its markers; only you can delete it.'));
       if (!signedIn()) {
         const b = el('button', 'btn small', 'Sign in…'); b.type = 'button'; b.addEventListener('click', () => handle.open());
-        box.append(b, el('small', 'hint', ' Sign-in is under the shield button.'));
+        body.append(b, el('small', 'hint', ' Sign-in is under the shield button.'));
       } else {
         const b = el('button', 'btn small primary', 'Share this trip'); b.type = 'button'; b.addEventListener('click', () => share(t));
-        box.append(b);
+        body.append(b);
       }
-      return box;
+      return body;
     }
 
     loadMembers(t.id);
-    const owner = !!t.shared.owner;
+    const viewerRole = roleOf(t);
+    const isOwner = viewerRole === 'owner';
+    const canInvite = canInviteMembers(viewerRole);
+
     const status = el('p', 'hint party-status', statusText(t)); status.setAttribute('role', 'status');
-    box.append(status);
-    const mine = live.snapshot().sharing[t.id];
-    // Each setting is one row, "label ? toggle"; its explanation sits behind the ? button and opens inline under the row (one open at a time per trip, kept across redraws).
-    const help = (id, label, text) => settingRow(t.id, id, label, text);
-    const liveRow = help('live', 'Share my location with the party', 'Only while this page is open: the others in the party see where you are on the map. With automatic sharing on (privacy settings) it starts by itself when another party member is online; switching it off here keeps it off for this trip until you switch it on again. It stops when you close the page, sign out or leave the trip.');
-    const sw = liveRow.row;
-    const cb = el('input'); cb.type = 'checkbox'; cb.id = 'party-live'; cb.checked = !!mine; cb.disabled = !signedIn();
-    cb.addEventListener('change', () => {
-      if (cb.checked) { const r = live.start(t.id); if (!r.ok) { cb.checked = false; say(r.reason); } else autoshare.handStarted(t.id); } else { autoshare.handStopped(t.id); live.stop(t.id); }
-      updateChip(); refresh();
-    });
-    sw.append(cb); box.append(sw, liveRow.note);
-    if (mine) box.append(el('p', 'hint party-live-status', mine.status === 'error' ? 'Could not send your position: ' + mine.error : mine.accuracy ? `Sharing your location · accurate to about ${Math.round(mine.accuracy)} m` : 'Waiting for a position…'));
-    const mapRow = help('map', 'Show the party on the map', 'Pins with names for the party members who are sharing their location.');
-    const sw2 = mapRow.row;
-    const cb2 = el('input'); cb2.type = 'checkbox'; cb2.id = 'party-map'; cb2.checked = !hiddenTrips.has(t.id);
-    cb2.addEventListener('change', () => { if (cb2.checked) hiddenTrips.delete(t.id); else hiddenTrips.add(t.id); saveHidden(); layer?.update(live.snapshot().others, hiddenTrips); });
-    sw2.append(cb2); box.append(sw2, mapRow.note);
+    body.append(status);
+
+    const mem = members.get(t.id)?.list;
     const sharers = new Map(live.snapshot().others.filter((o) => o.trip_id === t.id).map((o) => [o.member_id, o]));
-    if (!mem) box.append(el('p', 'hint', 'Loading the party…'));
-    else {
+
+    if (!mem) {
+      body.append(el('p', 'hint', 'Loading the party…'));
+    } else {
+      const listWrap = el('div', 'party-list-wrap');
       const ul = el('ul', 'party-list');
-      for (const m of mem) {
-        const li = el('li', 'party-row');
-        const who = el('span', 'party-who');
-        if (m.online !== null && m.online !== undefined) { const dot = el('i', 'presence ' + (m.online ? 'on' : 'off')); dot.setAttribute('aria-hidden', 'true'); who.append(dot); }
-        const pt = m.status === 'joined' ? presenceText(m, describeWhen) : '';
-        if (m.status === 'joined') who.append(profileTrigger(avatarEl(m.avatar, m.display_name, 24), m, pt), ' ');
-        who.append(m.status === 'joined' ? profileTrigger(el('b', '', m.display_name), m, pt) : el('b', '', m.display_name));
-        if (m.is_me) who.append(' ', el('span', 'badge', 'You'));
-        if (m.role === 'owner') who.append(' ', el('span', 'badge ok', 'Owner'));
-        if (m.status === 'invited') who.append(' ', el('span', 'badge', 'Invited'));
-        if (pt) who.append(' ', el('small', 'presence-text', pt));
-        if (sharers.has(m.member_id)) who.append(' ', el('small', 'presence-text', '📍 sharing their location'));
-        if (m.status === 'joined') who.append(...profileBits(m));
-        li.append(who);
-        if (sharers.has(m.member_id)) {
-          const sb = el('button', 'btn small', 'Show on map'); sb.type = 'button';
-          sb.addEventListener('click', () => { if (layer?.focus(m.member_id)) panel.closeIfPhone(); else say('Turn on “Show the party on the map” to see them.'); });
-          li.append(sb);
+      const pager = el('nav', 'party-pager');
+      pager.setAttribute('aria-label', 'Party members pagination');
+      const prevBtn = el('button', 'btn small', '‹ Prev'); prevBtn.type = 'button'; prevBtn.setAttribute('aria-label', 'Previous members page');
+      const pageLabel = el('span', 'party-page-label'); pageLabel.setAttribute('aria-live', 'polite');
+      const nextBtn = el('button', 'btn small', 'Next ›'); nextBtn.type = 'button'; nextBtn.setAttribute('aria-label', 'Next members page');
+      pager.append(prevBtn, pageLabel, nextBtn);
+
+      const paintPage = (dir = 0) => {
+        const pg = paginateMembers(mem, memberPage.get(t.id) ?? 0, PARTY_PAGE_SIZE);
+        memberPage.set(t.id, pg.page);
+        ul.replaceChildren();
+        for (const m of pg.items) ul.append(buildMemberRow(t, m, viewerRole, sharers));
+        pager.hidden = pg.totalPages <= 1;
+        prevBtn.disabled = !pg.hasPrev;
+        nextBtn.disabled = !pg.hasNext;
+        pageLabel.textContent = `Page ${pg.page + 1} of ${pg.totalPages}`;
+        if (dir) {
+          ul.classList.remove('party-page-next', 'party-page-prev');
+          void ul.offsetWidth;
+          ul.classList.add(dir > 0 ? 'party-page-next' : 'party-page-prev');
         }
-        if (owner && m.role !== 'owner') {
-          const b = el('button', 'btn small', m.status === 'invited' ? 'Cancel invite' : 'Remove'); b.type = 'button';
-          b.addEventListener('click', async () => {
-            if (m.status === 'joined' && !confirm(`Remove ${m.display_name} from the trip? They keep a private copy.`)) return;
-            try { await eng.removeMember(t.id, m.member_id); members.delete(t.id); } catch (e) { fail(e); }
-            refresh();
-          });
-          li.append(b);
-        }
-        ul.append(li);
-      }
-      box.append(ul);
+      };
+
+      const stepPage = (delta) => {
+        const cur = paginateMembers(mem, memberPage.get(t.id) ?? 0, PARTY_PAGE_SIZE);
+        const next = cur.page + delta;
+        if (next < 0 || next >= cur.totalPages) return;
+        memberPage.set(t.id, next);
+        paintPage(delta);
+      };
+
+      prevBtn.addEventListener('click', () => stepPage(-1));
+      nextBtn.addEventListener('click', () => stepPage(1));
+      pager.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft') { e.preventDefault(); stepPage(-1); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); stepPage(1); }
+      });
+
+      // Horizontal touch swipe for member pagination (never interferes with vertical scroll, avatar taps, or menus)
+      let sx = null, sy = null;
+      listWrap.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'touch' || e.target.closest('[role="menu"]')) return;
+        sx = e.clientX; sy = e.clientY;
+      });
+      listWrap.addEventListener('pointerup', (e) => {
+        if (sx === null) return;
+        const dir = swipeDirection(e.clientX - sx, e.clientY - sy);
+        sx = null; sy = null;
+        if (dir) stepPage(dir);
+      });
+      listWrap.addEventListener('pointercancel', () => { sx = null; sy = null; });
+
+      paintPage(0);
+      listWrap.append(ul, pager);
+      body.append(listWrap);
     }
-    if (owner) {
+
+    if (canInvite) {
       const list = invitable.get(t.id);
       const row = el('form', 'party-invite');
       if (list && list.length) {
@@ -294,12 +457,37 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
         const b = el('button', 'btn small', 'Open Friends'); b.type = 'button'; b.addEventListener('click', () => panel.open('friends'));
         row.append(b);
       }
-      box.append(row);
-    } else {
-      const b = el('button', 'btn small', 'Leave trip'); b.type = 'button'; b.addEventListener('click', () => leave(t));
-      box.append(el('p', 'hint', 'You can edit this trip and its markers. Only the owner can delete it.'), b);
+      body.append(row);
     }
-    // earlier versions, loaded when opened
+
+    // Live location & map visibility controls
+    const mine = live.snapshot().sharing[t.id];
+    const help = (id, label, text) => settingRow(t.id, id, label, text);
+    const liveRow = help('live', 'Share my location with the party', 'Only while this page is open: the others in the party see where you are on the map. With automatic sharing on (privacy settings) it starts by itself when another party member is online; switching it off here keeps it off for this trip until you switch it on again. It stops when you close the page, sign out or leave the trip.');
+    const sw = liveRow.row;
+    const cb = el('input'); cb.type = 'checkbox'; cb.id = 'party-live'; cb.checked = !!mine; cb.disabled = !signedIn();
+    cb.addEventListener('change', () => {
+      if (cb.checked) { const r = live.start(t.id); if (!r.ok) { cb.checked = false; say(r.reason); } else autoshare.handStarted(t.id); } else { autoshare.handStopped(t.id); live.stop(t.id); }
+      updateChip(); refresh();
+    });
+    sw.append(cb); body.append(sw, liveRow.note);
+    if (mine) body.append(el('p', 'hint party-live-status', mine.status === 'error' ? 'Could not send your position: ' + mine.error : mine.accuracy ? `Sharing your location · accurate to about ${Math.round(mine.accuracy)} m` : 'Waiting for a position…'));
+
+    const mapRow = help('map', 'Show the party on the map', 'Pins with names for the party members who are sharing their location.');
+    const sw2 = mapRow.row;
+    const cb2 = el('input'); cb2.type = 'checkbox'; cb2.id = 'party-map'; cb2.checked = !hiddenTrips.has(t.id);
+    cb2.addEventListener('change', () => { if (cb2.checked) hiddenTrips.delete(t.id); else hiddenTrips.add(t.id); saveHidden(); layer?.update(live.snapshot().others, hiddenTrips); });
+    sw2.append(cb2); body.append(sw2, mapRow.note);
+
+    if (!isOwner) {
+      const b = el('button', 'btn small', 'Leave trip'); b.type = 'button'; b.addEventListener('click', () => leave(t));
+      const hintText = viewerRole === 'assistant'
+        ? 'As an Assistant you can edit the trip, invite friends, and remove ordinary members. Only the owner can delete it.'
+        : 'You can edit this trip and its markers. Only the owner can delete it.';
+      body.append(el('p', 'hint', hintText), b);
+    }
+
+    // Earlier versions, loaded when opened
     const vbox = el('details', 'party-versions');
     vbox.append(el('summary', '', 'Earlier versions'));
     vbox.open = openVersions.has(t.id);
@@ -323,8 +511,122 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
     if (versionsOf.has(t.id)) fill(versionsOf.get(t.id));
     vbox.addEventListener('toggle', () => { if (vbox.open) { openVersions.add(t.id); load(); } else openVersions.delete(t.id); });
     if (vbox.open && !versionsOf.has(t.id)) load();
-    box.append(vbox);
-    return box;
+    body.append(vbox);
+    return body;
+  }
+
+  function buildFundsContent(t) {
+    const body = el('div', 'funds-tab-body');
+    if (!t.shared) {
+      body.append(el('p', 'hint', 'Share this trip first to enable Trip Funds for your party.'));
+      return body;
+    }
+    if (!signedIn()) {
+      body.append(el('p', 'hint', 'Sign in to view Trip Funds.'));
+      return body;
+    }
+    const content = fundsFor(t, fundsSection, { owner: roleOf(t) === 'owner', members: members.get(t.id)?.list ?? [], inTab: true });
+    if (!content) {
+      body.append(el('p', 'hint', 'Trip Funds is not available in this build.'));
+      return body;
+    }
+    body.append(content);
+    return body;
+  }
+
+  /** Unified Trip Management panel with accessible Party (default) and Trip Funds tabs. */
+  function managementPanel(t) {
+    const panelEl = el('section', 'trip-mgmt');
+    panelEl.dataset.trip = t.id;
+    const currentTab = activeTab.get(t.id) ?? 'party';
+    panelEl.dataset.activeTab = currentTab;
+    panelEl.setAttribute('aria-label', 'Trip Management');
+
+    const head = el('div', 'trip-mgmt-head');
+    head.append(el('h3', 'trip-mgmt-title', 'Trip Management'));
+    panelEl.append(head);
+
+    const tablist = el('div', 'trip-mgmt-tabs');
+    tablist.setAttribute('role', 'tablist');
+    tablist.setAttribute('aria-label', 'Trip Management');
+
+    const mem = members.get(t.id)?.list;
+    const joinedCount = t.shared ? (mem ? mem.filter((m) => m.status === 'joined').length : eng.snapshot().trips[t.id]?.members ?? null) : null;
+    const partyLabel = 'Party' + (joinedCount !== null ? ` (${joinedCount})` : '');
+
+    const makeTab = (key, label) => {
+      const b = el('button', 'trip-mgmt-tab', label);
+      b.type = 'button';
+      b.id = `tm-tab-${key}`;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-controls', `tm-panel-${key}`);
+      b.dataset.tab = key;
+      return b;
+    };
+    const tabParty = makeTab('party', partyLabel);
+    const tabFunds = makeTab('funds', 'Trip Funds');
+    tablist.append(tabParty, tabFunds);
+    panelEl.append(tablist);
+
+    const paneParty = el('div', 'trip-mgmt-panel');
+    paneParty.id = 'tm-panel-party';
+    paneParty.setAttribute('role', 'tabpanel');
+    paneParty.setAttribute('aria-labelledby', 'tm-tab-party');
+    paneParty.append(buildPartyContent(t));
+
+    const paneFunds = el('div', 'trip-mgmt-panel');
+    paneFunds.id = 'tm-panel-funds';
+    paneFunds.setAttribute('role', 'tabpanel');
+    paneFunds.setAttribute('aria-labelledby', 'tm-tab-funds');
+    let fundsMounted = false;
+    const ensureFundsMounted = () => {
+      if (fundsMounted) return;
+      fundsMounted = true;
+      paneFunds.replaceChildren(buildFundsContent(t));
+    };
+
+    const tabs = [tabParty, tabFunds];
+    const applyTab = (key, { animate = false, focus = false } = {}) => {
+      activeTab.set(t.id, key);
+      panelEl.dataset.activeTab = key;
+      const isParty = key === 'party';
+      tabParty.setAttribute('aria-selected', String(isParty));
+      tabParty.tabIndex = isParty ? 0 : -1;
+      tabFunds.setAttribute('aria-selected', String(!isParty));
+      tabFunds.tabIndex = !isParty ? 0 : -1;
+      paneParty.hidden = !isParty;
+      paneFunds.hidden = isParty;
+      if (!isParty) ensureFundsMounted();
+      if (animate) {
+        const shown = isParty ? paneParty : paneFunds;
+        shown.classList.remove('tm-entering');
+        void shown.offsetWidth;
+        shown.classList.add('tm-entering');
+      }
+      if (focus) (isParty ? tabParty : tabFunds).focus();
+    };
+
+    tabParty.addEventListener('click', () => { if (activeTab.get(t.id) !== 'party') applyTab('party', { animate: true }); });
+    tabFunds.addEventListener('click', () => { if (activeTab.get(t.id) !== 'funds') applyTab('funds', { animate: true }); });
+    tablist.addEventListener('keydown', (e) => {
+      const idx = tabs.indexOf(document.activeElement);
+      if (idx < 0) return;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const next = tabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+        applyTab(next.dataset.tab, { animate: true, focus: true });
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        applyTab('party', { animate: true, focus: true });
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        applyTab('funds', { animate: true, focus: true });
+      }
+    });
+
+    applyTab(currentTab, { animate: false, focus: false });
+    panelEl.append(paneParty, paneFunds);
+    return panelEl;
   }
 
   // ---------- invitations, for the Friends tab
@@ -346,14 +648,16 @@ export function initPartyUI({ handle, store, panel, toast, cloud, map }) {
     return c;
   }
 
-  // Trip Funds (only in a build made with VITE_TRIP_FUNDS=1; otherwise both return null). Phase 7: the controls live on the trip's detail page and a
-  // compact read-only line on its card in the Trips list, not in the Party Members section above. Same permissions: only the owner is offered Enable.
+  // Trip Funds (only in a build made with VITE_TRIP_FUNDS=1; otherwise both return null).
   const fundsFor = (t, fn, extra) => (t?.shared && signedIn() ? fn({ client: handle.adapter.client, trip: t.id, onChange: refresh, ...extra }) : null);
   const party = {
-    section, invitationsCard, leave, deleteShared,
-    /** The Trip Funds block for a shared trip's detail page (enable form for the owner, summary and Open button for every joined member), or null. */
-    fundsDetail: (t) => fundsFor(t, fundsSection, { owner: !!t.shared?.owner, members: members.get(t.id)?.list ?? [] }),
-    /** The read-only Trip Funds line for a trip card (manager and cash left), or null when the trip has no fund or it is not known yet. */
+    section: managementPanel,
+    managementPanel,
+    resetTab: (tripId) => { if (tripId) activeTab.delete(tripId); },
+    invitationsCard, leave, deleteShared,
+    /** The Trip Funds block for a shared trip's detail page (used inside Trip Management), or null. */
+    fundsDetail: (t) => fundsFor(t, fundsSection, { owner: roleOf(t) === 'owner', members: members.get(t.id)?.list ?? [], inTab: true }),
+    /** Kept for compatibility; overview cards no longer render Trip Funds summaries inline. */
     fundsCard: (t) => fundsFor(t, fundsCard),
     invitations: () => eng.snapshot().invitations,
     /** How many people are in a shared trip (joined), or null if not known yet. */
