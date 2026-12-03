@@ -18,8 +18,11 @@ export const ALLOWED_REQUESTS = Object.freeze({
   // Read-only additions for Aircraft Diagnostics Phase 2 (Flight Sensors): filtered IMU counts, processed altitude estimate, GPS fix/position/toggle.
   // Ids and payload layouts verified against Betaflight 4.5.0 to 4.5.5 (API 1.46) and 2025.12.5 (API 1.47) in docs/AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md.
   MSP_RAW_IMU: 102, MSP_RAW_GPS: 106, MSP_COMP_GPS: 107, MSP_ALTITUDE: 109,
+  // Read-only additions for Aircraft Diagnostics Phase 3 (Receiver Diagnostics): serial-port function assignments, RX channel map, live failsafe-processed RC channels.
+  // Ids and payload layouts verified against Betaflight 4.5.0 to 4.5.5 (API 1.46) and 2025.12.5 (API 1.47) in docs/AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md.
+  MSP_CF_SERIAL_CONFIG: 54, MSP_RX_MAP: 64, MSP_RC: 105,
 });
-export const ALLOW_EMPTY_RESPONSE = Object.freeze(new Set(['MSP_BOXIDS']));
+export const ALLOW_EMPTY_RESPONSE = Object.freeze(new Set(['MSP_BOXIDS', 'MSP_CF_SERIAL_CONFIG', 'MSP_RC']));
 const ALLOWED_IDS = new Set(Object.values(ALLOWED_REQUESTS));
 export const NAME_BY_ID = Object.freeze(Object.fromEntries(Object.entries(ALLOWED_REQUESTS).map(([k, v]) => [v, k])));
 
@@ -151,17 +154,39 @@ export const DECODERS = Object.freeze({
     if (o + 33 <= p.length) mcuTypeId = p[o + 32];
     return { boardId: String.fromCharCode(...p.slice(0, 4)), hardwareRevision: u16(p, 4), boardType: p[6], targetName: target, boardName, manufacturer, mcuTypeId };
   },
-  // date(11) time(8) short git revision(7), fixed-width ASCII. Nothing after these 26 bytes is interpreted (the build-option layout is not verified).
+  // date(11) time(8) short git revision(7), fixed-width ASCII. From API 1.46+ the remaining even-length tail is a list of uint16 build option ids
+  // (Phase 0 research section 4.2). An absent or odd-length tail never throws on the base 26 bytes, and marks buildOptions unavailable.
   MSP_BUILD_INFO(p) {
     need(p, 26, 'BUILD_INFO');
     const ascii = (a, b) => String.fromCharCode(...p.slice(a, b)).replace(/[^\x20-\x7e]/g, '').trim();
-    return { buildDate: ascii(0, 11), buildTime: ascii(11, 19), gitRevision: ascii(19, 26), extraBytes: p.length - 26 };
+    const extraBytes = p.length - 26;
+    let buildOptions = null;
+    let buildOptionsStatus = 'absent';
+    if (extraBytes > 0) {
+      if (extraBytes % 2 !== 0) {
+        buildOptionsStatus = 'malformed-odd-tail';
+      } else {
+        const count = extraBytes / 2;
+        buildOptions = [];
+        for (let i = 0; i < count; i++) buildOptions.push(u16(p, 26 + i * 2));
+        buildOptionsStatus = 'present';
+      }
+    }
+    return { buildDate: ascii(0, 11), buildTime: ascii(11, 19), gitRevision: ascii(19, 26), extraBytes, buildOptions, buildOptionsStatus };
   },
-  // Receiver configuration, read only. Only the serial provider (byte 0) and the SPI protocol (byte 16) are taken; the SPI id at byte 17
-  // is a transmitter-binding identifier and is deliberately never read.
+  // Receiver configuration, read only (Phase 0 research section 4.4). Reads provider, stick thresholds, loss thresholds and SPI protocol.
+  // Bytes 17-20 (SPI binding id) and trailing ELRS UID/model id are transmitter-binding identifiers and are deliberately never decoded.
   MSP_RX_CONFIG(p) {
     need(p, 1, 'RX_CONFIG');
-    return { serialProvider: p[0], spiProtocol: p.length >= 17 ? p[16] : null };
+    return {
+      serialProvider: p[0],
+      maxcheck: p.length >= 3 ? u16(p, 1) : null,
+      midrc: p.length >= 5 ? u16(p, 3) : null,
+      mincheck: p.length >= 7 ? u16(p, 5) : null,
+      rxMinUsec: p.length >= 10 ? u16(p, 8) : null,
+      rxMaxUsec: p.length >= 12 ? u16(p, 10) : null,
+      spiProtocol: p.length >= 17 ? p[16] : null,
+    };
   },
   MSP_UID(p) { need(p, 12, 'UID'); return { words: [u32(p, 0), u32(p, 4), u32(p, 8)], hex: [0, 4, 8].map((o) => u32(p, o).toString(16).padStart(8, '0')).join('') }; },
   MSP_FEATURE_CONFIG(p) { need(p, 4, 'FEATURE_CONFIG'); const raw = u32(p, 0); return { raw, threeD: ((raw >>> 12) & 1) === 1, escSensor: ((raw >>> 27) & 1) === 1 }; },
@@ -250,6 +275,38 @@ export const DECODERS = Object.freeze({
   },
   // MSP_COMP_GPS (107): 5 bytes. Only the nav-update toggle bit (byte 4 bit 0) is read for freshness; home distance and direction are deliberately discarded.
   MSP_COMP_GPS(p) { need(p, 5, 'COMP_GPS'); return { updateToggle: (p[4] & 1) === 1 }; },
+  // Phase 3 Receiver Diagnostics (verified in Betaflight 4.5.0..4.5.5 and 2025.12.5, AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md section 4):
+  // MSP_CF_SERIAL_CONFIG (54): concatenated 7-byte records (id u8, functionMask u16, 4x baud index u8). Empty (0 bytes) is valid; non-multiple of 7 is rejected.
+  MSP_CF_SERIAL_CONFIG(p) {
+    if (p.length % 7 !== 0) throw new MspError('malformed-response', `CF_SERIAL_CONFIG: payload length ${p.length} is not a multiple of 7`);
+    const ports = [];
+    for (let o = 0; o < p.length; o += 7) {
+      ports.push({
+        identifier: p[o],
+        functionMask: u16(p, o + 1),
+        mspBaudIndex: p[o + 3],
+        gpsBaudIndex: p[o + 4],
+        telemetryBaudIndex: p[o + 5],
+        blackboxBaudIndex: p[o + 6],
+      });
+    }
+    return { ports };
+  },
+  // MSP_RX_MAP (64): 8 bytes, rcmap[internalChannelIndex] = receivedChannelIndex (e.g., AETR1234 -> [0, 1, 3, 2, 4, 5, 6, 7]).
+  MSP_RX_MAP(p) {
+    need(p, 8, 'RX_MAP');
+    if (p.length !== 8) throw new MspError('malformed-response', `RX_MAP: expected 8 bytes, got ${p.length}`);
+    return { map: Array.from(p) };
+  },
+  // MSP_RC (105): channelCount x uint16 failsafe-processed values in internal order (roll, pitch, yaw, throttle, AUX1...).
+  // Empty (0 bytes = 0 channels) is valid when no receiver is configured; odd byte length is rejected.
+  MSP_RC(p) {
+    if (p.length % 2 !== 0) throw new MspError('malformed-response', `RC: odd payload length ${p.length}`);
+    const channelCount = p.length / 2;
+    const channels = [];
+    for (let i = 0; i < channelCount; i++) channels.push(u16(p, i * 2));
+    return { channelCount, channels };
+  },
 });
 
 export const SD_STATE = Object.freeze({ 0: 'not present', 1: 'fatal', 2: 'card init', 3: 'filesystem init', 4: 'ready' });

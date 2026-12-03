@@ -78,9 +78,9 @@ function describeMissing(missing, fieldErrors, short = false) {
   }).join(', ');
 }
 
-// Evaluates whether read-only Flight Sensor MSP layouts (102, 106, 107, 108, 109, 150) are source-verified for this FC.
+// Evaluates whether read-only diagnostic MSP layouts are source-verified for this FC.
 // Distinguishes: verified, identifying (in progress / auto-retrying), transport-error, incomplete, and unverified.
-export function evaluateSensorCompatibility(identity) {
+export function evaluateSensorCompatibility(identity, { moduleName = 'Flight Sensor' } = {}) {
   const { variant, firmware, api, apiMinor } = extractIdentityFields(identity);
   const fieldErrors = sanitizeFieldErrors(identity);
   const missingFields = Object.freeze([
@@ -137,7 +137,7 @@ export function evaluateSensorCompatibility(identity) {
       variant, firmware, api, apiMinor,
       missingFields, fieldErrors,
       label: `Firmware identity incomplete (missing: ${missingShort})`,
-      reason: `Could not read required flight controller identity field(s): ${missingDetail}.${recvNote} Flight Sensor checks require a verified Betaflight firmware and API pair. ${recovery}`,
+      reason: `Could not read required flight controller identity field(s): ${missingDetail}.${recvNote} ${moduleName} checks require a verified Betaflight firmware and API pair. ${recovery}`,
     });
   }
 
@@ -158,8 +158,12 @@ export function evaluateSensorCompatibility(identity) {
     variant, firmware, api, apiMinor,
     missingFields, fieldErrors,
     label: `Unverified firmware (${variant} ${firmware}, MSP API ${api})`,
-    reason: `Flight Sensor MSP layouts are source-verified only for Betaflight 4.5.0–4.5.5 (API 1.46) and 2025.12.5 (API 1.47). This controller reports ${variant} ${firmware} (API ${api}), so sensor decoding is disabled to avoid misinterpreting unverified payloads.`,
+    reason: `${moduleName} MSP layouts are source-verified only for Betaflight 4.5.0–4.5.5 (API 1.46) and 2025.12.5 (API 1.47). This controller reports ${variant} ${firmware} (API ${api}), so decoding is disabled to avoid misinterpreting unverified payloads.`,
   });
+}
+
+export function evaluateReceiverCompatibility(identity) {
+  return evaluateSensorCompatibility(identity, { moduleName: 'Receiver Diagnostics' });
 }
 
 // Decodes MSP_STATUS_EX sensors bitmask independently of any fused estimate.

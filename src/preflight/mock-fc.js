@@ -25,6 +25,12 @@ export function defaultFc() {
     altitude: { altitudeCm: 0, varioCmS: 0 },
     gps: { fix: false, numSat: 0, latE7: 0, lonE7: 0, altitudeM: 0, groundSpeedCmS: 0, groundCourseDeciDeg: 0, pdopCenti: 9999 },
     compGps: { updateToggle: false },
+    // Phase 3 Receiver Diagnostics synthetic defaults (HARDWARE-UNVERIFIED)
+    buildOptions: null, // null = 26-byte MSP_BUILD_INFO (default); set array of uint16 option IDs to simulate cloud build options
+    rxConfig: { maxcheck: 1900, midrc: 1500, mincheck: 1050, rxMinUsec: 885, rxMaxUsec: 2115 },
+    serialPorts: null, // null = API-appropriate default (VCP MSP + UART1 Serial RX); set array of { identifier, functionMask, ... }
+    rxMap: [0, 1, 3, 2, 4, 5, 6, 7], // AETR1234
+    rcChannels: [1500, 1500, 1500, 1000, 1000, 1500, 1000, 1000],
   };
 }
 
@@ -48,8 +54,32 @@ export function payloadFor(name, fc) {
     }
     case 'MSP_UID': return fc.uid.flatMap(le32);
     case 'MSP_FEATURE_CONFIG': return le32(((fc.threeD ? 1 << 12 : 0) | (fc.rxFeatureBits ?? (1 << 3))) >>> 0);
-    case 'MSP_BUILD_INFO': return [...(fc.buildDate || 'Nov 18 2025'), ...(fc.buildTime || '12:00:00'), ...(fc.gitRevision || 'abc1234')].map((c) => c.charCodeAt(0));
-    case 'MSP_RX_CONFIG': { const o = Array(24).fill(0); o[0] = fc.rxProvider ?? 9; o[16] = fc.rxSpiProtocol ?? 0; return o; }
+    case 'MSP_BUILD_INFO': {
+      const base = [...(fc.buildDate || 'Nov 18 2025'), ...(fc.buildTime || '12:00:00'), ...(fc.gitRevision || 'abc1234')].map((c) => c.charCodeAt(0));
+      if (Array.isArray(fc.buildOptions) && fc.buildOptions.length > 0) return [...base, ...fc.buildOptions.flatMap(le16)];
+      return base;
+    }
+    case 'MSP_RX_CONFIG': {
+      const len = amaj === 1 && amin >= 47 ? 39 : 38;
+      const o = Array(len).fill(0);
+      const rc = fc.rxConfig || { maxcheck: 1900, midrc: 1500, mincheck: 1050, rxMinUsec: 885, rxMaxUsec: 2115 };
+      o[0] = fc.rxProvider ?? 9;
+      [o[1], o[2]] = le16(rc.maxcheck ?? 1900);
+      [o[3], o[4]] = le16(rc.midrc ?? 1500);
+      [o[5], o[6]] = le16(rc.mincheck ?? 1050);
+      [o[8], o[9]] = le16(rc.rxMinUsec ?? 885);
+      [o[10], o[11]] = le16(rc.rxMaxUsec ?? 2115);
+      o[16] = fc.rxSpiProtocol ?? 0;
+      return o;
+    }
+    case 'MSP_CF_SERIAL_CONFIG': {
+      const ports = Array.isArray(fc.serialPorts)
+        ? fc.serialPorts
+        : [{ identifier: 20, functionMask: 1 }, { identifier: amaj === 1 && amin >= 47 ? 51 : 0, functionMask: 64 }];
+      return ports.flatMap((p) => [p.identifier & 0xff, ...le16(p.functionMask & 0xffff), p.mspBaudIndex ?? 5, p.gpsBaudIndex ?? 0, p.telemetryBaudIndex ?? 0, p.blackboxBaudIndex ?? 0]);
+    }
+    case 'MSP_RX_MAP': return Array.isArray(fc.rxMap) ? fc.rxMap.slice(0, 8) : [0, 1, 3, 2, 4, 5, 6, 7];
+    case 'MSP_RC': return (Array.isArray(fc.rcChannels) ? fc.rcChannels : []).flatMap((v) => le16(v & 0xffff));
     case 'MSP_MOTOR_CONFIG': return [...le16(1070), ...le16(2000), ...le16(1000), fc.motorCount, fc.poleCount, fc.dshotTelemetry ? 1 : 0, 0];
     case 'MSP_ADVANCED_CONFIG': return [1, 1, 0, fc.protocol, ...le16(0), ...le16(0), 0, 0, 0, 0, 0, ...le16(0), ...le16(0), 0, fc.debugMode, 100].slice(0, 20);
     case 'MSP_MOTOR_3D_CONFIG': return [...le16(1406), ...le16(1514), ...le16(1460)];

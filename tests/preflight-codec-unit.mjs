@@ -1,6 +1,6 @@
 // Motor diagnostics Phase 1: read-only MSP codec, allowlist, parser fail-closed behaviour, decoders, transport write guard.
 import assert from 'node:assert/strict';
-import { ALLOWED_REQUESTS, MspParser, MspError, armedFromStatus, decode, encodeRequest, encodeResponseV1, isAllowedRequestFrame } from '../src/preflight/msp-codec.js';
+import { ALLOWED_REQUESTS, ALLOW_EMPTY_RESPONSE, MspParser, MspError, armedFromStatus, decode, encodeRequest, encodeResponseV1, isAllowedRequestFrame } from '../src/preflight/msp-codec.js';
 import { MockTransport } from '../src/preflight/transport.js';
 import { defaultFc, payloadFor } from '../src/preflight/mock-fc.js';
 
@@ -110,12 +110,15 @@ const sd = D('MSP_SDCARD_SUMMARY', { ...fc, sdcard: { state: 4, freeKB: 100, tot
 assert.equal(D('MSP_BOARD_INFO').boardId, 'SYN1'); assert.equal(D('MSP_BOARD_INFO').targetName, 'SYNTH');
 pass('every other decoder reads its synthetic payload correctly');
 for (const n of Object.keys(ALLOWED_REQUESTS)) {
-  if (n === 'MSP_BOXIDS') continue; // an empty list is valid
+  if (ALLOW_EMPTY_RESPONSE.has(n)) continue; // MSP_BOXIDS, MSP_CF_SERIAL_CONFIG and MSP_RC may be legitimately empty
   throwsCode(() => decode(n, new Uint8Array(0)), 'short-payload');
 }
+throwsCode(() => decode('MSP_CF_SERIAL_CONFIG', new Uint8Array(5)), 'malformed-response');
+throwsCode(() => decode('MSP_RC', new Uint8Array(7)), 'malformed-response');
+throwsCode(() => decode('MSP_RX_MAP', new Uint8Array(7)), 'short-payload');
 throwsCode(() => decode('MSP_MOTOR_TELEMETRY', Uint8Array.from([4, 0, 0])), 'short-payload');
 throwsCode(() => decode('MSP_SET_MOTOR', new Uint8Array(0)), 'not-allowlisted');
-pass('a short payload throws for every decoder; no default is invented');
+pass('a short or malformed payload throws for every decoder; no default is invented');
 
 // ---- armed state is read from STATUS_EX through the BOXIDS order, never a fixed bit
 const st = D('MSP_STATUS_EX'), boxes = D('MSP_BOXIDS');

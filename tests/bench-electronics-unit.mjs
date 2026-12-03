@@ -48,10 +48,11 @@ const BASE = { MSP_API_VERSION: api(47), MSP_FC_VARIANT: { variant: 'BTFL' }, MS
   assert.deepEqual([...encodeRequest('MSP_BUILD_INFO')], [0x24, 0x4d, 0x3c, 0, 5, 5]);
   for (const bad of [45, 46, 214, 245, 6]) assert.throws(() => encodeRequest(bad), (e) => e.code === 'not-allowlisted');
   assert.throws(() => decode('MSP_BUILD_INFO', new Uint8Array(10)), (e) => e instanceof MspError && e.code === 'short-payload');
-  const rx = decode('MSP_RX_CONFIG', Uint8Array.from([9, ...Array(15).fill(0), 9, 1, 2, 3, 4, 0, 0, 0]));
-  assert.deepEqual(Object.keys(rx).sort(), ['serialProvider', 'spiProtocol'], 'the SPI receiver id is never decoded');
+  const rx = decode('MSP_RX_CONFIG', Uint8Array.from([9, 0x6c, 0x07, 0xdc, 0x05, 0x1a, 0x04, 0, 0x75, 0x03, 0x43, 0x08, 0, 0, 0, 0, 9, 1, 2, 3, 4, 0, 0, 0]));
+  assert.deepEqual(Object.keys(rx).sort(), ['maxcheck', 'midrc', 'mincheck', 'rxMaxUsec', 'rxMinUsec', 'serialProvider', 'spiProtocol'], 'the SPI receiver id and ELRS UID are never decoded');
+  assert.deepEqual([rx.maxcheck, rx.midrc, rx.mincheck, rx.rxMinUsec, rx.rxMaxUsec], [1900, 1500, 1050, 885, 2115]);
   assert.equal(decode('MSP_RX_CONFIG', Uint8Array.from([2])).spiProtocol, null, 'a short older payload has no SPI protocol');
-  pass('MSP_BUILD_INFO and MSP_RX_CONFIG are allowlisted reads; short payloads throw; the SPI id is not read');
+  pass('MSP_BUILD_INFO and MSP_RX_CONFIG are allowlisted reads; short payloads throw; binding IDs are not read');
 }
 
 // ---- 3. receiver: configured provider mapping, serial and SPI, unknown codes, version gating

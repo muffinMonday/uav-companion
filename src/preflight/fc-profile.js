@@ -38,9 +38,63 @@ const SPI_FIRST_API = 1043;
 // feature bits (Betaflight feature_e)
 const RX_FEATURES = Object.freeze([['PPM', 0], ['Serial', 3], ['Parallel PWM', 13], ['MSP', 14], ['SPI', 25]]);
 
-// Build-option flag mappings, one table per API range. NO verified mapping exists yet (the layout of build options in MSP_BUILD_INFO has not
-// been established from the firmware source), so this list is empty and the profile reports "not reported". A table is {apiMin, apiMax, bits:{name:bit}}.
+// Legacy bitmask placeholder kept empty for backwards compatibility with earlier unit tests.
+// Betaflight API 1.46+ reports compiled receiver options as uint16 option IDs in the tail of MSP_BUILD_INFO
+// (Phase 0 research section 4.2), decoded by decodeCompiledBuildOptions() below.
 export const COMPILED_RECEIVER_TABLES = Object.freeze([]);
+
+// Verified Betaflight MSP_BUILD_INFO uint16 option IDs (Phase 0 research section 4.2, msp_build_info.h for 4.5.0..4.5.5 API 1.46 and 2025.12.5 API 1.47).
+// Does NOT cover SPI receivers, MSP receiver, parallel PWM, or target-custom serial provider (code 11): those stay Unknown.
+export const BUILD_OPTION_RECEIVER_MAP = Object.freeze({
+  4097: Object.freeze({ id: 4097, option: 'SERIALRX_CRSF', label: 'CRSF', kind: 'serial', providers: Object.freeze([9]), apiMin: 1046, apiMax: 1047 }),
+  4098: Object.freeze({ id: 4098, option: 'SERIALRX_FPORT', label: 'FPORT', kind: 'serial', providers: Object.freeze([12]), apiMin: 1046, apiMax: 1047 }),
+  4099: Object.freeze({ id: 4099, option: 'SERIALRX_GHST', label: 'GHST', kind: 'serial', providers: Object.freeze([14]), apiMin: 1046, apiMax: 1047 }),
+  4100: Object.freeze({ id: 4100, option: 'SERIALRX_IBUS', label: 'IBUS', kind: 'serial', providers: Object.freeze([7]), apiMin: 1046, apiMax: 1047 }),
+  4101: Object.freeze({ id: 4101, option: 'SERIALRX_JETIEXBUS', label: 'JETI EX Bus', kind: 'serial', providers: Object.freeze([8]), apiMin: 1046, apiMax: 1047 }),
+  4102: Object.freeze({ id: 4102, option: 'RX_PPM', label: 'PPM', kind: 'ppm', providers: Object.freeze([]), apiMin: 1046, apiMax: 1047 }),
+  4103: Object.freeze({ id: 4103, option: 'SERIALRX_SBUS', label: 'SBUS', kind: 'serial', providers: Object.freeze([2]), apiMin: 1046, apiMax: 1047 }),
+  4104: Object.freeze({ id: 4104, option: 'SERIALRX_SPEKTRUM', label: 'Spektrum', kind: 'serial', providers: Object.freeze([1, 15, 10]), apiMin: 1046, apiMax: 1047 }),
+  4105: Object.freeze({ id: 4105, option: 'SERIALRX_SRXL2', label: 'SRXL2', kind: 'serial', providers: Object.freeze([13]), apiMin: 1046, apiMax: 1047 }),
+  4106: Object.freeze({ id: 4106, option: 'SERIALRX_SUMD', label: 'SUMD', kind: 'serial', providers: Object.freeze([3]), apiMin: 1046, apiMax: 1047 }),
+  4107: Object.freeze({ id: 4107, option: 'SERIALRX_SUMH', label: 'SUMH', kind: 'serial', providers: Object.freeze([4]), apiMin: 1046, apiMax: 1047 }),
+  4108: Object.freeze({ id: 4108, option: 'SERIALRX_XBUS', label: 'XBUS', kind: 'serial', providers: Object.freeze([5, 6]), apiMin: 1046, apiMax: 1047 }),
+  4109: Object.freeze({ id: 4109, option: 'SERIALRX_MAVLINK', label: 'MAVLink', kind: 'serial', providers: Object.freeze([16]), apiMin: 1047, apiMax: 1047 }),
+});
+export const BUILD_OPTION_OTHER = Object.freeze({ GPS: 16412, MAG: 16415 });
+
+export function decodeCompiledBuildOptions(buildInfo, api, variant = 'BTFL') {
+  const a = apiNum(api);
+  const notReported = (note = COMPILED_NOT_REPORTED_TEXT) => ({
+    status: 'not-reported', protocols: [], optionIds: [], matchedOptions: [], unknownOptionIds: [], hasGpsOption: null, hasMagOption: null, note,
+  });
+  if (!buildInfo || a === null || a < 1046 || a > 1047) return notReported();
+  if (variant && variant !== 'BTFL') return notReported('Compiled receiver build options are verified only for Betaflight (BTFL).');
+  if (buildInfo.buildOptionsStatus === 'malformed-odd-tail') return notReported('MSP_BUILD_INFO option list had an invalid odd byte length and was not interpreted.');
+  if (!Array.isArray(buildInfo.buildOptions) || buildInfo.buildOptions.length === 0) return notReported();
+  const seen = new Set();
+  const optionIds = [];
+  const matchedOptions = [];
+  const protocols = [];
+  const unknownOptionIds = [];
+  let hasGpsOption = false;
+  let hasMagOption = false;
+  for (const rawId of buildInfo.buildOptions) {
+    if (!Number.isInteger(rawId) || rawId < 0 || rawId > 0xffff) continue;
+    if (seen.has(rawId)) continue;
+    seen.add(rawId);
+    optionIds.push(rawId);
+    if (rawId === BUILD_OPTION_OTHER.GPS) { hasGpsOption = true; continue; }
+    if (rawId === BUILD_OPTION_OTHER.MAG) { hasMagOption = true; continue; }
+    const entry = BUILD_OPTION_RECEIVER_MAP[rawId];
+    if (entry && a >= entry.apiMin && a <= entry.apiMax) {
+      matchedOptions.push(entry);
+      protocols.push(entry.label);
+    } else {
+      unknownOptionIds.push(rawId);
+    }
+  }
+  return { status: 'reported', protocols, optionIds, matchedOptions, unknownOptionIds, hasGpsOption, hasMagOption, note: '' };
+}
 
 export function decodeCompiledReceivers(flags, api, tables = COMPILED_RECEIVER_TABLES) {
   const a = apiNum(api);
@@ -66,10 +120,12 @@ export function decodeSpiProtocol(code, api) {
 }
 
 export function receiverModeOf(featureRaw) {
-  if (!Number.isInteger(featureRaw)) return { mode: null, label: null };
+  if (!Number.isInteger(featureRaw)) return { mode: null, label: null, activeModes: [] };
   const on = RX_FEATURES.filter(([, bit]) => ((featureRaw >>> bit) & 1) === 1).map(([n]) => n);
-  if (on.length === 1) return { mode: on[0].toLowerCase().replace(/ /g, '-'), label: on[0] };
-  return on.length === 0 ? { mode: 'none', label: 'None configured' } : { mode: 'multiple', label: 'Unknown (more than one receiver mode set)' };
+  if (on.length === 1) return { mode: on[0].toLowerCase().replace(/ /g, '-'), label: on[0], activeModes: on };
+  return on.length === 0
+    ? { mode: 'none', label: 'None configured', activeModes: [] }
+    : { mode: 'multiple', label: 'Unknown (more than one receiver mode set)', activeModes: on };
 }
 
 // snapshot: the object ReadOnlySession.collectSnapshot returns. Returns the flightController part of aircraftElectronics.
@@ -84,8 +140,10 @@ export function buildFcProfile(snapshot, tables = COMPILED_RECEIVER_TABLES) {
   let configuredProtocol = null, configuredProtocolCode = null, configuredProtocolKind = null;
   if (mode.mode === 'serial' && serial.label) { configuredProtocol = serial.label; configuredProtocolCode = serial.code; configuredProtocolKind = 'serial'; }
   else if (mode.mode === 'spi' && spi.label) { configuredProtocol = spi.label; configuredProtocolCode = spi.code; configuredProtocolKind = 'spi'; }
-  const compiled = decodeCompiledReceivers(null, api, tables); // flags are not read until a verified layout exists
   const variant = vr ? str(vr.variant, 4) : null;
+  const compiled = bd && Array.isArray(bd.buildOptions) && bd.buildOptions.length > 0
+    ? decodeCompiledBuildOptions(bd, api, variant)
+    : decodeCompiledReceivers(null, api, tables);
   return {
     schemaVersion: PROFILE_SCHEMA_VERSION,
     firmwareVariant: variant, firmwareVariantName: variant ? VARIANT_NAMES[variant] || null : null,

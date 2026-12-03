@@ -68,7 +68,7 @@ export class ReadOnlySession {
           return v;
         } catch (e) {
           last = e;
-          if (e.code === 'fc-rejected' || e.code === 'unsupported-by-build' || e.code === 'short-payload' || e.code === 'transport-closed' || e.code === 'write-blocked' || e.code === 'not-allowlisted') break; // retrying cannot help
+          if (e.code === 'fc-rejected' || e.code === 'unsupported-by-build' || e.code === 'short-payload' || e.code === 'malformed-response' || e.code === 'transport-closed' || e.code === 'write-blocked' || e.code === 'not-allowlisted') break; // retrying cannot help
         }
       }
       throw last;
