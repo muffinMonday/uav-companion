@@ -105,7 +105,7 @@ export function createSharedTrips({ store, api, storage = globalThis.localStorag
     let list;
     try { list = await api.list(); } catch (e) { backoff.fail(e); snap.error = e.message; emit(); return; }
     backoff.ok();
-    const sig = JSON.stringify(list.map((t) => [t.id, t.status, t.rev, t.members_rev, t.members, t.name, (t.live_active ?? 0) > 0]));
+    const sig = JSON.stringify(list.map((t) => [t.id, t.status, t.role, t.owner_name, t.rev, t.members_rev, t.members, t.name, (t.live_active ?? 0) > 0]));
     quiet = sig === listSig && !snap.error ? quiet + 1 : 0; listSig = sig;
     snap.error = null; snap.polledAt = Date.now();
     snap.invitations = list.filter((t) => t.status === 'invited').map((t) => ({ id: t.id, name: t.name, ownerName: t.owner_name, startDate: t.start_date, endDate: t.end_date }));
@@ -180,6 +180,8 @@ export function createSharedTrips({ store, api, storage = globalThis.localStorag
     },
     invite: (tripId, friendshipId) => call(() => api.invite(tripId, friendshipId)),
     removeMember: (tripId, memberId) => call(() => api.removeMember(tripId, memberId)),
+    setMemberRole: (tripId, memberId, role) => call(() => api.setMemberRole(tripId, memberId, role)),
+    transferOwnership: (tripId, memberId) => call(() => api.transferOwnership(tripId, memberId)),
     /** Accepts or declines an invitation; accepting brings the trip onto this device. */
     respond: (tripId, accept) => call(() => api.respond(tripId, accept)),
     /** A party member leaves: the trip stays on this device as a private trip. */

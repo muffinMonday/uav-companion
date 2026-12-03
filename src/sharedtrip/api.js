@@ -20,6 +20,8 @@ export function createTripsApi(client, { device = globalThis.crypto?.randomUUID?
     respond: (id, accept) => rpc('respond_trip_invite', { p_trip: id, p_accept: !!accept }),
     leave: (id) => rpc('leave_trip', { p_trip: id }),
     removeMember: (id, memberId) => rpc('remove_member', { p_trip: id, p_member: memberId }),
+    setMemberRole: (id, memberId, role) => rpc('set_trip_member_role', { p_trip: id, p_member: memberId, p_role: role }),
+    transferOwnership: (id, memberId) => rpc('transfer_trip_ownership', { p_trip: id, p_member: memberId }),
     deleteTrip: (id) => rpc('delete_shared_trip', { p_trip: id }),
     /** [{ member_id, display_name, role, status, is_me, since }] */
     members: (id) => rpc('list_trip_members', { p_trip: id }),
