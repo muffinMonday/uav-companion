@@ -74,7 +74,7 @@ pass('smoothing: quaternion slerp, no overshoot, large changes eased faster inst
   assert.ok(!JSON.stringify(s).match(/serial|uid|name|id"/i), 'timings only');
   assert.equal(perfEnabled({ location: { search: '' }, localStorage: { getItem: () => null } }), false);
   assert.equal(perfEnabled({ location: { search: '?x=1&perf=1' }, localStorage: { getItem: () => null } }), true);
-  assert.equal(perfEnabled({ location: { search: '' }, localStorage: { getItem: () => '1' } }), true);
+  assert.equal(perfEnabled({ location: { search: '' }, localStorage: { getItem: () => '1' } }), false, 'a stored flag no longer enables it: nothing touches storage');
   assert.equal(perfEnabled({ get location() { throw new Error('x'); } }), false);
 }
 pass('perf probe: optional, bounded, timings only');
