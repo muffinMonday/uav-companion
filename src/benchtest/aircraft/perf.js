@@ -1,10 +1,9 @@
-// Aircraft preview: OPTIONAL lightweight performance probe. Off unless the page is opened with ?perf=1 or localStorage "uavzones.aircraftperf" is "1".
+// Aircraft preview: OPTIONAL lightweight performance probe. Off unless the page is opened with ?perf=1.
 // It records only timings (milliseconds): how often an attitude reading arrived and how long its round trip took (SAMPLING), and how evenly the renderer drew
 // frames while it was animating (RENDERING). No identifiers, no flight-controller data, nothing is stored or sent; bounded ring buffers only. It is read through
 // window.__attPerf.summary() in a console, never shown to the user.
-export const PERF_KEY = 'uavzones.aircraftperf';
 export function perfEnabled(g = globalThis) {
-  try { if (/[?&]perf=1(&|$)/.test((g.location && g.location.search) || '')) return true; return !!g.localStorage && g.localStorage.getItem(PERF_KEY) === '1'; } catch { return false; }
+  try { if (/[?&]perf=1(&|$)/.test((g.location && g.location.search) || '')) return true; return false; } catch { return false; }
 }
 function ring(n) { const a = []; return { push(v) { a.push(v); if (a.length > n) a.shift(); }, values: () => a.slice(), clear() { a.length = 0; } }; }
 const pct = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };

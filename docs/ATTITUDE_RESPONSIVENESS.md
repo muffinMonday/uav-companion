@@ -20,7 +20,7 @@ At 18 Hz the interval between readings (about 55 ms) is the same order as the ea
 
 ## Instrumentation (optional, off by default)
 
-`aircraft/perf.js`: enabled by `?perf=1` or `localStorage['uavzones.aircraftperf'] = '1'`. Bounded ring buffers (120) of timings only (milliseconds): reading interval and round trip per source (`bench`, `sensors`) and renderer frame gaps inside continuous animation (an idle pause is not counted as a dropped frame). `window.__attPerf.summary()` returns `{ sampling: { bench: { hz, meanIntervalMs, p95IntervalMs, meanRttMs, p95RttMs }, ... }, rendering: { fps, meanFrameMs, p95FrameMs, over33ms } }`. No identifiers, nothing stored or sent. Low sampling `hz` with good frame pacing means a sampling limit; high `hz` with `over33ms` frames means a rendering limit.
+`aircraft/perf.js`: enabled only by `?perf=1` (nothing is stored). Bounded ring buffers (120) of timings only (milliseconds): reading interval and round trip per source (`bench`, `sensors`) and renderer frame gaps inside continuous animation (an idle pause is not counted as a dropped frame). `window.__attPerf.summary()` returns `{ sampling: { bench: { hz, meanIntervalMs, p95IntervalMs, meanRttMs, p95RttMs }, ... }, rendering: { fps, meanFrameMs, p95FrameMs, over33ms } }`. No identifiers, nothing stored or sent. Low sampling `hz` with good frame pacing means a sampling limit; high `hz` with `over33ms` frames means a rendering limit.
 
 ## Polling decision
 
