@@ -3,7 +3,9 @@ import { chainOf, stopDates, selectionLegs } from '../src/route/legs.js';
 import { routeKey, matchesLeg, PROFILE, ROUTE_SCHEMA } from '../src/route/identity.js';
 import { countryOf, sameCountry } from '../src/route/country.js';
 import { encodePolyline, decodePolyline, simplify, fitPoints } from '../src/route/polyline.js';
-import { ineligibleReason, fallbackFor, readOrsGeoJson, roadFrom, MAX_ROUTE_M, SNAP, ANSWER_SANITY_M, gapLevel, endpointGaps, isPointNotFound, routeKind, withinSnapPolicy } from '../src/route/result.js';
+import { ineligibleReason, walkIneligibleReason, fallbackFor, readOrsGeoJson, roadFrom, MAX_ROUTE_M, SNAP, WALK, ANSWER_SANITY_M, gapLevel, endpointGaps, isPointNotFound, isRouteNotFound, isDefinitiveNoRoute, plausibleWalk, routeKind, isWalk, withinSnapPolicy } from '../src/route/result.js';
+import { PROFILE_WALK, PROFILES, profileOfKey } from '../src/route/identity.js';
+import { labelText, gapLabelText, bandStyle } from '../src/route/geometry.js';
 import { routeTotals, summaryText } from '../src/route/summary.js';
 const ok = (c, m) => console.log((c ? 'PASS' : 'FAIL') + '  ' + m);
 const T = 't1';
@@ -161,20 +163,21 @@ ok(fb.state === 'fallback' && fb.durationS === null && fb.coords.length === 2 &&
 ok(fb.state !== road.state && fb.distanceM !== road.distanceM, 'road and fallback are different states with different distances: never mislabelled');
 
 // ---------- endpoint snapping policy: one central definition, and the three notions kept apart
-ok(SNAP.ignoreM === 30 && SNAP.minorM === 100 && SNAP.maxM === 500 && SNAP.radiusM === 500 && Object.isFrozen(SNAP), 'the thresholds live in one frozen object: ignore 30 m, minor to 100 m, accept to 500 m, search radius 500 m');
-ok(ANSWER_SANITY_M === 2000 && ANSWER_SANITY_M > SNAP.maxM, 'the old 2 km check is a separate sanity limit for wrong answers, not the snapping radius or an accepted off-road distance');
-ok([0, 30].every((m) => gapLevel(m) === 'none') && [30.1, 100].every((m) => gapLevel(m) === 'minor') && [100.1, 340, 500].every((m) => gapLevel(m) === 'offroad') && [500.1, 2000, Infinity, NaN, -1].every((m) => gapLevel(m) === 'rejected'), 'a displacement is none up to 30 m, minor up to 100 m, off-road up to 500 m, rejected beyond it (and for nonsense)');
+ok(SNAP.ignoreM === 30 && SNAP.minorM === 100 && SNAP.maxM === 2000 && SNAP.radiusM === 2000 && Object.isFrozen(SNAP), 'the thresholds live in one frozen object: ignore 30 m, minor to 100 m, accept to 2 km, search radius 2 km');
+ok(ANSWER_SANITY_M === 5000 && ANSWER_SANITY_M > SNAP.maxM, 'the sanity limit for wrong answers stays above the 2 km snapping limit (so a real snap just beyond it is a policy refusal, not a fault)');
+ok([0, 30].every((m) => gapLevel(m) === 'none') && [30.1, 100].every((m) => gapLevel(m) === 'minor') && [100.1, 340, 500, 501, 1999, 2000].every((m) => gapLevel(m) === 'offroad') && [2000.1, 2500, Infinity, NaN, -1].every((m) => gapLevel(m) === 'rejected'), 'a displacement is none up to 30 m, minor up to 100 m, off-road up to 2 km, rejected beyond it (and for nonsense)');
 const DEG = 1 / 111_320;
 const snappedAnswer = (o, d, dist = 15500, dur = 1300) => ({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[114.3, 30.6 + o * DEG], [114.35, 30.65], [114.4, 30.7 - d * DEG]] }, properties: { summary: { distance: dist, duration: dur } } }] });
 const gaps0 = endpointGaps(L2, [[30.6 + 80 * DEG, 114.3], [30.65, 114.35], [30.7 - 250 * DEG, 114.4]]);
 ok(Math.abs(gaps0.originGapM - 80) < 1 && Math.abs(gaps0.destGapM - 250) < 1, 'endpoint gaps are the straight-line distances between each stop and the matching end of the driving geometry');
-for (const [what, o, d, lo, ld] of [['destination 80 m away', 0, 80, 'none', 'minor'], ['destination 340 m away', 0, 340, 'none', 'offroad'], ['origin 150 m away', 150, 0, 'offroad', 'none'], ['both ends off', 60, 420, 'minor', 'offroad'], ['500 m exactly-ish', 0, 499, 'none', 'offroad']]) {
+for (const [what, o, d, lo, ld] of [['destination 80 m away', 0, 80, 'none', 'minor'], ['destination 340 m away', 0, 340, 'none', 'offroad'], ['origin 150 m away', 150, 0, 'offroad', 'none'], ['both ends off', 60, 420, 'minor', 'offroad'], ['just beyond the old 500 m limit', 0, 501, 'none', 'offroad'], ['both ends far, each within 2 km', 1500, 1800, 'offroad', 'offroad'], ['2 km exactly-ish', 1995, 0, 'offroad', 'none']]) {
   const a = readOrsGeoJson(snappedAnswer(o, d), L2);
-  ok(Math.abs(a.originGapM - o) < 1 && Math.abs(a.destGapM - d) < 1 && gapLevel(a.originGapM) === lo && gapLevel(a.destGapM) === ld && a.distanceM === 15500 && a.durationS === 1300, `${what}: accepted; gaps measured; the provider's driving distance and time are untouched`);
+  ok(Math.abs(a.originGapM - o) < 1 + o * 0.002 && Math.abs(a.destGapM - d) < 1 + d * 0.002 && gapLevel(a.originGapM) === lo && gapLevel(a.destGapM) === ld && a.distanceM === 15500 && a.durationS === 1300, `${what}: accepted; gaps measured; the provider's driving distance and time are untouched`);
 }
 const bad2 = (mut, leg = L2) => { try { readOrsGeoJson(mut, leg); return 'accepted'; } catch (e) { return e.message; } };
-ok(bad2(snappedAnswer(0, 501)) === 'gap' && bad2(snappedAnswer(900, 0)) === 'gap' && bad2(snappedAnswer(40, 1999)) === 'gap', 'an end more than 500 m from its stop (up to the sanity limit) is refused by the snapping policy: "gap"');
-ok(bad2(snappedAnswer(0, 2100)) === 'mismatch' && bad2(snappedAnswer(5000, 0)) === 'mismatch', 'an end 2 km or more away is a wrong answer: "mismatch"');
+ok(bad2(snappedAnswer(0, 2010)) === 'gap' && bad2(snappedAnswer(2500, 0)) === 'gap' && bad2(snappedAnswer(40, 4900)) === 'gap', 'an end more than 2 km from its stop (up to the sanity limit) is refused by the snapping policy: "gap"');
+ok(bad2(snappedAnswer(1900, 1900)) === 'accepted' && bad2(snappedAnswer(1900, 2010)) === 'gap', 'the 2 km limit applies to each end on its own: two ends at 1.9 km are accepted, one end beyond 2 km refuses the route');
+ok(bad2(snappedAnswer(0, 5100)) === 'mismatch' && bad2(snappedAnswer(7000, 0)) === 'mismatch', 'an end 5 km or more away is a wrong answer: "mismatch"');
 ok(bad2(snappedAnswer(0, 300, 20)) === 'implausible' && bad2(snappedAnswer(100, 0, 10)) === 'implausible', 'a snapped route with almost no driving is implausible (two straight lines joined by a few metres of road)');
 // the plausibility check measures the road's own two ends, not the requested line: 600 m stops with 500 m off the road at one end
 const shortLeg = L([30.600, 114.300], [30.6055, 114.300]);
@@ -195,7 +198,7 @@ ok(rn.snapped === false && rn.originGapM === 0 && rn.destGapM === 0 && routeKind
 const rb = roadFrom(L2, readOrsGeoJson(snappedAnswer(120, 450), L2), 'provider');
 ok(rb.snapped && Math.abs(rb.originGapM - 120) <= 1 && Math.abs(rb.destGapM - 450) <= 1 && Number.isInteger(rb.destGapM) && routeKind(rb) === 'road-gap', 'both ends off the road: both gaps recorded');
 ok(routeKind(fallbackFor(L2, 'no_route')) === 'fallback' && fallbackFor(L2).snapped === false && routeKind(null) === 'fallback', 'a complete straight-line fallback is a third kind, never snapped');
-ok(withinSnapPolicy(L2, ra.coords) && !withinSnapPolicy({ from: L2.from, to: { ...L2.to, lat: 30.7 + 800 * DEG } }, ra.coords), 'a stored road is judged against the policy for the leg as it is now (a stop moved 800 m away from its road end is refused)');
+ok(withinSnapPolicy(L2, ra.coords) && withinSnapPolicy({ from: L2.from, to: { ...L2.to, lat: 30.7 + 800 * DEG } }, ra.coords) && !withinSnapPolicy({ from: L2.from, to: { ...L2.to, lat: 30.7 + 2400 * DEG } }, ra.coords), 'a stored road is judged against the policy for the leg as it is now (a stop 800 m from its road end is fine, one 2.4 km away is refused)');
 // a leg whose stop moved: the key changes, so the old road is never matched; the same key always has the same stops, so its gaps are the same
 ok(routeKey({ from: L2.from, to: { ...L2.to, lat: 30.7 + 300 * DEG } }) !== routeKey(L2), 'moving the off-road destination by 300 m is a different route key');
 
@@ -216,3 +219,59 @@ ok(summaryText({ legs: [1, 2], ...t2 }, km) === '2 legs · 9.2 km by road', 'ord
 const t3 = routeTotals([{ state: 'fallback', distanceM: 1500, pending: true }]);
 ok(summaryText({ legs: [1], ...t3 }, km) === '1 leg · 1.5 km straight-line · updating…', 'all straight lines keep the wording "straight-line"');
 ok(summaryText({ legs: [1, 2], totalM: 12000, allRoad: true, anyRoad: true, anyPending: false }, km) === '2 legs · 12.0 km by road', 'a summary from an older reader (no split) keeps its old wording');
+
+// ---------- walking: identity, classification of provider answers, validation, result kinds, labels, summaries
+const WL = L2;
+ok(PROFILE === 'driving-car' && PROFILE_WALK === 'foot-walking' && PROFILES.join() === 'driving-car,foot-walking', 'two profiles, named as the provider names them');
+ok(routeKey(WL) === routeKey(WL, PROFILE) && routeKey(WL).startsWith('driving-car|v1|') && routeKey(WL, PROFILE_WALK).startsWith('foot-walking|v1|'), 'a driving key keeps its form (existing cache entries stay valid); a walking key starts with its profile');
+ok(routeKey(WL).slice('driving-car'.length) === routeKey(WL, PROFILE_WALK).slice('foot-walking'.length) && routeKey(WL) !== routeKey(WL, PROFILE_WALK), 'the two keys of a leg differ only in the profile, so the same coordinate edit changes both');
+ok(profileOfKey(routeKey(WL)) === PROFILE && profileOfKey(routeKey(WL, PROFILE_WALK)) === PROFILE_WALK && profileOfKey('cycling-regular|v1|a:1,1>b:2,2') === null && profileOfKey('nope') === null && profileOfKey('') === null && profileOfKey(null) === null && profileOfKey('|v1') === null && profileOfKey('foot-walkingX') === null && profileOfKey('driving-car') === null, 'profileOfKey names the profile of a key, and nothing for an unknown or malformed one (never guessed)');
+ok(routeKey({ from: WL.from, to: { ...WL.to, lat: WL.to.lat + 0.0001 } }, PROFILE_WALK) !== routeKey(WL, PROFILE_WALK), 'a moved end point changes the walking key as well (coordinate-based invalidation)');
+// which provider answers make walking eligible
+const E = (status, code) => ({ status, json: code === undefined ? null : { error: { code } } });
+ok(isDefinitiveNoRoute(E(404, 2009)) && isDefinitiveNoRoute(E(404, 2010)) && isDefinitiveNoRoute(E(404, '2009')) && isRouteNotFound(E(404, 2009)) && !isRouteNotFound(E(404, 2010)), 'a 404 with code 2009 (route not found) or 2010 (point not found) is a definitive "no route for this profile"');
+ok(![E(404), E(404, 2004), E(404, 2099), E(400, 2009), E(400, 2003), E(400, 2004), E(401, 2009), E(403), E(429), E(500, 2099), E(502), E(503), E(200, 2009), null, undefined, { status: 404, json: {} }].some(isDefinitiveNoRoute), 'nothing else is: 400s, auth failures, 429, 5xx, a bare 404, an unknown 404 code or a missing body never permit the walking try');
+// eligibility
+const far = { from: { id: 'a', lat: 30.6, lon: 114.3 }, to: { id: 'c', lat: 30.8, lon: 114.5 } }; // about 29 km
+ok(walkIneligibleReason(WL) === null && walkIneligibleReason(far) === 'walk-too-far' && ineligibleReason(far) === null && WALK.maxStraightM === 25000, 'walking is eligible for a leg up to 25 km apart; driving eligibility is unchanged for the same leg');
+ok(walkIneligibleReason({ from: WL.from, to: WL.from }) === 'too-short' && walkIneligibleReason({ from: { id: 'x', lat: 95, lon: 1 }, to: WL.to }) === 'bad-coordinates' && walkIneligibleReason({ from: WL.from, to: { id: 'y', lat: 21.0, lon: 105.8 } }) === 'country', 'the ordinary gates (short, invalid, country) apply to walking first');
+// validation of a walking answer
+const walkAns = (o, d, dist = 16000, dur = 11500) => readOrsGeoJson(snappedAnswer(o, d, dist, dur), WL, PROFILE_WALK);
+const wbad = (o, d, dist, dur) => { try { walkAns(o, d, dist, dur); return 'accepted'; } catch (e) { return e.message; } };
+ok(wbad(0, 0) === 'accepted' && wbad(1500, 1800) === 'accepted' && wbad(1990, 0) === 'accepted', 'a walking answer is accepted, with ends up to 2 km from the stops (each end independently)');
+ok(wbad(0, 2010) === 'gap' && wbad(2500, 0) === 'gap' && wbad(0, 5100) === 'mismatch', 'a walking end beyond 2 km is refused by the same policy (a wrong answer beyond the sanity limit)');
+ok(wbad(0, 0, 16000, 1300) === 'implausible' && wbad(0, 0, 60000, 43000) === 'implausible' && wbad(0, 0, 16000, 0) === 'implausible' && wbad(0, 0, 16000, 200000) === 'implausible' && wbad(0, 0, 100, 70) === 'implausible', 'a walking answer must be a walk: not at the pace of a car, not longer than 50 km, with a time, not shorter than the displacement allows');
+ok(bad2(snappedAnswer(0, 0, 15500, 1300)) === 'accepted', 'the same figures are a perfectly good DRIVING answer (the walking pace rule is for walking only)');
+ok(plausibleWalk(5000, 3600) && !plausibleWalk(5000, 100) && !plausibleWalk(5000, 0) && !plausibleWalk(0, 10) && !plausibleWalk(5000, 50000) && !plausibleWalk(50001, 40000), 'plausibleWalk: pace between 0.3 and 5 m/s, a positive distance up to 50 km');
+// result model
+const wroad = roadFrom(WL, walkAns(0, 340), 'provider', PROFILE_WALK);
+ok(wroad.state === 'road' && wroad.profile === PROFILE_WALK && wroad.key === routeKey(WL, PROFILE_WALK) && isWalk(wroad) && routeKind(wroad) === 'walk-gap' && wroad.snapped && Math.abs(wroad.destGapM - 340) <= 1 && wroad.distanceM === 16000 && wroad.durationS === 11500, 'a walking result is a road result with profile foot-walking, its own key, kind walk-gap when it stops short, the provider\'s walking figures');
+const wplain = roadFrom(WL, walkAns(0, 0), 'cache', PROFILE_WALK);
+ok(routeKind(wplain) === 'walk' && !wplain.snapped && roadFrom(WL, g, 'cache').profile === PROFILE && !isWalk(roadFrom(WL, g, 'cache')) && routeKind(roadFrom(WL, g, 'cache')) === 'road' && !isWalk(fallbackFor(WL)), 'kinds: road, road-gap, walk, walk-gap, fallback; a driving result (profile defaults to driving) is never a walking one');
+// words
+const f1 = (m) => (m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m');
+const lt = labelText(wplain, f1), lts = labelText(wroad, f1), ltd = labelText(roadFrom(WL, g, 'cache'), f1), ltf = labelText(fallbackFor(WL), f1);
+ok(lt.full === 'Walking: 16.0 km · 3 h 12 min' && lt.compact === 'Walk 16.0 km' && /^Walking route, 16\.0 km, about 3 h 12 min\./.test(lt.aria) && /not proof of public access or safety/.test(lt.aria), 'a walking label says "Walking", with distance and time, and its accessible text says it is no proof of access or safety: ' + lt.full);
+ok(lts.full === 'Walking: 16.0 km · 3 h 12 min' && /nearest reachable walking point/.test(lts.aria) && /not walking distance/.test(lts.aria), 'a walking route that stops short says so in its accessible text');
+ok(!/Walking|Walk /.test(ltd.full + ltd.compact + ltd.aria) && !/Driving|Walking/.test(ltf.full + ltf.compact) && /Driving route unavailable/.test(ltf.aria) && /straight line/.test(ltf.full), 'driving and straight-line labels are unchanged and never say walking');
+const gw = gapLabelText(340, f1, 'dest', PROFILE_WALK), gd = gapLabelText(340, f1, 'dest');
+ok(gw.full === 'Off-road gap: 340 m direct' && gd.full === gw.full && /not a verified walking route/.test(gw.aria) && /proof of access/.test(gw.title) && /before the walk/.test(gapLabelText(5, f1, 'origin', PROFILE_WALK).aria) && /Driving route ends/.test(gd.title), 'the connector label is the same for both profiles ("Off-road gap: 340 m direct"); the note names the right route and never calls the gap a verified walking route');
+const bw = bandStyle({ road: true, walking: true }), bf = bandStyle({ road: false }), bd = bandStyle({ road: true });
+ok(bw.dash && bw.dash !== bf.dash && bw.dash !== bandStyle({ road: true, overnight: true }).dash && bd.dash === undefined && bandStyle({ road: false, walking: false }).dash === bf.dash, 'band styles: walking is short-dashed, a fallback long-dashed, a driving road solid');
+// summaries: three modes, never one single-mode figure
+const mixed3 = [
+  { state: 'road', profile: PROFILE, distanceM: 8200, durationS: 600, snapped: true, originGapM: 0, destGapM: 340 },
+  { state: 'road', profile: PROFILE_WALK, distanceM: 1400, durationS: 1000, snapped: true, originGapM: 120, destGapM: 0 },
+  { state: 'road', profile: PROFILE_WALK, distanceM: 600, durationS: 430, snapped: false, originGapM: 0, destGapM: 0 },
+  { state: 'fallback', distanceM: 1500 },
+];
+const tm3 = routeTotals(mixed3);
+ok(tm3.drivingM === 8200 && tm3.drivingS === 600 && tm3.walkingM === 2000 && tm3.walkingS === 1430 && tm3.directM === 340 + 120 + 1500 && tm3.anyRoad && tm3.anyWalk && !tm3.allRoad && !tm3.allRouted && tm3.anyGap, 'driving, walking and direct distances are separate; driving and walking durations are separate and never added together');
+ok(summaryText({ legs: mixed3, ...tm3 }, km) === '4 legs · 8.2 km driving + 2.0 km walking + 2.0 km direct', 'the mixed summary names every mode: ' + summaryText({ legs: mixed3, ...tm3 }, km));
+const tw = routeTotals([{ state: 'road', profile: PROFILE_WALK, distanceM: 2100, durationS: 1500, snapped: false }]);
+ok(summaryText({ legs: [1], ...tw }, km) === '1 leg · 2.1 km walking' && !tw.anyRoad && tw.drivingM === 0, 'a walking-only itinerary says "walking", never "by road" or "driving"');
+const twg = routeTotals([{ state: 'road', profile: PROFILE_WALK, distanceM: 2100, durationS: 1500, snapped: true, originGapM: 0, destGapM: 300 }]);
+ok(summaryText({ legs: [1], ...twg }, km) === '1 leg · 2.1 km walking + 300 m off-road direct', 'a walking route with an off-road gap: walking plus the direct gap');
+const tdw = routeTotals([{ state: 'road', profile: PROFILE, distanceM: 8200, durationS: 600 }, { state: 'road', profile: PROFILE_WALK, distanceM: 800, durationS: 570 }]);
+ok(summaryText({ legs: [1, 2], ...tdw }, km) === '2 legs · 8.2 km driving + 800 m walking' && !tdw.allRoad && tdw.allRouted, 'driving plus walking: "driving" (not "by road", which is for all-driving itineraries) and walking, no combined total');
+ok(routeTotals([{ state: 'road', distanceM: 100, durationS: 10 }]).drivingM === 100, 'a road leg with no profile (a summary built before walking existed) is a driving leg');

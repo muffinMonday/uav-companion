@@ -1606,6 +1606,10 @@ button.ses-attendee{cursor:pointer}
 .route-label.bold{box-shadow:0 0 0 1px var(--surface),0 1px 4px rgba(0,0,0,.25)}
 .route-label.fallback{border-style:dashed;font-weight:var(--fw-regular,400)}
 .route-label.overnight::before{content:"\263E\00a0"} /* a crescent: the leg between two days */
+/* a walking route (profile foot-walking): short-dashed band, a pedestrian pictogram before the "Walking:" label; never confused with the long-dashed straight-line fallback */
+.route-band.walk{stroke-linecap:butt}
+.route-label.walk.overnight::after{content:"\00a0\263E"} /* the crescent follows the text here: the pictogram holds the ::before slot */
+.route-label.walk::before{content:"";display:inline-block;width:1em;height:1em;margin-right:.25em;vertical-align:-.15em;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7'/%3E%3C/svg%3E") center/contain no-repeat}
 /* off-road gap of a snapped route: a dotted straight connector from the road end point to the stop, labelled with its direct distance (route/render.js); never a route */
 .route-gap,.route-gap-case{pointer-events:none;fill:none}
 .route-gap-case{stroke:var(--surface);stroke-opacity:.72}

@@ -751,6 +751,7 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
         from: store.get(e.leg.from.id)?.name ?? '?',
         to: store.get(e.leg.to.id)?.name ?? '?',
         state: r.state, // 'road' | 'fallback' (route/result.js) - never relabeled
+        profile: r.state === 'road' ? r.profile : null, // 'driving-car' | 'foot-walking': a walking route is never summed into the driving figures
         distanceM: r.distanceM,
         durationS: r.durationS,
         source: r.state === 'road' ? r.source : r.reason, // 'cache'|'provider', or the fallback reason - as route/result.js already states it

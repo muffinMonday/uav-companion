@@ -1,6 +1,6 @@
 // The client router: cache first, de-duplication, bounded concurrency, back-off, shared cache, stale identity. Fake backend, fake storage, fake clock.
 import { createRouter, createBackend, STORE_KEY, MAX_LOCAL } from '../src/route/router.js';
-import { routeKey } from '../src/route/identity.js';
+import { routeKey, PROFILE_WALK } from '../src/route/identity.js';
 import { encodePolyline } from '../src/route/polyline.js';
 import fs from 'node:fs';
 const ok = (c, m) => console.log((c ? 'PASS' : 'FAIL') + '  ' + m);
@@ -254,18 +254,23 @@ ok(s.router.peek(leg('a', 'b', { la: 30.6005 })) === null, 'peek never returns a
   s.router.ensure([S1]); await settle();
   r = s.router.resolve(S1).result;
   ok(r.snapped && Math.abs(r.originGapM - 140) <= 1 && Math.abs(r.destGapM - 420) <= 1, 'origin and destination gaps are both kept');
+  // 800 m used to be refused; under the 2 km policy it is a valid snapped road, in the device cache and in the shared cache alike
+  const mid = snapRow(S1, 0, 800), midStore = mem(); midStore.setItem(STORE_KEY, JSON.stringify({ v: 1, items: [{ key: mid.key, geometry: mid.geometry, distanceM: mid.distance_m, durationS: mid.duration_s, t: Date.now() }] }));
+  s = setup({ storage: midStore });
+  r = s.router.resolve(S1);
+  ok(r.result.state === 'road' && r.result.snapped && Math.abs(r.result.destGapM - 800) <= 2 && !r.pending, 'an 800 m snapped road already in the device cache is now drawn with its gap (no request, no cache invalidation)');
   // a stored road that was within a looser policy but ends beyond the limit now is not used, whatever cached it
-  const far = snapRow(S1, 0, 800);
+  const far = snapRow(S1, 0, 2400);
   const farStore = mem(); farStore.setItem(STORE_KEY, JSON.stringify({ v: 1, items: [{ key: far.key, geometry: far.geometry, distanceM: far.distance_m, durationS: far.duration_s, t: Date.now() }] }));
   s = setup({ storage: farStore, behaviour: () => err('no_route', 422) });
   r = s.router.resolve(S1);
-  ok(r.result.state === 'fallback' && r.pending, 'a cached road that ends 800 m from a stop is beyond the 500 m policy: it is not drawn');
+  ok(r.result.state === 'fallback' && r.pending, 'a cached road that ends 2.4 km from a stop is beyond the 2 km policy: it is not drawn');
   s.router.ensure([S1]); await settle();
   ok(s.router.resolve(S1).result.state === 'fallback' && s.router.resolve(S1).result.reason === 'no_route', 'and the leg falls back to the straight line');
   s = setup({ isShared: () => true, sharedRows: [far], behaviour: () => err('no_route', 422) });
   s.router.ensure([S1]); await settle();
   ok(s.router.resolve(S1).result.state === 'fallback', 'the same for a row of the shared-trip cache');
-  s = setup({ behaviour: (l) => ({ source: 'provider', route: snapRow(l, 0, 800) }) });
+  s = setup({ behaviour: (l) => ({ source: 'provider', route: snapRow(l, 0, 2400) }) });
   s.router.ensure([S1]); await settle();
   ok(s.router.resolve(S1).result.state === 'fallback' && s.router.resolve(S1).result.reason === 'provider_bad_answer', 'a function answer beyond the policy is refused by the client as well');
 
@@ -304,4 +309,129 @@ ok(s.router.peek(leg('a', 'b', { la: 30.6005 })) === null, 'peek never returns a
   s.router.ensure([S1]); await settle();
   s.router.clearLocal();
   ok(s.storage.getItem(STORE_KEY) === null && s.router.resolve(S1).pending, 'forgetting the routes on this device also forgets the refusals');
+}
+
+// ---------- walking: the second profile in the same machinery
+{
+  const DEG = 1 / 111_320;
+  const W = leg('w1', 'w2'); // about 14.5 km apart: a plausible walking leg
+  const walkRow = (l, o = 0, d = 0, dist = 16000, dur = 11500) => ({ key: routeKey(l, PROFILE_WALK), profile: PROFILE_WALK, from: l.from.id, to: l.to.id, geometry: encodePolyline([[l.from.lat + o * DEG, l.from.lon], [(l.from.lat + l.to.lat) / 2, 114.36], [l.to.lat - d * DEG, l.to.lon]]), points: 3, distance_m: dist, duration_s: dur });
+  const driveRow = (l) => rowFor(l);
+  let s = setup({ behaviour: (l) => ({ source: 'provider', route: walkRow(l, 0, 340) }) });
+  s.router.ensure([W]); await settle();
+  let r = s.router.resolve(W);
+  ok(s.calls.invoke.length === 1 && r.result.state === 'road' && r.result.profile === PROFILE_WALK && r.result.key === routeKey(W, PROFILE_WALK) && r.result.distanceM === 16000 && r.result.durationS === 11500 && r.result.snapped && Math.abs(r.result.destGapM - 340) <= 1 && !r.pending, 'the function answers with a walking route: the leg resolves to a road result of profile foot-walking, with its walking figures and its off-road gap');
+  ok(!('profile' in s.calls.invoke[0]) && Object.keys(s.calls.invoke[0]).sort().join() === 'from,to,trip', 'the first request is the ordinary one (no profile field): the function owns the hierarchy');
+  // reload: the walking route comes from the device cache, identified as walking, with zero requests
+  const doc = JSON.parse(s.storage.getItem(STORE_KEY));
+  ok(doc.v === 1 && doc.items.length === 1 && doc.items[0].key.startsWith('foot-walking|v1|') && Object.keys(doc.items[0]).sort().join() === 'distanceM,durationS,geometry,key,t', 'the device cache keeps the walking route by its own key, in the same shape (version 1: nothing existing is invalidated)');
+  const s2 = setup({ storage: s.storage });
+  r = s2.router.resolve(W); s2.router.ensure([W]); await settle();
+  ok(r.result.profile === PROFILE_WALK && r.result.state === 'road' && s2.calls.invoke.length === 0, 'a later session reads it from the device cache as a walking route and asks for nothing');
+  for (let i = 0; i < 20; i++) { s2.router.ensure([W]); s2.router.resolve(W); } await settle();
+  ok(s2.calls.invoke.length === 0, 'redraws (pan, zoom, turn, day switching) never ask again for a leg whose walking route is known');
+  // a driving route is preferred when both are known, and each row is only ever read as its own profile
+  const both = setup({ isShared: () => true, sharedRows: [walkRow(W), driveRow(W)], behaviour: () => err('no_route', 422) });
+  both.router.ensure([W]); await settle();
+  r = both.router.resolve(W);
+  ok(r.result.profile === 'driving-car' && r.result.key === routeKey(W) && both.calls.invoke.length === 0 && both.router.peek(W).profile === 'driving-car', 'with both rows in the shared cache the leg is the driving route (preferred), and no request is made');
+  const onlyWalk = setup({ isShared: () => true, sharedRows: [walkRow(W)], behaviour: () => err('no_route', 422) });
+  onlyWalk.router.ensure([W]); await settle();
+  r = onlyWalk.router.resolve(W);
+  ok(r.result.profile === PROFILE_WALK && onlyWalk.calls.shared.length === 1 && onlyWalk.calls.invoke.length === 0, 'a shared trip whose cache holds only the walking row shows the walking route to every member: no request (shared-trip compatibility)');
+  // a driving row is never read as walking, nor the reverse
+  const swapped = { ...walkRow(W), key: routeKey(W), profile: undefined };                   // a walking geometry under the driving key: a driving road, nothing else
+  const swapped2 = { ...driveRow(W), key: routeKey(W, PROFILE_WALK) };  // a driving figure under the walking key: not a walk (car pace), refused
+  const sw = setup({ isShared: () => true, sharedRows: [swapped], behaviour: () => err('no_route', 422) });
+  sw.router.ensure([W]); await settle();
+  ok(sw.router.resolve(W).result.profile === 'driving-car', 'the profile of a result comes from its KEY: a row under the driving key is a driving road');
+  const sw2 = setup({ isShared: () => true, sharedRows: [swapped2], behaviour: () => err('no_route', 422) });
+  sw2.router.ensure([W]); await settle();
+  ok(sw2.router.resolve(W).result.state === 'fallback', 'a "walking" row with a driving pace (15.5 km in 22 minutes) is not used as a walk');
+  const lying = { ...walkRow(W), profile: 'driving-car' }, lying2 = { ...driveRow(W), profile: PROFILE_WALK };
+  const ly = setup({ isShared: () => true, sharedRows: [lying, lying2], behaviour: () => err('no_route', 422) });
+  ly.router.ensure([W]); await settle();
+  ok(ly.router.resolve(W).result.state === 'fallback', 'a row whose profile field contradicts its key is a corrupt row and is not used');
+  const other = { ...walkRow(W), key: walkRow(W).key.replace('foot-walking', 'cycling-regular') };
+  const unk = setup({ isShared: () => true, sharedRows: [other], behaviour: () => err('no_route', 422) });
+  unk.router.ensure([W]); await settle();
+  ok(unk.router.resolve(W).result.state === 'fallback', 'a shared row of an unknown profile is ignored');
+  const hostile = mem(); hostile.setItem(STORE_KEY, JSON.stringify({ v: 1, items: [{ ...walkRow(W), key: other.key, distanceM: 16000, durationS: 11500, t: 1 }, { key: 5, geometry: 'x', distanceM: 1, durationS: 1, t: 1 }] }));
+  const hs = setup({ storage: hostile });
+  ok(hs.router.stats().roads === 0, 'a device cache entry with an unknown profile in its key is dropped on load');
+  // a driving answer is taken as a driving answer even when walking exists in memory
+  // coordinate edits: the moved leg is asked afresh, the others keep their roads (walking rows included)
+  const W2 = leg('w3', 'w4', { la: 30.8, lb: 30.9 });
+  s = setup({ behaviour: (l) => ({ source: 'provider', route: walkRow(l) }) });
+  s.router.ensure([W, W2]); await settle();
+  const movedW = { ...W, to: { ...W.to, lat: W.to.lat + 0.01 } };
+  ok(s.router.resolve(movedW).result.state === 'fallback' && s.router.resolve(movedW).pending && s.router.resolve(W2).result.profile === PROFILE_WALK && s.router.peek(movedW) === null, 'moving an end point of a walking leg: its old walking route is not reused; the unrelated leg keeps its walking route');
+  ok(routeKey(movedW, PROFILE_WALK) !== routeKey(W, PROFILE_WALK), 'the walking key follows the coordinates');
+  s.router.ensure([movedW]); await settle();
+  ok(s.calls.invoke.length === 3 && s.router.resolve(movedW).result.profile === PROFILE_WALK, 'only the edited leg is requested again');
+  // the answer must be this leg's own: wrong leg, or a driving row when walking alone was asked
+  s = setup({ behaviour: (l) => ({ source: 'provider', route: walkRow(leg('zz', 'yy')) }) });
+  s.router.ensure([W]); await settle();
+  ok(s.router.resolve(W).result.state === 'fallback' && s.router.resolve(W).result.reason === 'provider_bad_answer', 'an answer for another leg is refused (walking keys included)');
+  // both profiles failed: one memo for the leg, persisted, nothing asked again
+  s = setup({ behaviour: () => err('no_route', 422) });
+  s.router.ensure([W]); await settle();
+  for (let i = 0; i < 6; i++) { s.router.ensure([W]); s.router.resolve(W); } await settle();
+  const nd = JSON.parse(s.storage.getItem(STORE_KEY));
+  ok(s.calls.invoke.length === 1 && s.router.resolve(W).result.reason === 'no_route' && nd.refused?.length === 1 && nd.refused[0].key === routeKey(W), 'no route for either profile: the straight line is kept, one request in total, the refusal is remembered under the leg\'s key');
+  const rl = setup({ storage: s.storage, behaviour: (l) => ({ source: 'provider', route: walkRow(l) }) });
+  rl.router.ensure([W]); await settle();
+  ok(rl.calls.invoke.length === 0, 'and it survives a reload (six hours): no driving or walking request on page load');
+
+  // driving settled, walking could not be tried: the retry asks for walking alone, never repeats the driving requests
+  for (const [code, status] of [['budget', 429], ['provider_limit', 429], ['provider_unavailable', 502], ['network', undefined]]) {
+    let n = 0;
+    s = setup({ behaviour: (l, body) => (++n === 1 ? Object.assign(err(code, status), { driving: 'no_route' }) : { source: 'provider', route: walkRow(l) }) });
+    s.router.ensure([W]); await settle();
+    const firstBody = s.calls.invoke[0];
+    s.clock.adv(11 * 60_000); // past the pause and the back-off
+    s.router.ensure([W]); await settle();
+    ok(!('profile' in firstBody) && s.calls.invoke.length === 2 && s.calls.invoke[1].profile === PROFILE_WALK && s.router.resolve(W).result.profile === PROFILE_WALK, `after ${code} with driving settled, the retry sends profile foot-walking (one request, not the driving ones again)`);
+    s.router.ensure([W]); s.router.resolve(W); await settle();
+    ok(s.calls.invoke.length === 2, `${code}: once the walking route is stored nothing more is asked`);
+  }
+  // without the hint the retry is the ordinary request
+  let nn = 0;
+  s = setup({ behaviour: (l) => (++nn === 1 ? err('provider_unavailable', 502) : { source: 'provider', route: rowFor(l) }) });
+  s.router.ensure([W]); await settle(); s.clock.adv(11 * 60_000); s.router.ensure([W]); await settle();
+  ok(!('profile' in s.calls.invoke[1]) && s.router.resolve(W).result.profile === 'driving-car', 'an ordinary transient failure is retried as the ordinary request (no walking-alone shortcut without the hint)');
+  // walking alone: only a walking answer is acceptable
+  nn = 0;
+  s = setup({ behaviour: (l, body) => (++nn === 1 ? Object.assign(err('provider_unavailable', 502), { driving: 'no_route' }) : { source: 'provider', route: rowFor(l) }) });
+  s.router.ensure([W]); await settle(); s.clock.adv(11 * 60_000); s.router.ensure([W]); await settle();
+  ok(s.calls.invoke[1].profile === PROFILE_WALK && s.router.resolve(W).result.state === 'fallback' && s.router.resolve(W).result.reason === 'provider_bad_answer', 'a walking-only request answered with a driving route is refused: the profiles are never interchanged');
+  // de-duplication and concurrency with walking-alone retries
+  nn = 0;
+  s = setup({ behaviour: (l) => (++nn === 1 ? Object.assign(err('provider_unavailable', 502), { driving: 'no_route' }) : { source: 'provider', route: walkRow(l) }) });
+  s.router.ensure([W]); await settle(); s.clock.adv(11 * 60_000);
+  s.router.ensure([W]); s.router.ensure([W]); s.router.ensure([W]); await settle();
+  ok(s.calls.invoke.length === 2 && s.calls.peak === 1, 'three simultaneous ensure() calls for the same leg make one walking request (in-flight de-duplication)');
+  // sign-out / reset forgets the hint: the next ask is the full hierarchy again
+  nn = 0;
+  s = setup({ behaviour: (l) => (++nn === 1 ? Object.assign(err('provider_unavailable', 502), { driving: 'no_route' }) : { source: 'provider', route: walkRow(l) }) });
+  s.router.ensure([W]); await settle(); s.router.resetFailures(); s.router.ensure([W]); await settle();
+  ok(!('profile' in s.calls.invoke[1]), 'resetFailures() (after signing in again) forgets what was known about the leg: the next request is the ordinary one');
+  // a no_route answer drops the hint: both are settled and remembered as a refusal
+  nn = 0;
+  s = setup({ behaviour: () => (++nn === 1 ? Object.assign(err('provider_unavailable', 502), { driving: 'no_route' }) : err('no_route', 422)) });
+  s.router.ensure([W]); await settle(); s.clock.adv(11 * 60_000); s.router.ensure([W]); await settle();
+  s.clock.adv(11 * 60_000); s.router.ensure([W]); await settle();
+  ok(s.calls.invoke.length === 2 && s.router.resolve(W).result.reason === 'no_route', 'after walking alone also answered no route, the leg is refused for hours: no third request');
+  // clearing the device cache forgets walking routes too
+  s = setup({ behaviour: (l) => ({ source: 'provider', route: walkRow(l) }) });
+  s.router.ensure([W]); await settle(); s.router.clearLocal();
+  ok(s.storage.getItem(STORE_KEY) === null && s.router.resolve(W).pending && s.router.peek(W) === null, 'forgetting the routes on this device forgets walking routes as well');
+  // the real backend adapter passes the driving hint on and builds the walking-alone body untouched
+  const fakeClient = (status, body) => ({ functions: { invoke: async (name, o) => ({ data: null, error: { context: { status, json: async () => body } } }) } });
+  const ex = await createBackend(fakeClient(429, { code: 'budget', driving: 'no_route' }), () => true).invoke({}).catch((e) => e);
+  ok(ex.code === 'budget' && ex.status === 429 && ex.driving === 'no_route', 'createBackend surfaces the function\'s driving hint on the error');
+  const ex2 = await createBackend(fakeClient(502, { code: 'provider_unavailable', driving: 'anything' }), () => true).invoke({}).catch((e) => e);
+  ok(ex2.driving === null, 'only the exact hint "no_route" is taken; anything else is ignored');
+  const src = fs.readFileSync('src/route/router.js', 'utf8');
+  ok(!/heigit|openrouteservice|api\.|HEIGIT/i.test(src), 'no provider address or key in the browser module: every provider request, walking included, goes through the authenticated function');
 }

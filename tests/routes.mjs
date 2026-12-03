@@ -379,10 +379,85 @@ await ctx.close();
   ok(await count(p, 'path.route-gap.dest') === 1 && (await p.evaluate(() => window.__routeCalls.length)) === 0, 'after a reload the snapped road and its gap are drawn from the device cache with no request');
   await ctx.close();
 
-  // a cached road beyond the 500 m policy is not drawn: that leg is the straight line
-  ({ ctx, p } = await open({ cache: JSON.stringify({ v: 1, items: [snapRow(I.a, I.b, 0, 800)] }) }));
+  // a cached road beyond the 2 km policy is not drawn: that leg is the straight line
+  ({ ctx, p } = await open({ cache: JSON.stringify({ v: 1, items: [snapRow(I.a, I.b, 0, 2400)] }) }));
   await open1(p, 'Bravo');
-  ok(await count(p, 'path.route-band.road') === 0 && await count(p, 'path.route-gap') === 0 && await count(p, 'path.route-band.route-fallback') === 2, 'a stored road that ends 800 m from its stop is beyond the policy: both legs are straight lines, no connector');
+  ok(await count(p, 'path.route-band.road') === 0 && await count(p, 'path.route-gap') === 0 && await count(p, 'path.route-band.route-fallback') === 2, 'a stored road that ends 2.4 km from its stop is beyond the policy: both legs are straight lines, no connector');
+  await ctx.close();
+}
+
+// ================= walking: a third kind of leg, told apart from a driving road and from a straight-line fallback; mixed with both in one day
+{
+  const { PROFILE_WALK } = await imp('src/route/identity.js');
+  const DEG = 1 / 111_320;
+  const wkey = (a, c) => routeKey(leg(a, c), PROFILE_WALK);
+  const walkRowOf = (a, c, destGap = 0, dist = 1400, dur = 1000) => ({ key: wkey(a, c), geometry: encodePolyline([[a.lat, a.lon], [a.lat + (c.lat - a.lat) * 0.4, a.lon + (c.lon - a.lon) * 0.7], [c.lat - destGap * DEG, c.lon]]), distanceM: dist, durationS: dur, t: Date.now() });
+  const walkCache = JSON.stringify({ v: 1, items: [rowOf(I.a, I.b), walkRowOf(I.b, I.c, 250)] }); // a>b driving, b>c walking ending 250 m short of Charlie, c>h nothing
+  ({ ctx, p } = await open({ cache: walkCache }));
+  await open1(p, 'Bravo');
+  ok(await count(p, 'path.route-band.road') === 1 && await count(p, 'path.route-band.walk') === 1 && await count(p, 'path.route-band.route-fallback') === 0, 'a day with a driving leg and a walking leg: one solid road band, one walking band, no fallback');
+  const dashes = await p.$$eval('path.route-band', (e) => e.map((x) => ({ walk: x.classList.contains('walk'), dash: x.getAttribute('stroke-dasharray') })));
+  ok(dashes.find((x) => x.walk).dash === '6 7' && dashes.find((x) => !x.walk).dash === null, 'the walking band is short-dashed; the driving band is solid');
+  const wd = await p.getAttribute('path.route-band.walk', 'd');
+  ok((wd.match(/L/g) || []).length >= 2, 'the walking band follows the stored walking geometry (not a two-point line)');
+  labs = await labelRects(p);
+  const wl = labs.find((l) => /^Walking:/.test(l.text));
+  ok(labs.some((l) => l.state === 'road' && /· 5 min/.test(l.text) && !/Walking/.test(l.text)) && wl && /1\.4 km|1400 m|1,4/.test(wl.text) && /17 min/.test(wl.text) && /^Walking route/.test(wl.aria) && /not proof of public access or safety/.test(wl.aria), 'labels: the driving leg keeps "distance · time"; the walking leg reads "Walking: 1.4 km · 17 min" and its accessible text says it is no proof of access or safety: ' + labs.map((l) => l.text).join(' | '));
+  ok(await p.$eval('.route-label.walk', (e) => e.dataset.profile === 'foot-walking' && getComputedStyle(e, '::before').content === '""' && getComputedStyle(e, '::before').width !== 'auto'), 'the walking label carries a pedestrian pictogram');
+  ok(await count(p, 'path.route-gap') === 1 && await count(p, 'path.route-gap.dest') === 1, 'the walking route that ends 250 m short of Charlie gets the same dotted connector as a driving road');
+  const gl = (await labelRects(p)).filter((l) => l.state === 'gap');
+  ok(gl.length === 1 && /^Off-road gap: 2[45]\d m direct$/.test(gl[0].text) && /not a verified walking route/.test(gl[0].aria) && !/Walking:/.test(gl[0].text), 'the gap is labelled as direct displacement, never as walking: ' + (gl[0]?.text));
+  ok((await p.$eval('.route-label.gap', (e) => e.title)).includes('proof of access'), 'its tooltip says the route is not a verified walking route or proof of access');
+  ok(await p.getAttribute('path.route-gap', 'stroke-dasharray') !== await p.getAttribute('path.route-band.walk', 'stroke-dasharray'), 'the dotted gap connector and the walking band are not drawn alike');
+  ci = await chevronsInside(p);
+  ok(ci.n >= 2 && ci.inside === ci.n, 'chevrons sit inside the walking band too (' + ci.inside + ' of ' + ci.n + ')');
+  ok(noOverlap(await labelRects(p)), 'mixed-mode labels do not overlap');
+  const bw = await p.$$eval('path.route-band', (e) => e.map((x) => Number(x.getAttribute('stroke-width'))));
+  ok(bw.every((w) => w === 12), 'selected-stop emphasis is unchanged: both legs of Bravo are bold');
+  ok(requests.every((u) => !/heigit|openrouteservice/i.test(u)), 'still no request to the routing provider from the browser');
+  // turning the map keeps the labels upright and the pictogram label readable
+  await p.evaluate(() => document.querySelector('.leaflet-container')._rot.set(40, 'compass')); await p.waitForTimeout(700);
+  ok(await p.$$eval('.route-label-box', (e) => e.length >= 3 && e.every((x) => getComputedStyle(x).rotate === '40deg')) && noOverlap(await labelRects(p)), 'turned by 40 degrees: mixed-mode labels stay upright and apart');
+  await ctx.close();
+  // walking + straight-line fallback + overnight in one selection (Charlie: walking in, overnight to the hotel with no road)
+  ({ ctx, p } = await open({ cache: JSON.stringify({ v: 1, items: [walkRowOf(I.b, I.c, 0)] }) }));
+  await open1(p, 'Charlie');
+  ok(await count(p, 'path.route-band.walk') === 1 && await count(p, 'path.route-band.route-fallback.overnight') === 1 && await count(p, 'path.route-band.road') === 0, 'walking and a straight-line fallback side by side: three kinds are never confused (walking is not a fallback)');
+  const fl = (await labelRects(p));
+  ok(fl.some((l) => l.state === 'fallback' && /straight line/.test(l.text) && /Driving route unavailable/.test(l.aria)) && fl.some((l) => /^Walking:/.test(l.text)) && await count(p, '.route-label.overnight') === 1, 'the fallback label keeps its wording and its dashed style; the walking label is its own');
+  const fdash = await p.$$eval('path.route-band', (e) => e.map((x) => [x.classList.contains('walk'), x.getAttribute('stroke-dasharray')]));
+  ok(fdash.length === 3 && fdash.filter((x) => !x[0]).every((x) => x[1] && x[1] !== fdash.find((y) => y[0])[1]), 'the walking band\'s dash pattern differs from both straight-line fallback bands (the day\'s unrouted leg and the overnight link)');
+  await ctx.close();
+  // dark theme and a phone: the pictogram label and the dotted gap hold up
+  ({ ctx, p } = await open({ cache: walkCache, theme: 'dark', vp: { width: 390, height: 780 } }));
+  await open1(p, 'Bravo');
+  const pl = await labelRects(p);
+  ok(await count(p, 'path.route-band.walk') === 1 && pl.length >= 2 && noOverlap(pl) && pl.every((l) => (l.l + l.r) / 2 > 0 && (l.l + l.r) / 2 < 390), 'on a phone in the dark theme the walking leg is drawn and its labels are centred on screen and do not overlap');
+  await ctx.close();
+  // the route function answers with a walking route: drawn, cached on the device under its walking key, never asked twice, nothing from the browser to the provider
+  const keepB = table['b>c'];
+  table['b>c'] = { source: 'provider', route: { key: wkey(I.b, I.c), profile: PROFILE_WALK, from: 'b', to: 'c', geometry: encodePolyline([[I.b.lat, I.b.lon], [I.b.lat + (I.c.lat - I.b.lat) * 0.5, I.b.lon + (I.c.lon - I.b.lon) * 0.8], [I.c.lat, I.c.lon]]), points: 3, distance_m: 1500, duration_s: 1080 } };
+  ({ ctx, p } = await open({ cache: false, backend: true }));
+  await open1(p, 'Bravo'); await p.waitForTimeout(1500);
+  ok(await count(p, 'path.route-band.walk') === 1 && await count(p, 'path.route-band.road') === 1, 'a walking answer from the route function is drawn as a walking leg beside the driving one');
+  const callsW = await p.evaluate(() => window.__routeCalls.length);
+  await p.mouse.move(600, 400); await p.mouse.wheel(0, -300); await p.waitForTimeout(800);
+  await p.mouse.move(600, 400); await p.mouse.down(); await p.mouse.move(540, 380, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(600);
+  await p.evaluate(() => document.querySelector('.leaflet-container')._rot.set(25, 'compass')); await p.waitForTimeout(400);
+  ok(callsW === 2 && (await p.evaluate(() => window.__routeCalls.length)) === 2 && (await p.evaluate(() => window.__routeCalls.every((c) => !('profile' in c)))), 'two legs, two ordinary requests (the function decides on walking); zoom, pan and turn ask for nothing more');
+  const keepW = await p.evaluate((k) => localStorage.getItem(k), STORE_KEY);
+  ok(JSON.parse(keepW).items.some((x) => x.key.startsWith('foot-walking|v1|')) && JSON.parse(keepW).items.some((x) => x.key.startsWith('driving-car|v1|')) && !keepW.includes('Bravo'), 'the device cache holds the walking route under its own key beside the driving one (keys, geometry, figures: no names)');
+  await ctx.close();
+  table['b>c'] = keepB;
+  ({ ctx, p } = await open({ cache: keepW, backend: true }));
+  await open1(p, 'Bravo'); await p.waitForTimeout(600);
+  ok(await count(p, 'path.route-band.walk') === 1 && (await p.evaluate(() => window.__routeCalls.length)) === 0, 'after a reload the walking route is drawn from the device cache: no request');
+  await ctx.close();
+  // a marker moved: its walking leg is a straight line again until asked; the unrelated driving leg keeps its road
+  const movedItems = items.map((i) => (i.id === 'c' ? { ...i, lat: i.lat + 0.004 } : i));
+  ({ ctx, p } = await open({ cache: walkCache, list: movedItems }));
+  await open1(p, 'Bravo');
+  ok(await count(p, 'path.route-band.walk') === 0 && await count(p, 'path.route-band.road') === 1 && await count(p, 'path.route-band.route-fallback') === 1, 'moving Charlie drops the cached walking leg b>c (a straight line now) and keeps the driving leg a>b');
   await ctx.close();
 }
 

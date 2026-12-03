@@ -78,6 +78,35 @@ for (const [what, o] of [['an empty geometry', { geometry: '' }], ['a geometry w
 }
 ok(await count() === 1, 'no invalid route was stored');
 
+// ---------- walking routes beside driving routes (20261203100000_trip_routes_walking.sql)
+{
+  await store(A, TRIP, m2, m3); // the driving route of m2 > m3 (count: m1>m2, m2>m3)
+  const WK = (a, b) => KEY(a, b).replace(/^driving-car/, 'foot-walking');
+  const storeW = (user, a, b, o = {}) => svc('select public.route_store($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) as r',
+    [user, TRIP, o.key ?? WK(a, b), a.id, a.lat, a.lon, b.id, b.lat, b.lon, o.profile ?? 'foot-walking', 1, '_p~iF~ps|U_ulLnnqC', 2, o.distance ?? 2100, o.duration ?? 1500]).then((r) => r[0].r);
+  const before = await count();
+  ok((await storeW(A, m2, m3)).status === 'stored' && await count() === before + 1, 'a foot-walking route is stored under its own key beside the driving route of the same two markers');
+  const rows = (await db.query(`select leg_key, profile from public.trip_routes where from_marker = 'm2' and to_marker = 'm3' order by leg_key`)).rows;
+  ok(rows.length === 2 && rows[0].profile === 'driving-car' && rows[1].profile === 'foot-walking' && rows[1].leg_key === WK(m2, m3), 'both profiles of the leg are kept: storing walking did not remove driving');
+  await store(A, TRIP, m2, m3, { distance: 15600 });
+  ok((await db.query(`select count(*)::int n from public.trip_routes where from_marker = 'm2' and to_marker = 'm3'`)).rows[0].n === 2, 'storing the driving route again does not remove the walking route either');
+  const hitW = (await svc('select public.route_begin($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) as r', [B, TRIP, WK(m2, m3), m2.id, m2.lat, m2.lon, m3.id, m3.lat, m3.lon, 150, 1500, 30]))[0].r;
+  ok(hitW.hit === true && hitW.route.key === WK(m2, m3) && hitW.route.distance_m === 2100, 'route_begin answers a walking key from the cache for a joined member, at no budget cost');
+  ok((await begin(B, TRIP, m2, m3)).route.key === KEY(m2, m3), 'and the driving key still answers with the driving route (never the walking one)');
+  const lst = await one(B, 'public.get_trip_routes($1)', [TRIP]);
+  ok(lst.filter((r) => r.from === 'm2' && r.to === 'm3').map((r) => r.profile).sort().join() === 'driving-car,foot-walking' && lst.every((r) => r.key.startsWith(r.profile + '|')), 'get_trip_routes returns both rows, each with its profile, and the key always starts with it');
+  ok(/check/.test(await storeErr(A, TRIP, m1, m2, { key: WK(m1, m2) }) ?? ''), 'a driving profile stored under a walking key is refused (key and profile must agree)');
+  ok(/check/.test(await storeW(A, m1, m2, { profile: 'cycling-regular' }).then(() => '', (e) => String(e.message)) ?? ''), 'a profile other than the two known ones is refused');
+  ok(/check/.test(await storeW(A, m1, m2, { profile: 'driving-car' }).then(() => '', (e) => String(e.message)) ?? ''), 'a walking key stored with the driving profile is refused');
+  ok(/trip not found/.test(await storeW(D, m2, m3).then(() => '', (e) => String(e.message))), 'a stranger cannot store a walking route');
+  // moving m3 removes both profiles of every leg that ends there (the prune trigger is profile-agnostic)
+  const setDoc = (its) => db.exec(`update public.shared_trips set doc = '${J(docOf(its)).replace(/'/g, "''")}'::jsonb where id = '${TRIP}'`); // the trigger fires on any change of the document
+  await setDoc(items.map((i) => (i.id === 'm3' ? { ...i, lat: 30.81 } : i)));
+  ok((await db.query(`select count(*)::int n from public.trip_routes where to_marker = 'm3'`)).rows[0].n === 0, 'moving an end point removes its stale driving AND walking routes');
+  await setDoc(items);
+  await db.exec('delete from public.trip_routes');
+  await store(A, TRIP, m1, m2);
+}
 // ---------- duplicates, replacement, cap
 await store(A, TRIP, m2, m3);
 await Promise.all([store(A, TRIP, m2, m3, { distance: 16000 }), store(B, TRIP, m2, m3, { distance: 17000 }), store(A, TRIP, m2, m3, { distance: 18000 })]);

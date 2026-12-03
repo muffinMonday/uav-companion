@@ -4,7 +4,8 @@ import { handle } from '../supabase/functions/route-leg/handler.js';
 import { makeDb, A, B, C, D } from './lib-db.mjs';
 import { as } from './lib-db.mjs';
 import { decodePolyline } from '../src/route/polyline.js';
-import { routeKey } from '../src/route/identity.js';
+import { routeKey, PROFILE_WALK } from '../src/route/identity.js';
+import { SNAP } from '../src/route/result.js';
 import fs from 'node:fs';
 const ok = (c, m) => console.log((c ? 'PASS' : 'FAIL') + '  ' + m);
 
@@ -16,7 +17,7 @@ await as(db, A, 'select public.share_trip($1::jsonb) as r', [JSON.stringify({ v:
 await db.exec(`insert into public.trip_members (trip_id, user_id, role, status, joined_at) values ('${TRIP}', '${B}', 'editor', 'joined', now()), ('${TRIP}', '${C}', 'editor', 'invited', null)`);
 async function svc(sql, params) { await db.exec('set role service_role'); try { return (await db.query(sql, params)).rows; } finally { await db.exec('reset role'); } }
 
-const orsOk = (leg, dist = 15500) => ({ status: 200, json: { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[leg.from.lon, leg.from.lat], [(leg.from.lon + leg.to.lon) / 2 + 0.01, (leg.from.lat + leg.to.lat) / 2], [leg.to.lon, leg.to.lat]] }, properties: { summary: { distance: dist, duration: 1300 } } }] } });
+const orsOk = (leg, dist = 15500, dur = 1300) => ({ status: 200, json: { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[leg.from.lon, leg.from.lat], [(leg.from.lon + leg.to.lon) / 2 + 0.01, (leg.from.lat + leg.to.lat) / 2], [leg.to.lon, leg.to.lat]] }, properties: { summary: { distance: dist, duration: dur } } }] } });
 let orsCalls = [], orsOpts = [], orsQueue = [], orsMode = 'ok', logs = [], users = { tokA: A, tokB: B, tokC: C, tokD: D };
 const deps = (over = {}) => ({
   getUser: async (auth) => { const id = users[auth.replace(/^Bearer\s+/i, '')]; return id ? { id } : null; },
@@ -25,7 +26,7 @@ const deps = (over = {}) => ({
   ors: async (leg, opts) => {
     orsCalls.push(JSON.stringify(leg)); orsOpts.push(opts);
     if (orsQueue.length) { const q = orsQueue.shift(); if (typeof q === 'function') return q(leg); return q; }
-    if (orsMode === 'ok') return orsOk(leg);
+    if (orsMode === 'ok') return opts?.profile === PROFILE_WALK ? orsOk(leg, 15500, 11000) : orsOk(leg);
     if (orsMode === 'throw') throw Object.assign(new Error('boom'), { name: 'TypeError' });
     if (orsMode === 'timeout') throw Object.assign(new Error('t'), { name: 'TimeoutError' });
     if (orsMode === 'malformed') return { status: 200, json: { nope: 1 } };
@@ -120,12 +121,12 @@ reset(); await clean();
 r = await call('tokA', body('a', 'b'));
 ok(r.status === 200 && orsCalls.length === 1 && orsOpts[0] === undefined && (await userBucket()) === 1, 'a normal leg: one provider request, no search radius, one unit of budget (the default search is untouched)');
 
-for (const [what, orig, dest] of [['destination 80 m off the road (minor)', 0, 80], ['destination 350 m off the road (off-road gap)', 0, 350], ['destination exactly at the 500 m limit', 0, 499], ['origin 120 m off the road', 120, 0], ['both stops off the road', 60, 420]]) {
+for (const [what, orig, dest] of [['destination 80 m off the road (minor)', 0, 80], ['destination 350 m off the road (off-road gap)', 0, 350], ['destination just inside the 2 km limit', 0, 1999], ['destination 900 m off the road (beyond the old 500 m limit)', 0, 900], ['origin 120 m off the road', 120, 0], ['both stops off the road', 60, 420], ['both stops far off the road, each within 2 km', 1500, 1800]]) {
   reset(); await clean();
   orsQueue.push(NOPOINT, snapped(orig, dest));
   r = await call('tokA', body('a', 'b'));
   const sentOpts = orsOpts[1];
-  ok(r.status === 200 && r.json.source === 'provider' && orsCalls.length === 2 && orsOpts[0] === undefined && sentOpts?.radiuses?.length === 2 && sentOpts.radiuses.every((x) => x === 500), `${what}: ordinary request, then exactly one recovery request with radiuses [500, 500]`);
+  ok(r.status === 200 && r.json.source === 'provider' && orsCalls.length === 2 && orsOpts[0] === undefined && sentOpts?.radiuses?.length === 2 && sentOpts.radiuses.every((x) => x === SNAP.radiusM) && SNAP.radiusM === 2000, `${what}: ordinary request, then exactly one recovery request with radiuses [2000, 2000]`);
   ok(r.json.route.distance_m === 15500 && r.json.route.duration_s === 1300 && r.json.route.key === routeKey({ from: P('a'), to: P('b') }), `${what}: the driving distance and time are the provider's, with no displacement added; the key is the requested leg's`);
   const pts = decodePolyline(r.json.route.geometry);
   ok(Math.abs(pts[0][0] - (P('a').lat + orig * DEG)) < 2e-5 && Math.abs(pts[pts.length - 1][0] - (P('b').lat - dest * DEG)) < 2e-5, `${what}: the stored geometry ends where the road does, not at the stop`);
@@ -135,10 +136,10 @@ for (const [what, orig, dest] of [['destination 80 m off the road (minor)', 0, 8
 }
 
 // no retry after any other answer
-for (const [what, first, status, code] of [['"route could not be found" (2009, roads not connected)', NOROUTE, 422, 'no_route'], ['authentication failure', { status: 401, json: { error: { code: 2099 } } }, 502, 'provider_config'], ['403', { status: 403, json: null }, 502, 'provider_config'], ['HTTP 429', { status: 429, json: null }, 429, 'provider_limit'], ['HTTP 500', { status: 500, json: null }, 502, 'provider_unavailable'], ['HTTP 503', { status: 503, json: null }, 502, 'provider_unavailable'], ['a 400 parameter error (2003)', { status: 400, json: { error: { code: 2003 } } }, 422, 'no_route'], ['a 404 with no error body', { status: 404, json: null }, 422, 'no_route'], ['a 404 with a different code (2004)', { status: 404, json: { error: { code: 2004 } } }, 422, 'no_route']]) {
+for (const [what, first, status, code] of [['authentication failure', { status: 401, json: { error: { code: 2099 } } }, 502, 'provider_config'], ['403', { status: 403, json: null }, 502, 'provider_config'], ['HTTP 429', { status: 429, json: null }, 429, 'provider_limit'], ['HTTP 500', { status: 500, json: null }, 502, 'provider_unavailable'], ['HTTP 503', { status: 503, json: null }, 502, 'provider_unavailable'], ['a 400 parameter error (2003)', { status: 400, json: { error: { code: 2003 } } }, 422, 'no_route'], ['a 404 with no error body', { status: 404, json: null }, 422, 'no_route'], ['a 404 with a different code (2004)', { status: 404, json: { error: { code: 2004 } } }, 422, 'no_route']]) {
   reset(); await clean(); orsQueue.push(first);
   r = await call('tokA', body('a', 'b'));
-  ok(r.status === status && r.json.code === code && orsCalls.length === 1 && (await userBucket()) === 1 && (await tripRoutes()) === 0, `${what}: ${status} ${code}, no recovery request (one request, one unit of budget)`);
+  ok(r.status === status && r.json.code === code && orsCalls.length === 1 && (await userBucket()) === 1 && (await tripRoutes()) === 0, `${what}: ${status} ${code}, no recovery request and no walking request (one request, one unit of budget)`);
 }
 for (const mode of ['throw', 'timeout']) {
   reset(); await clean(); orsMode = mode;
@@ -147,13 +148,13 @@ for (const mode of ['throw', 'timeout']) {
 }
 
 // the recovery request itself
-reset(); await clean(); orsQueue.push(NOPOINT, NOPOINT);
+reset(); await clean(); orsQueue.push(NOPOINT, NOPOINT, NOPOINT);
 r = await call('tokA', body('a', 'b'));
-ok(r.status === 422 && r.json.code === 'no_route' && orsCalls.length === 2 && (await tripRoutes()) === 0 && !JSON.stringify(r.json).includes('secret provider text'), 'no road within the search radius either: 422 no route after exactly two requests (never a third), nothing stored, no provider text');
-reset(); await clean(); orsQueue.push(NOPOINT, NOROUTE);
+ok(r.status === 422 && r.json.code === 'no_route' && orsCalls.length === 3 && orsOpts[2]?.profile === PROFILE_WALK && (await tripRoutes()) === 0 && !JSON.stringify(r.json).includes('secret provider text'), 'no road within the search radius either: driving twice, then walking once (never a fourth request), nothing stored, no provider text');
+reset(); await clean(); orsQueue.push(NOPOINT, NOROUTE, NOROUTE);
 r = await call('tokA', body('a', 'b'));
-ok(r.status === 422 && r.json.code === 'no_route' && orsCalls.length === 2, 'a road was found near the stop but it does not connect to the other end (inaccessible or disconnected): no route, still exactly two requests');
-for (const [what, second, status, code] of [['HTTP 429', { status: 429, json: null }, 429, 'provider_limit'], ['authentication failure', { status: 401, json: null }, 502, 'provider_config'], ['HTTP 503', { status: 503, json: null }, 502, 'provider_unavailable'], ['a malformed body', { status: 200, json: { nope: 1 } }, 502, 'provider_bad_answer'], ['a null body', { status: 200, json: null }, 502, 'provider_bad_answer'], ['a route that ends at the wrong place', (l) => orsOk({ from: { lon: 120, lat: 35 }, to: { lon: 121, lat: 36 } }), 502, 'provider_bad_answer'], ['a route that ends 2.5 km from the stop', snapped(0, 2500), 502, 'provider_bad_answer'], ['an implausible distance', snapped(0, 100, 50), 502, 'provider_bad_answer']]) {
+ok(r.status === 422 && r.json.code === 'no_route' && orsCalls.length === 3, 'a road was found near the stop but it does not connect to the other end (disconnected): driving twice, one walking request, no route');
+for (const [what, second, status, code] of [['HTTP 429', { status: 429, json: null }, 429, 'provider_limit'], ['authentication failure', { status: 401, json: null }, 502, 'provider_config'], ['HTTP 503', { status: 503, json: null }, 502, 'provider_unavailable'], ['a malformed body', { status: 200, json: { nope: 1 } }, 502, 'provider_bad_answer'], ['a null body', { status: 200, json: null }, 502, 'provider_bad_answer'], ['a route that ends at the wrong place', (l) => orsOk({ from: { lon: 120, lat: 35 }, to: { lon: 121, lat: 36 } }), 502, 'provider_bad_answer'], ['a route that ends 5.5 km from the stop (a wrong answer, not a snap)', snapped(0, 5500), 502, 'provider_bad_answer'], ['an implausible distance', snapped(0, 100, 50), 502, 'provider_bad_answer']]) {
   reset(); await clean(); orsQueue.push(NOPOINT, second);
   r = await call('tokA', body('a', 'b'));
   ok(r.status === status && r.json.code === code && orsCalls.length === 2 && (await tripRoutes()) === 0, `recovery answered with ${what}: ${status} ${code}, nothing stored, no further request`);
@@ -162,15 +163,15 @@ reset(); await clean(); orsQueue.push(NOPOINT, () => { throw Object.assign(new E
 r = await call('tokA', body('a', 'b'));
 ok(r.status === 502 && r.json.code === 'provider_unavailable' && orsCalls.length === 2, 'the recovery request times out: 502, no further request');
 
-// the snapping policy: a stop farther than 500 m from the road is refused, and the refusal is remembered by the app like any no-route
-for (const [what, o, d] of [['destination 501 m away', 0, 501], ['destination 1,200 m away', 0, 1200], ['origin 700 m away', 700, 0], ['one end fine, the other 900 m away', 40, 900]]) {
-  reset(); await clean(); orsQueue.push(NOPOINT, snapped(o, d));
+// the snapping policy: a stop farther than 2 km from the road is not accepted for that profile (driving: then the walking try; both refused: a straight line, remembered by the app)
+for (const [what, o, d] of [['destination 2,020 m away', 0, 2020], ['destination 3,200 m away', 0, 3200], ['origin 2,500 m away', 2500, 0], ['one end fine, the other 4,000 m away', 40, 4000]]) {
+  reset(); await clean(); orsQueue.push(NOPOINT, snapped(o, d), NOPOINT);
   r = await call('tokA', body('a', 'b'));
-  ok(r.status === 422 && r.json.code === 'no_route' && orsCalls.length === 2 && (await tripRoutes()) === 0, `${what}: beyond the 500 m limit, so 422 no route (straight line), nothing stored, no third request`);
+  ok(r.status === 422 && r.json.code === 'no_route' && orsCalls.length === 3 && orsOpts[2]?.profile === PROFILE_WALK && (await tripRoutes()) === 0, `${what}: beyond the 2 km limit, so driving is refused, walking is tried once and refused too: 422 no route (straight line), nothing stored, no fourth request`);
 }
-reset(); await clean(); orsQueue.push(snapped(0, 650));
+reset(); await clean(); orsQueue.push(snapped(0, 2500), NOPOINT);
 r = await call('tokA', body('a', 'b'));
-ok(r.status === 422 && r.json.code === 'no_route' && orsCalls.length === 1 && (await tripRoutes()) === 0, 'an ordinary answer that already ends 650 m from the stop is refused by the same policy: no recovery, no storage');
+ok(r.status === 422 && r.json.code === 'no_route' && orsCalls.length === 2 && orsOpts[1]?.profile === PROFILE_WALK && (await tripRoutes()) === 0, 'an ordinary answer that already ends 2.5 km from the stop is refused by the same policy: no driving recovery, then the walking try, no storage');
 reset(); await clean(); orsQueue.push(snapped(25, 20));
 r = await call('tokA', body('a', 'b'));
 ok(r.status === 200 && orsCalls.length === 1, 'ends within 30 m of the stops are the ordinary pin-beside-the-road case: accepted with no recovery');
@@ -204,18 +205,153 @@ r = await call('tokD', { from: { id: 'p1', lat: 30.6, lon: 114.3 }, to: { id: 'p
 ok(r.status === 200 && orsCalls.length === 2 && (await tripRoutes()) === 0, 'a private leg is recovered too; nothing is stored on the server (the device caches it)');
 
 // logs stay classifications
-reset(); await clean(); orsQueue.push(NOPOINT, NOPOINT); logs = [];
+reset(); await clean(); orsQueue.push(NOPOINT, NOPOINT, NOPOINT); logs = [];
 await call('tokA', body('a', 'b'));
-ok(logs.every((l) => ['snap_recovery'].includes(l.event)) && logs.length === 2 && !/114|30\.|Secret|secret|tok|api/i.test(JSON.stringify(logs)), 'the recovery is logged as classifications only: no coordinates, names, ids or provider text');
+ok(logs.every((l) => ['snap_recovery', 'walking_try'].includes(l.event)) && logs.length === 4 && !/114|30\.|Secret|secret|tok|api/i.test(JSON.stringify(logs)), 'the recovery is logged as classifications only: no coordinates, names, ids or provider text');
+
+// ---------- foot-walking: the second profile, only after driving definitively failed
+const walkRoute = (orig = 0, dest = 0, dist = 16000, dur = 11500) => (leg) => { const a = snapped(orig, dest, dist)(leg); a.json.features[0].properties.summary.duration = dur; return a; };
+const WALKKEY = routeKey({ from: P('a'), to: P('b') }, PROFILE_WALK), DRIVEKEY = routeKey({ from: P('a'), to: P('b') });
+const rowsOf = async () => (await db.query('select leg_key, profile from public.trip_routes order by leg_key')).rows;
+
+// driving fails definitively in each of its three ways, then walking succeeds: always one walking request, counted like any other
+for (const [what, queue, driveCalls] of [
+  ['no road near a stop even in the wider search (2010, 2010)', [NOPOINT, NOPOINT], 2],
+  ['the roads are not connected (2009 on the ordinary request: no recovery)', [NOROUTE], 1],
+  ['a road was found but does not connect (2010, then 2009)', [NOPOINT, NOROUTE], 2],
+  ['a driving road that ends 3 km from a stop (beyond the snapping limit)', [snapped(0, 3000)], 1],
+]) {
+  reset(); await clean(); orsQueue.push(...queue, walkRoute());
+  r = await call('tokA', body('a', 'b'));
+  const w = orsOpts[driveCalls];
+  ok(r.status === 200 && r.json.source === 'provider' && orsCalls.length === driveCalls + 1 && w?.profile === PROFILE_WALK && w.radiuses?.length === 2 && w.radiuses.every((x) => x === 2000), `${what}: ${driveCalls} driving request(s), then exactly one foot-walking request with radiuses [2000, 2000]`);
+  ok(r.json.route.key === WALKKEY && r.json.route.profile === PROFILE_WALK && r.json.route.distance_m === 16000 && r.json.route.duration_s === 11500, `${what}: the route is identified as walking (key and profile) and carries the provider's walking distance and time`);
+  ok((await userBucket()) === driveCalls + 1, `${what}: every provider request was counted against the budget (${driveCalls + 1})`);
+  const rows = await rowsOf();
+  ok(rows.length === 1 && rows[0].leg_key === WALKKEY && rows[0].profile === PROFILE_WALK, `${what}: the shared cache holds the walking row under the walking key only`);
+  const again = await call('tokB', { ...body('a', 'b'), profile: PROFILE_WALK });
+  ok(again.json.source === 'cache' && again.json.route.key === WALKKEY && again.json.route.profile === PROFILE_WALK && orsCalls.length === driveCalls + 1, `${what}: another member asking for walking is served from the cache, no provider request`);
+}
+
+// a valid driving route is still the preferred result, and the cached driving and walking rows of one leg never answer for each other
+reset(); await clean(); orsQueue.push(NOROUTE, walkRoute());
+await call('tokA', body('a', 'b')); // walking row stored
+reset(); orsQueue.push(orsOk); // later the provider can drive it: the driving route is stored beside the walking one
+r = await call('tokA', body('a', 'b'));
+ok(r.status === 200 && r.json.route.key === DRIVEKEY && r.json.route.profile === 'driving-car' && (await rowsOf()).length === 2, 'a driving route found later is stored beside the walking route; both rows are kept');
+reset();
+r = await call('tokB', body('a', 'b'));
+ok(r.json.source === 'cache' && r.json.route.key === DRIVEKEY && orsCalls.length === 0, 'a request for the leg answers with the DRIVING route from the cache, never the walking one');
+r = await call('tokB', { ...body('a', 'b'), profile: PROFILE_WALK });
+ok(r.json.source === 'cache' && r.json.route.key === WALKKEY && orsCalls.length === 0, 'and a request for walking answers with the walking route');
+
+// walking is NOT tried after anything that is not a definitive driving failure
+const drivingStops = [
+  ['HTTP 429 on the ordinary request', [{ status: 429, json: null }]],
+  ['HTTP 429 on the recovery request', [NOPOINT, { status: 429, json: null }]],
+  ['authentication failure', [{ status: 401, json: null }]],
+  ['authentication failure on the recovery request', [NOPOINT, { status: 403, json: null }]],
+  ['HTTP 500', [{ status: 500, json: null }]],
+  ['HTTP 503 on the recovery request', [NOPOINT, { status: 503, json: null }]],
+  ['a timeout', [() => { throw Object.assign(new Error('t'), { name: 'TimeoutError' }); }]],
+  ['a network error on the recovery request', [NOPOINT, () => { throw Object.assign(new Error('boom'), { name: 'TypeError' }); }]],
+  ['a 400 invalid parameter (2003)', [{ status: 400, json: { error: { code: 2003 } } }]],
+  ['a 400 request over the server limits (2004)', [{ status: 400, json: { error: { code: 2004 } } }]],
+  ['a 404 with no ORS error code', [{ status: 404, json: null }]],
+  ['a malformed answer', [{ status: 200, json: { nope: 1 } }]],
+  ['an answer in the wrong place (a wrong answer, not a snap)', [(l) => orsOk({ from: { lon: 120, lat: 35 }, to: { lon: 121, lat: 36 } })]],
+  ['a route that ends 5.5 km from a stop (implausible, not a policy refusal)', [snapped(0, 5500)]],
+];
+for (const [what, queue] of drivingStops) {
+  reset(); await clean(); orsQueue.push(...queue, walkRoute());
+  r = await call('tokA', body('a', 'b'));
+  ok(r.status !== 200 && orsCalls.length === queue.length && !orsOpts.some((o) => o?.profile === PROFILE_WALK) && !('driving' in r.json) && (await tripRoutes()) === 0, `walking is not tried after ${what}: ${r.status} ${r.json.code}, ${queue.length} request(s) only`);
+}
+// a full budget at the walking step: nothing is spent past it; the answer says driving is settled
+reset(); await clean();
+orsQueue.push(NOPOINT, NOPOINT, walkRoute());
+r = await call('tokA', body('a', 'b'), deps({ env: { userDay: 2, allDay: 100, allMinute: 100 } }));
+ok(r.status === 429 && r.json.code === 'budget' && r.json.driving === 'no_route' && orsCalls.length === 2 && (await userBucket()) === 2, 'budget used up by the two driving requests: the walking request is refused before it is made (429 budget, driving: no_route, no third provider request)');
+reset(); await clean();
+r = await call('tokA', body('a', 'b'), deps({ env: { userDay: 100, allDay: 100, allMinute: 100 } }));
+// the retry of that leg asks for walking alone: ONE request, not three
+reset(); await clean(); orsQueue.push(walkRoute());
+r = await call('tokA', { ...body('a', 'b'), profile: PROFILE_WALK });
+ok(r.status === 200 && r.json.route.key === WALKKEY && orsCalls.length === 1 && orsOpts[0].profile === PROFILE_WALK && (await userBucket()) === 1, 'a request for walking alone makes exactly one provider request (the driving requests are not repeated) and uses one unit of budget');
+// a transient failure of the walking request itself: reported with the driving hint, never retried inside the call
+for (const [what, walkAnswer, status, code] of [['HTTP 429', { status: 429, json: null }, 429, 'provider_limit'], ['HTTP 503', { status: 503, json: null }, 502, 'provider_unavailable'], ['authentication failure', { status: 401, json: null }, 502, 'provider_config'], ['a malformed body', { status: 200, json: { nope: 1 } }, 502, 'provider_bad_answer'], ['a timeout', () => { throw Object.assign(new Error('t'), { name: 'TimeoutError' }); }, 502, 'provider_unavailable']]) {
+  reset(); await clean(); orsQueue.push(NOPOINT, NOPOINT, walkAnswer);
+  r = await call('tokA', body('a', 'b'));
+  ok(r.status === status && r.json.code === code && r.json.driving === 'no_route' && orsCalls.length === 3 && (await tripRoutes()) === 0, `walking answered with ${what}: ${status} ${code}, the answer carries driving: no_route, nothing stored, no further request`);
+}
+
+// both profiles fail definitively: no route (the app draws its straight line and remembers it)
+for (const [what, walkAnswer] of [['2010 (no path near a stop)', NOPOINT], ['2009 (paths not connected)', NOROUTE], ['a path 3 km from a stop', walkRoute(0, 3000)]]) {
+  reset(); await clean(); orsQueue.push(NOPOINT, NOPOINT, walkAnswer);
+  r = await call('tokA', body('a', 'b'));
+  ok(r.status === 422 && r.json.code === 'no_route' && orsCalls.length === 3 && (await tripRoutes()) === 0, `driving and walking both refused (walking: ${what}): 422 no_route after exactly three requests`);
+}
+
+// walking answers are validated like driving ones, and by walking rules as well
+for (const [what, answer, status, code] of [
+  ['a route that ends 1,900 m from the destination (inside the limit)', walkRoute(0, 1900), 200, null],
+  ['both stops joined to paths 1.5 and 1.8 km away', walkRoute(1500, 1800), 200, null],
+  ['a route with a pace of a car (15 km in 20 min)', walkRoute(0, 0, 15500, 1300), 502, 'provider_bad_answer'],
+  ['a "walk" of 60 km', walkRoute(0, 0, 60000, 43000), 502, 'provider_bad_answer'],
+  ['a distance with no time', walkRoute(0, 0, 16000, 0), 502, 'provider_bad_answer'],
+  ['a walking route that ends 5.5 km from a stop (a wrong answer)', walkRoute(0, 5500), 502, 'provider_bad_answer'],
+  ['a malformed body', { status: 200, json: { type: 'FeatureCollection', features: [] } }, 502, 'provider_bad_answer'],
+]) {
+  reset(); await clean(); orsQueue.push(NOROUTE, answer);
+  r = await call('tokA', body('a', 'b'));
+  ok(r.status === status && (code === null || r.json.code === code) && ((status === 200 && (await tripRoutes()) === 1) || (status !== 200 && (await tripRoutes()) === 0)), `walking ${what}: ${status}${code ? ' ' + code : ''}`);
+}
+
+// walking is only attempted for a leg a person could walk: no request, no budget for a hopeless one
+reset(); await clean(); orsQueue.push(NOROUTE, walkRoute());
+r = await call('tokA', body('a', 'c')); // about 29 km apart
+ok(r.status === 422 && r.json.code === 'no_route' && orsCalls.length === 1 && (await userBucket()) === 1, 'a leg too long to walk (about 29 km): driving fails, no walking request is made or counted');
+r = await call('tokA', { ...body('a', 'c'), profile: PROFILE_WALK });
+ok(r.status === 422 && r.json.code === 'not_eligible' && r.json.reason === 'walk-too-far' && orsCalls.length === 1, 'asking for walking on it is refused before any request');
+r = await call('tokA', { ...body('a', 'b'), profile: 'driving-car' });
+ok(r.status === 400 && r.json.code === 'bad_request', 'the profile field may only name walking: a driving request is refused');
+for (const bad of ['cycling-regular', 'foot-hiking', '', 5, {}, true]) {
+  reset();
+  r = await call('tokA', { ...body('a', 'b'), profile: bad });
+  ok(r.status === 400 && orsCalls.length === 0, `an arbitrary profile (${JSON.stringify(bad)}) is refused: 400, nothing is called, no provider URL is built from caller input`);
+}
+r = await call('tokA', { trip: TRIP, from: P('a'), to: P('a'), profile: PROFILE_WALK });
+ok(r.status === 422 && r.json.reason === 'too-short' && orsCalls.length === 0, 'the same eligibility gates (here: too short) apply to a walking-only request');
+r = await call('tokA', { trip: TRIP, from: P('a'), to: P('far'), profile: PROFILE_WALK });
+ok(r.status === 422 && r.json.reason === 'country' && orsCalls.length === 0, 'and the same-country gate');
+r = await call('tokC', { ...body('a', 'b'), profile: PROFILE_WALK });
+ok(r.status === 404 && orsCalls.length === 0, 'walking-only requests are authorized exactly like any other: an invited person gets 404 and no provider call');
+
+// a private trip: the same flow, nothing stored on the server
+reset(); await clean(); orsQueue.push(NOPOINT, NOPOINT, walkRoute());
+r = await call('tokD', { from: { id: 'p1', lat: 30.6, lon: 114.3 }, to: { id: 'p2', lat: 30.7, lon: 114.4 } });
+ok(r.status === 200 && r.json.route.profile === PROFILE_WALK && orsCalls.length === 3 && (await tripRoutes()) === 0, 'a private leg gets its walking route too; nothing is stored on the server (the device caches it)');
+
+// the walking route is stored and identified under its own key even when the same leg is routed in the other direction
+reset(); await clean(); orsQueue.push(NOROUTE, walkRoute(), NOROUTE, walkRoute());
+await call('tokA', body('a', 'b')); await call('tokA', body('b', 'a'));
+const dirs = await rowsOf();
+ok(dirs.length === 2 && dirs.every((x) => x.profile === PROFILE_WALK && x.leg_key.startsWith('foot-walking|v1|')), 'the two directions of a leg are two walking rows, each keyed by its profile');
+
+// logs stay classifications, including the walking ones
+reset(); await clean(); orsQueue.push(NOPOINT, NOPOINT, walkRoute()); logs = [];
+await call('tokA', body('a', 'b'));
+ok(logs.length === 3 && logs.every((l) => ['snap_recovery', 'walking_try'].includes(l.event)) && !/114|30\.|Secret|secret|tok|api|foot/i.test(JSON.stringify(logs).replace(/walking_try|snap_recovery/g, '')), 'the walking try is logged as a classification only');
 
 // ---------- provider failures: controlled codes, no provider text, nothing stored
 const table = [[400, 422, 'no_route'], [404, 422, 'no_route'], [401, 502, 'provider_config'], [403, 502, 'provider_config'], [429, 429, 'provider_limit'], [500, 502, 'provider_unavailable'], [503, 502, 'provider_unavailable'], ['throw', 502, 'provider_unavailable'], ['timeout', 502, 'provider_unavailable'], ['malformed', 502, 'provider_bad_answer'], ['wrong-place', 502, 'provider_bad_answer'], ['text', 502, 'provider_bad_answer']];
 for (const [mode, status, code] of table) {
+  const calls = mode === 404 ? 2 : 1; // a 404 here is "route could not be found" (2009): definitive for driving, so walking is tried once (and the mock refuses it too)
   reset(); orsMode = mode;
   const before = (await db.query('select count(*)::int n from public.trip_routes')).rows[0].n;
   const x = await call('tokA', body('b', 'c'));
   const after = (await db.query('select count(*)::int n from public.trip_routes')).rows[0].n;
-  ok(x.status === status && x.json.code === code && before === after && orsCalls.length === 1 && !JSON.stringify(x.json).includes('secret provider text'), `provider ${mode}: ${status} ${code}, nothing stored, no provider text in the answer`);
+  ok(x.status === status && x.json.code === code && before === after && orsCalls.length === calls && !JSON.stringify(x.json).includes('secret provider text'), `provider ${mode}: ${status} ${code}, nothing stored, no provider text in the answer`);
 }
 await db.exec(`delete from public.trip_routes`);
 
@@ -242,8 +378,9 @@ ok(r.json.source === 'provider' && orsCalls.length === 2, 'it is not cached serv
 
 // ---------- static checks: where the key and the endpoint live
 const index = fs.readFileSync('supabase/functions/route-leg/index.ts', 'utf8');
-ok(/api\.heigit\.org\/openrouteservice\/v2\/directions\/driving-car\/geojson/.test(index) && !/api\.openrouteservice\.org/.test(index), 'the function calls the current HeiGIT endpoint, not the deprecated host');
+ok(/api\.heigit\.org\/openrouteservice\/v2\/directions\/\$\{profile === 'foot-walking' \? 'foot-walking' : 'driving-car'\}\/geojson/.test(index) && !/api\.openrouteservice\.org/.test(index), 'the function calls the current HeiGIT endpoint, not the deprecated host');
 ok(/Deno\.env\.get\('HEIGIT_API_KEY'\)/.test(index) && !/[A-Za-z0-9]{32,}/.test(index.replace(/https?:\/\/\S+/g, '').replace(/[A-Z_]{20,}/g, '')), 'the key is read from the server secret and no key is written in the source');
+ok(/profile === 'foot-walking' \? 'foot-walking' : 'driving-car'/.test(index) && !/cycling|hiking|wheelchair|driving-hgv/.test(index), 'the adapter can only reach the two profiles (driving-car, foot-walking); the handler passes a profile name, never a caller-supplied one');
 ok(/radiuses/.test(index) && /Array\.isArray\(opts\?\.radiuses\)/.test(index) && !/radiuses:\s*\[/.test(index), 'the adapter sends radiuses only when the handler asks for them, and holds no radius of its own (the policy lives in route-rules.js)');
 const client = ['src/route/router.js'].filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f, 'utf8')).join('');
 ok(!/HEIGIT|heigit\.org|openrouteservice/i.test(client), 'no browser module names the provider key or endpoint');

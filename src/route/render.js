@@ -4,9 +4,12 @@
 // labels (markers) stay upright through the existing marker patch in maprotate.js.
 // A road that stops short of a stop (result.snapped: the stop is off the road network) keeps its band, chevrons and driving label; the displacement between the road end
 // point and the stop is a separate dotted connector with its own label ("Off-road gap: 340 m direct"), drawn over the stop's own pin position. It is a straight line, not a route.
+// Three kinds of leg, told apart by more than colour: a driving road (solid band, distance and time), a walking route (short-dashed band following the walking geometry, the
+// label starts "Walking:" and carries a pedestrian pictogram) and a straight-line fallback (long-dashed band, "≈ ... straight line"). A walking route that stops short of a stop gets the same dotted
+// connector as a driving one. Which a leg is comes from result.profile / result.state, never from its distances.
 import { BAND, bandStyle, chevronMarks, chevronShape, armFor, cumulative, visibleSpan, layoutLabels, labelText, gapLabelText, simplifyIdx } from './geometry.js';
 import { assignLanes } from './overlap.js';
-import { gapLevel } from './result.js';
+import { gapLevel, isWalk } from './result.js';
 
 const hex = (c) => { const m = /^#?([0-9a-f]{6})$/i.exec(String(c)); if (!m) return null; const n = parseInt(m[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 /** Chevron ink that stays readable on the trip colour: white on dark and mid colours, near-black on light ones. */
@@ -81,9 +84,9 @@ export function createRouteRenderer({ L, map, el, fmt, pins = () => [] }) {
     assignLanes(items, { lane: (it) => it.width * 0.5 + 1.5 });
     // 3. bands and chevrons; the emphasised (selected) legs are drawn last, so they lie on top where legs share a road
     for (const it of [...items].reverse()) {
-      const road = it.result.state === 'road', ink = inkFor(it.color);
-      const cls = ['route-band', it.bold ? 'bold' : '', road ? 'road' : 'route-fallback fallback', it.overnight ? 'overnight' : ''].filter(Boolean).join(' ');
-      const ll = it.drawPts ? it.drawPts.map(toLL) : it.ll, st = bandStyle({ road, overnight: it.overnight }), dashed = !!st.dash;
+      const road = it.result.state === 'road', walking = isWalk(it.result), ink = inkFor(it.color);
+      const cls = ['route-band', it.bold ? 'bold' : '', road ? (walking ? 'walk' : 'road') : 'route-fallback fallback', it.overnight ? 'overnight' : ''].filter(Boolean).join(' ');
+      const ll = it.drawPts ? it.drawPts.map(toLL) : it.ll, st = bandStyle({ road, overnight: it.overnight, walking }), dashed = !!st.dash;
       L.polyline(ll, { color: it.color, weight: it.width + 4, opacity: 1, className: 'route-case' + (it.bold ? ' bold' : ''), interactive: false, lineCap: 'butt', lineJoin: 'round', dashArray: st.dash, noClip: dashed }).addTo(it.layer);
       L.polyline(ll, { color: it.color, weight: it.width, opacity: it.bold ? 0.92 : 0.62, className: cls, interactive: false, lineCap: st.cap, lineJoin: 'round', dashArray: st.dash, noClip: dashed }).addTo(it.layer);
       // all the chevrons of a leg are one path of separate three-point strokes: a long day has hundreds, and one SVG element each was most of the layers drawn
@@ -109,7 +112,7 @@ export function createRouteRenderer({ L, map, el, fmt, pins = () => [] }) {
       return { key: it.key, pts, cum: c.cum, texts: { full: texts.full, compact: texts.compact }, span: visibleSpan(pts, c.cum, onScreen), dupKey: `${it.result.key}|${texts.full}` };
     });
     const gapItems = items.flatMap((it) => it.gaps.map((g) => {
-      const c = cumulative(g.pts), texts = gapLabelText(g.m, fmt, g.side);
+      const c = cumulative(g.pts), texts = gapLabelText(g.m, fmt, g.side, it.result.profile);
       return { key: `${it.key}#${g.side}`, pts: g.pts, cum: c.cum, texts: { full: texts.full, compact: texts.compact }, span: visibleSpan(g.pts, c.cum, onScreen), dupKey: `${it.result.key}#${g.side}|${texts.full}` };
     }));
     const placed = layoutLabels([...legItems, ...gapItems], { screen, obstacles: pinBoxes });
@@ -117,17 +120,18 @@ export function createRouteRenderer({ L, map, el, fmt, pins = () => [] }) {
       const spot = placed.get(it.key);
       if (spot && !spot.omitted) {
         const t = labelText(it.result, fmt);
-        const lab = el('span', `dist-label-text seg-label route-label ${it.result.state === 'road' ? 'road' : 'fallback'}${it.result.snapped ? ' snapped' : ''}${it.bold ? ' bold' : ''}${it.overnight ? ' overnight' : ''}`, spot.text);
+        const lab = el('span', `dist-label-text seg-label route-label ${it.result.state === 'road' ? 'road' : 'fallback'}${isWalk(it.result) ? ' walk' : ''}${it.result.snapped ? ' snapped' : ''}${it.bold ? ' bold' : ''}${it.overnight ? ' overnight' : ''}`, spot.text);
         lab.style.borderColor = it.color;
         lab.setAttribute('role', 'img'); lab.setAttribute('aria-label', t.aria + (it.overnight ? ', overnight leg' : ''));
         lab.dataset.state = it.result.state; lab.dataset.mode = spot.mode;
+        if (it.result.state === 'road') lab.dataset.profile = it.result.profile;
         if (it.pending) lab.dataset.pending = '1';
         L.marker(toLL({ x: spot.x, y: spot.y }), { icon: L.divIcon({ className: 'dist-label route-label-box', html: lab, iconSize: null }), interactive: false, keyboard: false }).addTo(it.layer);
       }
       for (const g of it.gaps) {
         const gs = placed.get(`${it.key}#${g.side}`);
         if (!gs || gs.omitted) continue;
-        const gt = gapLabelText(g.m, fmt, g.side);
+        const gt = gapLabelText(g.m, fmt, g.side, it.result.profile);
         const glab = el('span', `dist-label-text seg-label route-label gap${g.level === 'minor' ? ' minor' : ''}${it.bold ? ' bold' : ''}`, gs.text);
         glab.style.borderColor = it.color;
         glab.title = gt.title; // desktop hover; the same words are the accessible text, and the route summary repeats them

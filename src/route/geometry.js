@@ -83,7 +83,8 @@ export function chevronMarks(pts, { spacing = CHEVRON_SPACING, first: start = nu
  * How a band is stroked and where its chevrons go. A solid road band takes chevrons every 80 px. A dashed band (a straight-line fallback, or the leg between two
  * days) puts one chevron on every few dashes, centred on a dash, so a chevron never floats in a gap: the spacing is a whole number of dash periods.
  */
-export function bandStyle({ road, overnight }) {
+export function bandStyle({ road, overnight, walking = false }) {
+  if (walking) return { dash: '6 7', spacing: 78, first: 29, cap: 'butt' };       // 13 px period: every 6th dash, centred (3 + 2 x 13); shorter dashes than a straight-line fallback ('12 7')
   if (overnight) return { dash: '16 9', spacing: 75, first: 33, cap: 'butt' };   // 25 px period: every 3rd dash, centred (8 + 25)
   if (!road) return { dash: '12 7', spacing: 76, first: 25, cap: 'butt' };      // 19 px period: every 4th dash, centred (6 + 19)
   return { dash: undefined, spacing: CHEVRON_SPACING, first: null, cap: 'round' };
@@ -117,27 +118,34 @@ export function fmtDuration(s) {
 }
 
 /**
- * The words on a leg: { full, compact, aria }. A road shows driving distance and time; a straight-line fallback is marked with ≈ and the words "straight line"
- * (in the full label and always in the accessible text), so a displacement is never read as a driving distance. A road that stops short of a stop (`snapped`) says
- * "Driving:" in its full label: the off-road displacement has a label of its own (gapLabelText) and is never part of these figures.
+ * The words on a leg: { full, compact, aria }. A driving road shows distance and time; a walking route says "Walking" (full, compact and accessible text) so it is never read as a
+ * drive; a straight-line fallback is marked with ≈ and the words "straight line" (in the full label and always in the accessible text), so a displacement is never read
+ * as a driving or walking distance. A route that stops short of a stop (`snapped`) says "Driving:" / "Walking:" in its full label: the off-road displacement has a label of its
+ * own (gapLabelText) and is never part of these figures. A walking route is never described as safe, public or permitted.
  */
 export function labelText(result, fmtDist) {
   const d = fmtDist(result.distanceM);
   if (result.state === 'road') {
-    const t = fmtDuration(result.durationS);
+    const t = fmtDuration(result.durationS), walk = result.profile === 'foot-walking';
+    if (walk) {
+      const note = 'Walking route from openrouteservice data. It is not proof of public access or safety';
+      if (result.snapped) return { full: `Walking: ${d}${t ? ` · ${t}` : ''}`, compact: `Walk ${d}`, aria: `Walking route, ${d}${t ? `, about ${t}` : ''}, to the nearest reachable walking point. Off-road gaps are shown separately and are not walking distance. ${note}` };
+      return { full: `Walking: ${d}${t ? ` · ${t}` : ''}`, compact: `Walk ${d}`, aria: `Walking route, ${d}${t ? `, about ${t}` : ''}. ${note}` };
+    }
     if (result.snapped) return { full: `Driving: ${d}${t ? ` · ${t}` : ''}`, compact: d, aria: `Driving route, ${d}${t ? `, about ${t}` : ''}, to the nearest reachable road point. Off-road gaps are shown separately and are not driving distance` };
     return { full: t ? `${d} · ${t}` : d, compact: d, aria: `Driving route, ${d}${t ? `, about ${t}` : ''}` };
   }
   return { full: `≈ ${d} · straight line`, compact: `≈ ${d}`, aria: `Straight-line distance, ${d}. Driving route unavailable` };
 }
 
-/** The explanation of an off-road gap (a tooltip on the label, and in the accessible text). It never calls the road end a parking place, a trailhead or a walking route. */
+/** The explanation of an off-road gap (a tooltip on the label, and in the accessible text). It never calls the route end a parking place, a trailhead or a verified walking route. */
 export const GAP_NOTE = 'Driving route ends at the nearest reachable road point. Remaining distance is straight-line displacement, not a verified walking route.';
-/** The words on an off-road gap of `gapM` metres: { full, compact, aria, title }. `side` is 'origin' or 'dest'. */
-export function gapLabelText(gapM, fmtDist, side = 'dest') {
-  const d = fmtDist(gapM);
-  const where = side === 'origin' ? 'before the drive' : 'at the end of the drive';
-  return { full: `Off-road gap: ${d} direct`, compact: `${d} direct`, aria: `Off-road gap ${where}: ${d} in a straight line. ${GAP_NOTE}`, title: GAP_NOTE };
+export const GAP_NOTE_WALK = 'Walking route ends at the nearest reachable walking point. Remaining distance is straight-line displacement, not a verified walking route or proof of access.';
+/** The words on an off-road gap of `gapM` metres: { full, compact, aria, title }. `side` is 'origin' or 'dest'; `profile` the routed leg's profile (the note differs, the label does not). */
+export function gapLabelText(gapM, fmtDist, side = 'dest', profile = 'driving-car') {
+  const d = fmtDist(gapM), note = profile === 'foot-walking' ? GAP_NOTE_WALK : GAP_NOTE;
+  const where = side === 'origin' ? (profile === 'foot-walking' ? 'before the walk' : 'before the drive') : (profile === 'foot-walking' ? 'at the end of the walk' : 'at the end of the drive');
+  return { full: `Off-road gap: ${d} direct`, compact: `${d} direct`, aria: `Off-road gap ${where}: ${d} in a straight line. ${note}`, title: note };
 }
 /** Estimated label size in px (the same for both themes; the real element is a pill with 7 px side padding and a 2 px border). */
 export const labelSize = (text) => ({ w: Math.round(text.length * 6.6 + 22), h: 24 });

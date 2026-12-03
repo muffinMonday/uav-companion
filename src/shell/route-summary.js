@@ -4,7 +4,7 @@
 // relabeled). No routing algorithm, cache key, distance or availability is computed in this file; it only hides when there is nothing
 // to show (poi.routeSummary() is null) and shows again when there is, as the real route state changes.
 import { el } from '../cards.js';
-import { labelText, gapLabelText, GAP_NOTE } from '../route/geometry.js';
+import { labelText, gapLabelText } from '../route/geometry.js';
 import { summaryText } from '../route/summary.js';
 import { fmtDistance } from '../distance.js';
 import { getDistanceSettings } from '../units.js';
@@ -20,12 +20,13 @@ function legRow(leg, units) {
   const row = el('div', 'route-summary-leg');
   let text = label.full;
   if (leg.state === 'road' && leg.snapped) {
+    const gapNote = (side) => gapLabelText(side === 'origin' ? leg.originGapM : leg.destGapM, fmt, side, leg.profile);
     const both = leg.originGapM > 0 && leg.destGapM > 0;
     const gaps = [];
-    if (leg.originGapM > 0) gaps.push((both ? 'Start ' : '') + gapLabelText(leg.originGapM, fmt, 'origin').full.replace(/^Off/, both ? 'off' : 'Off'));
-    if (leg.destGapM > 0) gaps.push((both ? 'End ' : '') + gapLabelText(leg.destGapM, fmt, 'dest').full.replace(/^Off/, both ? 'off' : 'Off'));
+    if (leg.originGapM > 0) gaps.push((both ? 'Start ' : '') + gapNote('origin').full.replace(/^Off/, both ? 'off' : 'Off'));
+    if (leg.destGapM > 0) gaps.push((both ? 'End ' : '') + gapNote('dest').full.replace(/^Off/, both ? 'off' : 'Off'));
     text += ' · ' + gaps.join(' · ');
-    row.title = GAP_NOTE;
+    row.title = gapNote('dest').title;
   }
   row.append(el('span', '', `${leg.from} → ${leg.to}`), el('small', '', text + (leg.pending ? ' · updating…' : '')));
   return row;
