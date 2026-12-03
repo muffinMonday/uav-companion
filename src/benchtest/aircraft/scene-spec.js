@@ -4,7 +4,8 @@ import { MOTORS, normalizeFc, normalizeMounts, seenFromShaft, turnOf, visualRps 
 import { STATUS_WORDS } from './guided.js';
 import { dshotPercent, labelFor } from './labels.js';
 
-export const ARM = 2.1; // distance of each motor from the centre along both axes' diagonal, in scene units
+import { ARM } from './model-constants.js';
+export { ARM };
 export const GLYPH = Object.freeze({ idle: '', recommended: '→', selected: '◆', running: '▶', verifying: '●', completed: '✓', incomplete: '…', attention: '!' });
 export const motorWord = (m) => `Motor ${m.number}`;
 

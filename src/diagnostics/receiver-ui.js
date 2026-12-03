@@ -11,7 +11,9 @@
 //    contextual "?" help collapsed by default, Advanced MSP details collapsed by default.
 //  - Incremental DOM updates during live MSP_RC polling: preserves scroll position, keyboard focus and open disclosures.
 //  - Text goes through textContent (el() builder); never claims binding success, hardware faults or flight readiness.
-import { button, confirmRow, el, icon } from '../preflight/ui-parts.js';
+import { button, callout, confirmRow, el, icon } from '../preflight/ui-parts.js';
+import { toneChip, transmitterCue } from './diag-visuals.js';
+import { confidenceVisual, outcomeVisual } from './visual-model.js';
 import { COORD } from './coordinator.js';
 import { identityText } from './hub-ui.js';
 import { evaluateReceiverCompatibility } from './sensor-compat.js';
@@ -61,15 +63,25 @@ function confidenceBadgeClass(confidence) {
 }
 
 function makeHelpToggle(id, noteId, text, isOpen, onToggle) {
-  const btn = button('?', () => onToggle(), { id, cls: 'rx-help-btn', small: true });
+  const btn = button('?', () => onToggle(), { id, cls: 'rx-help-btn dg-help-btn', small: true });
   btn.setAttribute('aria-label', 'Toggle contextual help');
   btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
   btn.setAttribute('aria-controls', noteId);
-  const note = el('p', 'rx-help-note', text);
+  const note = el('p', 'rx-help-note dg-help-note', text);
   note.id = noteId;
   note.hidden = !isOpen;
   return { btn, note };
 }
+
+// Sets a status badge to an icon and a word; the DOM is touched only when the text or tone changes (never on every telemetry tick).
+function setBadge(node, cls, label, iconName) {
+  const key = `${cls}|${label}|${iconName || ''}`;
+  if (node.dataset.k === key) return;
+  node.dataset.k = key;
+  node.className = cls;
+  node.replaceChildren(...(iconName ? [icon(iconName)] : []), document.createTextNode(label));
+}
+const TONE_ICON = { ok: 'check', info: 'observe', no: 'alert' };
 
 // opts: { coordinator, realAvailable, onConnectReal, onConnectMock, onReconnect }
 export function mountReceiverDiagnostics(root, opts) {
@@ -89,6 +101,7 @@ export function mountReceiverDiagnostics(root, opts) {
   let mode = 'inspect'; // inspect | guided | report-only
   let inspectHelpOpen = false;
   let guidedHelpOpen = false;
+  let stickMode = null; // instructional only: the user's own statement of their transmitter stick mode; null = not established
   let lastStructureKey = '';
   let lastError = '';
   let lastRcTs = null;
@@ -110,7 +123,7 @@ export function mountReceiverDiagnostics(root, opts) {
   header.append(hRow, compatLine, stepper);
 
   const banner = el('div', 'rx-banner'); banner.id = 'rx-banner'; banner.setAttribute('role', 'status'); banner.hidden = true;
-  const bannerText = el('p', ''); banner.append(bannerText);
+  const bannerText = el('p', ''); banner.append(icon('alert'), bannerText);
 
   // Stage A card: Automatic Configuration Inspection
   const inspectCard = el('section', 'dash-card dg-section'); inspectCard.id = 'rx-inspect-card';
@@ -123,7 +136,8 @@ export function mountReceiverDiagnostics(root, opts) {
   const stepObsTitle = el('b', '', '');
   const stepObsText = el('p', '', ''); stepObsText.id = 'rx-step-obs-text';
   const stepObsHead = el('div', 'rx-finding-head'); stepObsHead.append(stepObsBadge, stepObsTitle);
-  stepObsBox.append(stepObsHead, stepObsText);
+  const stepObsKicker = el('p', 'dg-callout-kicker'); stepObsKicker.append(icon('observe'), el('span', '', 'Live observation'));
+  stepObsBox.append(stepObsKicker, stepObsHead, stepObsText);
 
   // Persistent Live Channel Bars card (updated incrementally in place!)
   const barsCard = el('section', 'dash-card dg-section'); barsCard.id = 'rx-bars-card'; barsCard.hidden = true;
@@ -431,7 +445,8 @@ export function mountReceiverDiagnostics(root, opts) {
       b.dataset.state = st;
       if (snap.step === sid) b.setAttribute('aria-current', 'step');
       b.disabled = sid !== 'safety' && !snap.propsConfirmed;
-      b.append(document.createTextNode(meta.short), el('span', 'rx-step-sub', sub));
+      const subEl = el('span', 'rx-step-sub'); subEl.append(icon(outcomeVisual(st).icon), document.createTextNode(sub));
+      b.append(document.createTextNode(meta.short), subEl);
       b.addEventListener('click', () => {
         if (wf.goToStep(sid)) {
           guidedHelpOpen = false;
@@ -447,12 +462,15 @@ export function mountReceiverDiagnostics(root, opts) {
   function renderFindingsList(findings, idPrefix) {
     const ul = el('ul', 'rx-findings');
     ul.id = `${idPrefix}-findings`;
-    for (const f of findings) {
+    const order = { 'confirmed-mismatch': 0, 'possible-cause': 1, unknown: 2 };
+    for (const f of [...findings].sort((a, b) => (order[a.confidence] ?? 3) - (order[b.confidence] ?? 3))) {
       const li = el('li', 'rx-finding');
       li.dataset.finding = f.id;
       li.dataset.confidence = f.confidence;
       const head = el('div', 'rx-finding-head');
-      head.append(el('span', confidenceBadgeClass(f.confidence), f.confidenceLabel), el('span', 'rx-finding-title', f.title));
+      const cv2 = confidenceVisual(f.confidence);
+      const badge = el('span', confidenceBadgeClass(f.confidence)); badge.append(icon(cv2.icon), document.createTextNode(f.confidenceLabel));
+      head.append(badge, el('span', 'rx-finding-title', f.title));
       li.append(head, el('p', '', f.explanation));
       if (f.suggestedAction) {
         const act = el('p', 'rx-finding-action', `Suggested action: ${f.suggestedAction}`);
@@ -542,23 +560,38 @@ export function mountReceiverDiagnostics(root, opts) {
     }
 
     // Concise summary grid
-    const grid = el('div', 'rx-facts-grid'); grid.id = 'rx-inspect-facts';
-    const items = [
-      ['Receiver mode', inspection.mode.label || 'Unavailable'],
-      ['Configured protocol', inspection.configuredProtocol.label],
-      ['Serial RX UART', inspection.serialPorts.summary],
-      ['Compiled support', inspection.compiledSupport.label],
-      ['Channel map', inspection.channelMap.orderString || (inspection.channelMap.available ? 'Invalid' : 'Unavailable')],
-      ['Link / failsafe', inspection.linkState.label],
-      ['Channels', inspection.channels.available ? String(inspection.channels.channelCount) : 'Unavailable'],
-      ['Receiver hardware', inspection.hardwareIdentification],
+    // Existing facts, grouped: Connection, Signal and Controls. A card says whether the value was read or is unavailable; reading a value is not a verdict.
+    const groups = el('div', 'rx-fact-groups'); groups.id = 'rx-inspect-facts';
+    const FACT_GROUPS = [
+      ['Connection', 'usb', [
+        ['Receiver mode', inspection.mode.label || 'Unavailable'],
+        ['Configured protocol', inspection.configuredProtocol.label],
+        ['Serial RX UART', inspection.serialPorts.summary],
+        ['Compiled support', inspection.compiledSupport.label],
+      ]],
+      ['Signal', 'radio', [
+        ['Link / failsafe', inspection.linkState.label],
+        ['Channels', inspection.channels.available ? String(inspection.channels.channelCount) : 'Unavailable'],
+      ]],
+      ['Controls', 'settings', [
+        ['Channel map', inspection.channelMap.orderString || (inspection.channelMap.available ? 'Invalid' : 'Unavailable')],
+        ['Receiver hardware', inspection.hardwareIdentification],
+      ]],
     ];
-    for (const [k, v] of items) {
-      const box = el('div', 'rx-fact');
-      box.append(el('span', 'rx-fact-k', k), el('span', 'rx-fact-v', v));
-      grid.append(box);
+    for (const [gTitle, gIcon, items] of FACT_GROUPS) {
+      const g = el('section', 'rx-fact-group'); g.dataset.group = gTitle.toLowerCase();
+      const gh = el('h3', 'rx-group-title'); gh.append(icon(gIcon), document.createTextNode(gTitle));
+      const grid = el('div', 'rx-facts-grid');
+      for (const [k, v] of items) {
+        const missing = /^(unavailable|invalid|unknown)\b/i.test(String(v));
+        const box = el('div', 'rx-fact'); box.dataset.state = missing ? 'unavailable' : 'read';
+        const st = el('span', 'rx-fact-state'); st.append(icon(missing ? 'help' : 'info'), document.createTextNode(missing ? 'Unavailable' : 'Read from the flight controller'));
+        box.append(el('span', 'rx-fact-k', k), el('span', 'rx-fact-v', v), st);
+        grid.append(box);
+      }
+      g.append(gh, grid); groups.append(g);
     }
-    inspectCard.append(grid);
+    inspectCard.append(groups);
 
     // Findings
     inspectCard.append(renderFindingsList(inspection.findings, 'rx-inspect'));
@@ -596,7 +629,8 @@ export function mountReceiverDiagnostics(root, opts) {
         li.dataset.outcome = a.outcome;
         const badgeInfo = OUTCOME_BADGE[a.outcome] || { label: a.outcome, cls: '' };
         const left = el('div', 'rx-axis-row-main');
-        left.append(el('b', '', `${a.label} (${a.letter})`), el('span', `badge dg-state ${badgeInfo.cls}`.trim(), badgeInfo.label));
+        const ov = outcomeVisual(a.outcome);
+        left.append(el('b', '', `${a.label} (${a.letter})`), toneChip(badgeInfo.label, { icon: ov.icon, tone: ov.tone }));
         const detail = el('span', 'rx-axis-detail', a.summary);
         li.append(left, detail);
         axList.append(li);
@@ -607,7 +641,8 @@ export function mountReceiverDiagnostics(root, opts) {
         li.dataset.outcome = report.auxSummary.outcome;
         const badgeInfo = OUTCOME_BADGE[report.auxSummary.outcome] || { label: report.auxSummary.outcome, cls: '' };
         const left = el('div', 'rx-axis-row-main');
-        left.append(el('b', '', 'AUX switches'), el('span', `badge dg-state ${badgeInfo.cls}`.trim(), badgeInfo.label));
+        const ovx = outcomeVisual(report.auxSummary.outcome);
+        left.append(el('b', '', 'AUX switches'), toneChip(badgeInfo.label, { icon: ovx.icon, tone: ovx.tone }));
         li.append(left, el('span', 'rx-axis-detail', report.auxSummary.summary));
         axList.append(li);
       }
@@ -663,7 +698,7 @@ export function mountReceiverDiagnostics(root, opts) {
     guidedCard.append(head, help.note);
 
     if (snap.step === 'safety') {
-      guidedCard.append(el('p', '', 'Before powering on your transmitter for live channel verification, confirm that the aircraft is physically safe on the bench.'));
+      guidedCard.append(callout('safety', { title: 'Before powering on your transmitter for live channel verification, confirm that the aircraft is physically safe on the bench.' }));
       guidedCard.append(confirmRow({
         id: 'rx-props-confirm',
         label: 'Propellers are removed and motors are inactive',
@@ -711,7 +746,13 @@ export function mountReceiverDiagnostics(root, opts) {
       const axMeta = STICK_AXES.find((a) => a.id === snap.step);
       instruction = axMeta ? axMeta.prompt : '';
     }
-    guidedCard.append(el('p', '', instruction));
+    const ac = callout('action', { id: 'rx-instruction', title: instruction });
+    guidedCard.append(ac);
+    // Stick checks: a stylized transmitter above the live bars (instruction only; never changes what is measured or when a step passes)
+    const axMeta2 = STICK_AXES.find((a) => a.id === snap.step);
+    if (axMeta2 && !snap.interrupted) {
+      guidedCard.append(transmitterCue({ axisKey: axMeta2.id, axisLabel: axMeta2.label, stickMode, channelMap: inspection ? inspection.channelMap : null, onMode: (v) => { stickMode = v === '' ? null : Number(v); paintGuidedCard(); paintLive(); const sel = document.getElementById('rx-stick-mode'); if (sel) sel.focus({ preventScroll: true }); } }));
+    }
     // Re-attach persistent live observation box (updated in place on every tick!)
     guidedCard.append(stepObsBox);
 
@@ -799,34 +840,16 @@ export function mountReceiverDiagnostics(root, opts) {
       const failsafeActive = !!(snap.latestLinkState && snap.latestLinkState.known && snap.latestLinkState.anyFailsafe);
 
       // Freshness badge
-      if (snap.interrupted) {
-        freshBadge.className = 'badge dg-state no';
-        freshBadge.textContent = 'Interrupted';
-      } else if (rcStreamState === 'not-answering') {
-        freshBadge.className = 'badge dg-state no';
-        freshBadge.textContent = 'Not answering';
-      } else if (lastRcTs === null) {
-        freshBadge.className = 'badge dg-state info';
-        freshBadge.textContent = 'Waiting';
-      } else if (stale) {
-        freshBadge.className = 'badge dg-state no';
-        freshBadge.textContent = 'Stale';
-      } else {
-        freshBadge.className = 'badge dg-state ok';
-        freshBadge.textContent = 'Live';
-      }
+      if (snap.interrupted) setBadge(freshBadge, 'badge dg-state no', 'Interrupted', 'alert');
+      else if (rcStreamState === 'not-answering') setBadge(freshBadge, 'badge dg-state no', 'Not answering', 'alert');
+      else if (lastRcTs === null) setBadge(freshBadge, 'badge dg-state info', 'Waiting', 'clock');
+      else if (stale) setBadge(freshBadge, 'badge dg-state no', 'Stale', 'alert');
+      else setBadge(freshBadge, 'badge dg-state ok', 'Live', 'observe');
 
       // Failsafe badge
-      if (!snap.latestLinkState || !snap.latestLinkState.known) {
-        failsafeBadge.className = 'badge dg-state';
-        failsafeBadge.textContent = 'Link unknown';
-      } else if (failsafeActive) {
-        failsafeBadge.className = 'badge dg-state no';
-        failsafeBadge.textContent = snap.latestLinkState.boxFailsafe && !snap.latestLinkState.rxFailsafe ? 'BOXFAILSAFE active' : 'RX_FAILSAFE active';
-      } else {
-        failsafeBadge.className = 'badge dg-state ok';
-        failsafeBadge.textContent = 'No active RX failsafe';
-      }
+      if (!snap.latestLinkState || !snap.latestLinkState.known) setBadge(failsafeBadge, 'badge dg-state', 'Link unknown', 'help');
+      else if (failsafeActive) setBadge(failsafeBadge, 'badge dg-state no', snap.latestLinkState.boxFailsafe && !snap.latestLinkState.rxFailsafe ? 'BOXFAILSAFE active' : 'RX_FAILSAFE active', 'alert');
+      else setBadge(failsafeBadge, 'badge dg-state ok', 'No active RX failsafe', 'check');
 
       if (channels.length === 0) {
         ensureBarRows(0);
@@ -897,8 +920,7 @@ export function mountReceiverDiagnostics(root, opts) {
       }
       const badgeInfo = OUTCOME_BADGE[obsOutcome] || { label: obsOutcome, cls: '' };
       stepObsBox.dataset.outcome = obsOutcome;
-      stepObsBadge.className = `badge dg-state ${badgeInfo.cls}`.trim();
-      stepObsBadge.textContent = badgeInfo.label;
+      setBadge(stepObsBadge, `badge dg-state ${badgeInfo.cls}`.trim(), badgeInfo.label, outcomeVisual(obsOutcome).icon);
       stepObsTitle.textContent = obsHeading;
       stepObsText.textContent = obsBody;
     }

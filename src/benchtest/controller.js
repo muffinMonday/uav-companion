@@ -21,6 +21,7 @@ import { MotorBoundary } from './motor-control.js';
 import { fourwayEnabledFor } from './flag.js';
 import { deriveFingerprint } from './fingerprint.js';
 import { interpretAttitude } from './aircraft/attitude.js';
+import { getPerfProbe } from './aircraft/perf.js';
 import { createMarkerStore } from './recovery-marker.js';
 import { STATE, createMachine } from './state-machine.js';
 
@@ -428,6 +429,7 @@ export function createBenchController(opts = {}) {
       if (a) {
         att.value = a; att.at = now(); att.supported = true; att.failures = 0; att.disabled = false;
         attRtt = attRtt ? attRtt * 0.7 + (att.at - startedAt) * 0.3 : att.at - startedAt;
+        { const pf = getPerfProbe(); if (pf) pf.sample(att.at, att.at - startedAt, 'bench'); } // optional timing probe (?perf=1): milliseconds only
         for (const l of attListeners) { try { l({ ...a, at: att.at }); } catch { /* a viewer error never touches the link */ } }
       } else if (++att.failures >= 5) att.disabled = true; // an out-of-range reading is rejected, never shown
     }).catch((e) => {

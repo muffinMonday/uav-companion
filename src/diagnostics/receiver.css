@@ -17,12 +17,14 @@
 .rx-card-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2);justify-content:space-between}
 .rx-card-head .section-title{margin:0;flex:1 1 auto;min-width:0}
 .rx-head-right{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-1)}
-.rx-help-btn{min-width:44px;min-height:44px;padding:0;display:inline-grid;place-items:center;border-radius:50%;font-weight:var(--fw-bold)}
-.rx-help-note{margin:var(--sp-2) 0;padding:var(--sp-2) var(--sp-3);border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-2);font-size:var(--fs-small);color:var(--fg)}
+.rx-help-btn{padding:0;display:inline-grid;place-items:center;border-radius:50%}
+.rx-help-note{color:var(--fg)}
 
 .rx-banner{padding:var(--sp-2) var(--sp-3);border:1px solid var(--line);border-left:4px solid var(--unk);border-radius:var(--radius-sm);background:var(--unk-bg);margin:0}
 .rx-banner[data-kind="no"]{border-left-color:var(--no);background:var(--no-bg)}
 .rx-banner[data-kind="ok"]{border-left-color:var(--ok);background:var(--ok-bg)}
+.rx-banner{display:flex;align-items:flex-start;gap:var(--sp-2)}
+.rx-banner>.dg-icon{margin-top:2px}
 .rx-banner p{margin:0}
 
 .rx-facts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:var(--sp-2);margin:var(--sp-2) 0}
@@ -78,3 +80,31 @@
 @media (max-width:340px){
   .rx-facts-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* ---- visual hierarchy: grouped facts, finding classes, transmitter cue (tokens only) ---- */
+.rx-fact-groups{display:grid;gap:var(--sp-3);margin:var(--sp-2) 0}
+.rx-fact-group{padding:var(--sp-2) var(--sp-3) var(--sp-1);border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+.rx-group-title{display:flex;align-items:center;gap:var(--sp-1);margin:0;font-size:var(--fs-small);font-weight:var(--fw-bold);text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.rx-fact{border-left:4px solid var(--line)}
+.rx-fact[data-state="read"]{border-left-color:var(--accent)}
+.rx-fact[data-state="unavailable"]{border-style:dashed;border-left-style:solid;border-left-color:var(--unk)}
+.rx-fact-state{display:flex;align-items:center;gap:var(--sp-1);margin-top:2px;font-size:var(--fs-micro);color:var(--muted)}
+.rx-finding-head .badge{display:inline-flex;align-items:center;gap:var(--sp-1)}
+.rx-finding[data-confidence="unknown"]{border-left-style:dashed;border-left-color:var(--muted);background:var(--surface)}
+.rx-finding[data-confidence="confirmed-mismatch"] .rx-finding-title{color:var(--no)}
+.rx-obs-box .dg-callout-kicker{margin:0 0 var(--sp-1)}
+.rx-obs-box{border-style:dashed;border-left-style:solid}
+.rx-axis-row[data-outcome="wrong-channel"],.rx-axis-row[data-outcome="failsafe-active"],.rx-axis-row[data-outcome="interrupted"]{border-left:4px solid var(--no)}
+.rx-axis-row[data-outcome="matched"],.rx-axis-row[data-outcome="observed"],.rx-axis-row[data-outcome="completed"]{border-left:4px solid var(--ok)}
+.rx-axis-row[data-outcome="skipped"],.rx-axis-row[data-outcome="unavailable"],.rx-axis-row[data-outcome="no-response"]{border-left:4px dashed var(--muted)}
+
+.rx-tx{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr);gap:var(--sp-2) var(--sp-4);align-items:center;margin:var(--sp-3) 0;padding:var(--sp-3);border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-2)}
+.rx-tx-svg{width:100%;height:auto;max-width:15rem}
+.rx-tx-well{fill:var(--surface);stroke:var(--control-border);stroke-width:2;stroke-dasharray:4 3}
+.rx-tx-well.rx-tx-on{stroke:var(--accent);stroke-width:3;stroke-dasharray:none;fill:var(--accent-soft)}
+.rx-tx-text{display:grid;gap:var(--sp-1);min-width:0}
+.rx-tx-line{margin:0;font-size:var(--fs-body);font-weight:var(--fw-bold)}
+.rx-tx-sub{margin:0;font-size:var(--fs-small);color:var(--muted)}
+.rx-tx-mode{grid-column:1 / -1;display:grid;gap:var(--sp-1);font-size:var(--fs-small);font-weight:var(--fw-semibold);color:var(--muted)}
+.rx-tx-mode select{min-height:44px;max-width:22rem;font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--control-border);border-radius:var(--radius-sm);padding:0 var(--sp-2)}
+@media (max-width:520px){.rx-tx{grid-template-columns:minmax(0,1fr);justify-items:center}.rx-tx-text{justify-self:stretch}}

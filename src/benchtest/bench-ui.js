@@ -16,7 +16,7 @@ import { escQuad, escSummary, RETAIL_NOTE } from './esc-ui.js';
 import { createInfoPanel } from './aircraft/info-ui.js';
 import { createAircraftWorkspace } from './aircraft/workspace.js';
 import { drawGuidedReady } from './aircraft/guided-ui.js';
-import { button, calmMotion, confirmRow, el, icon, plural, quadPicker, section, statusEl, stopBar, workspaceHeader } from '../preflight/ui-parts.js';
+import { button, calmMotion, callout, confirmRow, el, icon, plural, quadPicker, section, statusEl, stopBar, workspaceHeader } from '../preflight/ui-parts.js';
 
 const BATTERY_STATE_TEXT = Object.freeze({
   'attested-disconnected': 'you confirmed the flight battery is disconnected',
@@ -257,17 +257,20 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     if (!user) stateLine.className = 'dg-small'; else stateLine.hidden = true;
     body.append(stateLine);
     if (v.notes.error || v.notes.message) { const m = el('p', 'form-error', v.notes.error || v.notes.message); m.setAttribute('role', 'status'); body.append(m); }
-    if (!(user && st === STATE.DISCONNECTED)) { const bs = el('p', 'hint'); bs.id = 'bt-battery-state'; bs.dataset.battery = c.batteryState; bs.textContent = `Battery state: ${BATTERY_STATE_TEXT[c.batteryState] || c.batteryState}.`; body.append(bs); }
+    if (!(user && st === STATE.DISCONNECTED)) { const bs = el('p', 'hint'); bs.id = 'bt-battery-state'; bs.dataset.battery = c.batteryState; bs.className = 'hint dg-battery-line'; bs.append(icon(c.batteryState === 'declared-connected' || c.batteryState === 'unknown' ? 'alert' : 'battery'), document.createTextNode(`Battery state: ${BATTERY_STATE_TEXT[c.batteryState] || c.batteryState}.`)); body.append(bs); }
     if (c.flow === 'powered-stopval') body.append(note('This workflow sends external 1000 and nothing else. No motor can be started.', 'unk', 'Powered stop validation'));
 
     if (st === STATE.DISCONNECTED) {
       const s = section('Connect the flight controller', 'bt-sec-connect');
       if (user) {
+        const conn = connectionOf(v);
+        const status = el('p', 'dg-connline'); status.id = 'bt-connline'; status.append(icon(conn.icon), el('b', '', 'Connection: '), document.createTextNode(conn.text)); s.append(status);
+        s.append(callout('safety', { title: 'Before you connect', body: ['The propellers removed, the aircraft clamped on a bench, a smoke stopper on the battery lead, and the battery plug within reach.'] }));
         s.append(el('p', '', 'This check spins each motor briefly at a low output, one at a time, with the propellers removed, and records what the flight controller reports (RPM, DShot errors, voltage, temperature). It then shows what was observed.'));
-        s.append(el('p', 'hint', DISCLAIMER));
+        const more = el('details', 'dg-details'); more.id = 'bt-connect-more'; more.append(el('summary', '', 'What you need and what this does not do'));
         const ul = el('ul');
-        for (const t of ['A compatible Betaflight flight controller, four motors, DShot with bidirectional DShot (RPM telemetry).', 'A supported USB browser: Chrome or Edge on desktop, or a recent Chrome on Android.', 'The propellers removed, the aircraft clamped on a bench, a smoke stopper on the battery lead, and the battery plug within reach.', 'Nothing here changes any flight-controller or ESC setting.']) ul.append(el('li', '', t));
-        s.append(ul);
+        for (const t of ['A compatible Betaflight flight controller, four motors, DShot with bidirectional DShot (RPM telemetry).', 'A supported USB browser: Chrome or Edge on desktop, or a recent Chrome on Android.', 'Nothing here changes any flight-controller or ESC setting.']) ul.append(el('li', '', t));
+        more.append(ul); s.append(el('p', 'hint', DISCLAIMER), more); // the statement of what the result does NOT mean stays visible before connecting
       } else s.append(el('p', '', 'The synthetic mode is the default. Real hardware is read-only until it is unlocked in this session and every readiness gate passes and the firmware is on the reviewed list.'));
       s.append(connectButtons());
       if (user) { const h = el('div', 'dg-actions'); h.append(button('View session history', () => openHistory(), { id: 'btn-view-history' })); s.append(h); }
@@ -291,9 +294,9 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     } else if (st === STATE.SAFETY_CHECKLIST) drawChecklist(v);
     else if (st === STATE.READY_TO_CONNECT_POWER) {
       const s = section('Connect the flight battery', 'bt-sec-power');
-      s.append(el('p', '', 'The recovery marker is set. Connect the smoke stopper, then the flight battery. Keep the battery plug within reach.'));
+      s.append(callout('safety', { title: 'Connect the smoke stopper, then the flight battery', body: ['The recovery marker is set. Connect the smoke stopper, then the flight battery. Keep the battery plug within reach.'] }));
       if (!c.batteryDeclared) { const a = el('div', 'dg-actions'); a.append(button('I have connected the battery', () => controller.declareBatteryConnected(), { id: 'btn-battery-connected', primary: true, disabled: !c.canDeclareBattery })); s.append(a); }
-      else s.append(el('p', '', `Waiting ${BENCH_TIMINGS.escReadyWaitMs / 1000} s for the ESCs to start. A USB reset during this wait is expected.`));
+      else s.append(callout('observe', { title: `Waiting ${BENCH_TIMINGS.escReadyWaitMs / 1000} s for the ESCs to start`, body: ['A USB reset during this wait is expected.'] }));
       body.append(s);
     } else if (st === STATE.POWER_CONNECT_RECONNECT) {
       const s = section('Reconnecting after power', 'bt-sec-reconnect');
@@ -304,7 +307,7 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
       body.append(s);
     } else if (st === STATE.POWERED_ZERO_VERIFICATION) {
       const s = section(c.esc && c.esc.scanned ? 'Zero check after the ESC scan' : 'Powered zero check', 'bt-sec-zero');
-      s.append(el('p', '', `Observing all four motors for ${BENCH_TIMINGS.poweredZeroObservationMs / 1000} s of continuous zero RPM (at least ${BENCH_TIMINGS.poweredZeroMinSamples} samples).`));
+      s.append(callout('observe', { title: 'Observing zero RPM on all four motors', body: [`Observing all four motors for ${BENCH_TIMINGS.poweredZeroObservationMs / 1000} s of continuous zero RPM (at least ${BENCH_TIMINGS.poweredZeroMinSamples} samples).`] }));
       const dl = el('p', 'hint', `DShot error statistics with the ESCs powered: ${DSHOT_TEXT[c.dshot.status]}.`); dl.id = 'bt-dshot'; s.append(dl);
       body.append(s);
     } else if (st === STATE.ESC_IDENTIFICATION) drawScan(v);
@@ -322,6 +325,7 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     else if (st === STATE.RUNNING) drawRunning(v);
     else if (st === STATE.VERIFYING_STOP) {
       const s = section(c.purpose === 'combined' ? 'Confirming all four motors stopped' : 'Confirming the motor stopped', 'bt-sec-verify', 'sweep');
+      s.append(callout('safety', { title: 'Look at the motors: confirm that none is rotating', body: ['The app sends external 1000 and checks that RPM reads zero. Your confirmation is the last part of the proof.'] }));
       s.append(proofList(c.proof));
       const a = el('div', 'dg-actions');
       if (c.canConfirmNoRotation) a.append(button('No motor is rotating (I am looking at the motors)', () => controller.confirmNoRotation(), { id: 'btn-no-rotation', primary: true }));
@@ -341,6 +345,7 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
       const finished = c.canReset; // battery removal confirmed and the marker deletion confirmed
       const s = section(finished ? 'Session finished' : 'Test session finished', 'bt-sec-complete', 'result');
       s.dataset.completion = finished ? 'done' : 'battery';
+      if (!finished && !c.batteryRemoved) s.append(callout('safety', { title: 'Now disconnect the flight battery', body: ['Unplug the battery from the aircraft, then confirm below. Physical disconnection is the only reliable way to remove power.'] }));
       if (!finished) {
         s.append(el('p', '', c.poweredStopValidated ? 'The powered stop validation is complete. Disconnect the flight battery and confirm. Download the session record below for review; nothing here is a result about the aircraft.' : 'The stop was verified. Next, disconnect the flight battery and confirm below. The observed results stay on this page.'));
         const a = el('div', 'dg-actions');
@@ -440,6 +445,8 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     const c = v.caps; const items = controller.machine.ctx.checklist.items;
     const s = section('Physical safety checklist', 'bt-sec-checklist');
     s.append(el('p', '', 'Every item must be confirmed now. The confirmation expires if you reload, reconnect, hide the page, or anything faults.'));
+    const nDone = CHECKLIST_ITEMS.filter((it) => items[it.key] === true).length;
+    s.append(callout(nDone === CHECKLIST_ITEMS.length ? 'done' : 'safety', { label: nDone === CHECKLIST_ITEMS.length ? 'Checklist complete' : 'Safety checklist', title: `${nDone} of ${CHECKLIST_ITEMS.length} items confirmed`, id: 'bt-checklist-progress' }));
     const list = el('div', 'dg-confirms');
     for (const it of CHECKLIST_ITEMS) {
       const row = confirmRow({ attest: undefined, label: it.text, checked: items[it.key] === true, onChange: (val) => controller.setChecklistItem(it.key, val) });
@@ -543,6 +550,7 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     const c = v.caps;
     const all = c.combined.active;
     const s = section(all ? 'All four motors running (combined confirmation)' : `Motor ${c.selectedMotor + 1} running (${EXPECTED_POSITIONS[c.selectedMotor]})`, 'bt-sec-run', 'sweep');
+    s.append(callout('observe', { title: all ? 'Watching all four motors' : `Watching Motor ${c.selectedMotor + 1}`, body: ['Live readings below. Stop & zero is always at the bottom of the screen.'] }));
     const big = el('p', 'dg-bigread'); big.id = 'rd-big'; big.setAttribute('role', 'status'); big.setAttribute('aria-live', 'off'); refs.live['rd-big'] = big; s.append(big);
     const prog = el('progress', 'dg-live-bar'); prog.id = 'rd-progress'; prog.max = MOTOR.cap - MOTOR.stopValue; prog.value = 0; prog.setAttribute('aria-label', 'Output command between stop and the cap'); refs.live['rd-progress'] = prog; s.append(prog);
     if (!user) s.append(quadPicker({ cells: motorCells(c).map((x, m) => (all || m === c.selectedMotor ? { ...x, state: 'checking', text: 'Running' } : x)), selected: all ? null : c.selectedMotor, onPick: null }));

@@ -95,3 +95,32 @@ export function describeAttitude({ attitude, ageMs, connected, poll, sensors }) 
   if (age > FRESH_MS) return { status: 'stale', live: false, label: `No fresh attitude for ${age === Infinity ? 'a while' : (age / 1000).toFixed(1) + ' s'}: the model shows the last reading, not live.` };
   return { status: 'live', live: true, label: 'Live from the flight controller.' };
 }
+
+// ---- quaternion smoothing for the renderer (display only: never changes what was measured, never extrapolates beyond the latest reading).
+// The displayed orientation moves toward the latest reading along the SHORTEST rotation (slerp), so compound roll + pitch + yaw motion stays on one path
+// instead of three independent axis easings. The step fraction is 1 - exp(-dt / tau), always < 1, so it cannot overshoot. A large angular error shortens
+// tau (it catches up faster) instead of being cut off by a snap; only an implausible jump (SNAP_DEG, e.g. after "Zero yaw") is applied at once.
+export const SMOOTH_TAU_MS = 55, SMOOTH_FAST_DEG = 45, SNAP_DEG = 170;
+export const qdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+export const qangleDeg = (a, b) => (2 * Math.acos(Math.min(1, Math.abs(qdot(a, b)))) * 180) / Math.PI;
+export function qslerp(a, b, t) {
+  let d = qdot(a, b); let bb = b;
+  if (d < 0) { d = -d; bb = [-b[0], -b[1], -b[2], -b[3]]; }
+  let ka, kb;
+  if (d > 0.9995) { ka = 1 - t; kb = t; } else { const th = Math.acos(d), sn = Math.sin(th); ka = Math.sin((1 - t) * th) / sn; kb = Math.sin(t * th) / sn; }
+  const out = [ka * a[0] + kb * bb[0], ka * a[1] + kb * bb[1], ka * a[2] + kb * bb[2], ka * a[3] + kb * bb[3]];
+  const n = Math.hypot(out[0], out[1], out[2], out[3]) || 1;
+  return [out[0] / n, out[1] / n, out[2] / n, out[3] / n];
+}
+// returns { q, snapped, done }: done = within eps degrees of the target (no further frames are needed)
+export function smoothQuat(prev, target, dtMs, { tauMs = SMOOTH_TAU_MS, snapDeg = SNAP_DEG, fastDeg = SMOOTH_FAST_DEG, epsDeg = 0.15 } = {}) {
+  if (!target) return { q: prev || null, snapped: false, done: true };
+  if (!prev) return { q: target, snapped: true, done: true };
+  const ang = qangleDeg(prev, target);
+  if (ang >= snapDeg) return { q: target, snapped: true, done: true };
+  if (ang < epsDeg) return { q: target, snapped: false, done: true };
+  const tau = tauMs / (1 + ang / fastDeg);
+  const a = 1 - Math.exp(-Math.max(0, dtMs) / tau);
+  const q = qslerp(prev, target, a);
+  return qangleDeg(q, target) < epsDeg ? { q: target, snapped: false, done: true } : { q, snapped: false, done: false };
+}

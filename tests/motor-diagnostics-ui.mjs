@@ -101,6 +101,7 @@ try {
     ok(await p.locator('#bt-state').isHidden() && /^Step 1 of 9/.test(await text(p, '#bt-step')), 'the raw state is hidden and a plain-language step is shown');
     ok(!/safe to fly|airworth|healthy|certified/i.test(body), 'no safe-to-fly, airworthiness or health wording outside the limits statement');
     ok(/does not mean/.test(await text(p, '#bt-sec-connect')) && /propellers removed/.test(await text(p, '#bt-sec-connect')), 'the limits and the compatibility explanation are shown before connecting');
+    ok(await p.locator('#bt-sec-connect .dg-callout[data-kind="safety"]').count() === 1 && /Safety/i.test(await text(p, '#bt-sec-connect .dg-callout-kicker')) && await p.locator('#bt-connline').isVisible() && await p.locator('#bt-connect-more').count() === 1 && await p.locator('#bt-connect-more[open]').count() === 0, 'Connect: the physical safety setup is a visible labelled callout, the connection status is shown, secondary requirements are folded');
     ok((await p.locator('#btn-connect-real').count()) === 1, 'a USB connect action is offered');
     for (const [w, h] of [[360, 740], [412, 915], [1200, 850]]) { await p.setViewportSize({ width: w, height: h }); ok(await noHScroll(p), `the first screen has no horizontal scroll at ${w} px`); }
     await ctx.close();
@@ -120,6 +121,7 @@ try {
     await p.check('[data-attest="armSwitchOff"]'); await p.check('[data-attest="throttleMin"]'); await p.check('[data-attest="batteryDisconnected"]');
     await p.waitForFunction(() => !document.querySelector('#btn-proceed').disabled);
     ok((await text(p, '#btn-proceed')) === 'Continue to the safety checklist', 'the primary action is "Continue to the safety checklist"');
+    ok(await p.locator('#bt-tally .badge').count() >= 2 && /checks passed/.test(await text(p, '#bt-tally')) && await p.locator('.dg-check[data-group]').count() >= 1, 'readiness shows counted passed/attention chips and groups each check (icon and words)');
     // keyboard: the primary action is reachable by Tab and shows a visible focus ring
     let focused = false;
     for (let i = 0; i < 60 && !focused; i++) { await p.keyboard.press('Tab'); focused = await p.evaluate(() => document.activeElement && document.activeElement.id === 'btn-proceed'); }

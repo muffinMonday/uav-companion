@@ -84,6 +84,10 @@ try {
     ok(await p.locator('[data-finding="compiled-protocol-mismatch"][data-confidence="confirmed-mismatch"]').isVisible(), 'flags SBUS absent from CRSF-only build options as Confirmed mismatch');
     ok(await p.locator('[data-finding="rx-failsafe-active"][data-confidence="possible-cause"]').isVisible(), 'flags active RX_FAILSAFE as Possible cause');
     ok(await p.locator('[data-finding="live-input-unverified"][data-confidence="unknown"]').isVisible(), 'flags live input unverified as Unknown');
+    ok((await p.locator('#rx-inspect-facts .rx-fact-group').evaluateAll((els) => els.map((e) => e.dataset.group))).join() === 'connection,signal,controls', 'configuration facts are grouped as Connection, Signal and Controls');
+    ok((await p.locator('[data-group="connection"] .rx-fact-k').allInnerTexts()).join('|') === 'Receiver mode|Configured protocol|Serial RX UART|Compiled support' && (await p.locator('[data-group="signal"] .rx-fact-k').allInnerTexts()).join('|') === 'Link / failsafe|Channels' && (await p.locator('[data-group="controls"] .rx-fact-k').allInnerTexts()).join('|') === 'Channel map|Receiver hardware', 'each category holds exactly the specified facts');
+    ok((await p.locator('#rx-inspect-findings .rx-finding-head .badge svg').count()) === await p.locator('#rx-inspect-findings .rx-finding').count() && (await p.locator('#rx-inspect-findings .rx-finding').evaluateAll((els) => els.map((e) => e.dataset.confidence))).join(',').replace(/(confirmed-mismatch,?)+/, 'C,').startsWith('C,'), 'every finding has an icon with its label, confirmed mismatches listed first');
+    ok(!/fully functional|working correctly|receiver is (ok|healthy)/i.test(await text(p, '#rx-inspect-card')), 'configuration alone never labels the receiver fully functional');
     ok(await p.locator('#rx-guided-card').isHidden() && await p.locator('#rx-bars-card').isHidden(), 'progressive disclosure: Stage B guided card and live bars hidden before starting live test');
 
     // Contextual "?" help collapsed by default, toggles open
@@ -150,6 +154,15 @@ try {
     // Advance explicitly to Roll
     await p.click('#rx-btn-confirm');
     await p.waitForFunction(() => /Roll stick check/.test(document.querySelector('#rx-guided-card').textContent));
+    {
+      const tx = p.locator('#rx-tx-cue');
+      ok(await tx.count() === 1 && await tx.getAttribute('data-motion') === 'horizontal' && await tx.getAttribute('data-stick') === 'unknown' && await p.locator('#rx-tx-cue svg[aria-hidden="true"]').count() === 1, 'transmitter graphic: with no stick mode known it shows the horizontal movement and names no stick');
+      ok(/the stick that controls Roll/.test(await text(p, '#rx-tx-cue')) && !/left stick|right stick/.test(await text(p, '#rx-tx-cue .rx-tx-line')), 'neutral axis wording, never a guessed stick');
+      ok(await p.locator('#rx-tx-cue .rx-tx-on').count() === 0 && await p.locator('#rx-bars-card').isVisible(), 'no stick is highlighted without a stated mode, and the live channel bars stay below the graphic');
+      await p.selectOption('#rx-stick-mode', '2');
+      ok(await p.locator('#rx-tx-cue').getAttribute('data-stick') === 'right' && /the right stick/.test(await text(p, '#rx-tx-cue .rx-tx-line')) && await p.locator('#rx-tx-cue .rx-tx-on').count() === 1, 'a stated Mode 2 highlights the right stick for Roll');
+      ok(await p.evaluate(() => document.activeElement && document.activeElement.id) === 'rx-stick-mode' && (await p.locator('#rx-ch-0').count()) === 1, 'the stick-mode choice is keyboard usable, keeps focus, and does not change the live bars');
+    }
     // Move Roll (channel 0) -> matched, NEVER auto-advances!
     await p.waitForTimeout(120);
     await p.evaluate(() => { window.__synthFc.rcChannels = [1880, 1500, 1500, 1000, 1000, 1500, 1000, 1000]; });

@@ -5,7 +5,7 @@
 import { PEER_COMPARISON, METRIC_RULES } from './analysis-constants.js';
 import { sanitizeElectronics } from './electronics.js';
 import { CATEGORY } from './result.js';
-import { button, confirmRow, el, quad, statusEl } from '../preflight/ui-parts.js';
+import { button, confirmRow, el, quad, statusEl, tally } from '../preflight/ui-parts.js';
 import { escSummary } from './esc-ui.js';
 import { electronicsSection } from './electronics-ui.js';
 import { combinedResultBlock } from './combined-ui.js';
@@ -69,9 +69,14 @@ export function renderResult(result, live = true, esc = null, extras = {}) {
   const banner = statusEl({ cls: BANNER[result.category === CATEGORY.INSPECT || result.motors.some((m) => m.status === 'inspect') ? 'inspect' : result.motors.some((m) => m.status === 'difference') ? 'difference' : result.motors.every((m) => m.status === 'completed') ? 'completed' : 'incomplete'], title: result.headline, detail: result.summary });
   const h = banner.querySelector('strong'); if (live) h.id = 'bt-result-headline';
   s.append(banner);
+  const cnt = (st) => result.motors.filter((m) => m.status === st).length;
+  const chips = [['completed', 'ok', 'check', 'completed'], ['difference', '', 'help', 'with a difference'], ['inspect', 'no', 'alert', 'with inspection recommended'], ['incomplete', '', 'clock', 'incomplete'], ['not-run', '', 'dot', 'not tested']]
+    .filter(([st]) => cnt(st)).map(([st, kind, ic, w]) => ({ kind, icon: ic, text: `${cnt(st)} ${cnt(st) === 1 ? 'motor' : 'motors'} ${w}` }));
+  if (chips.length) s.append(tally(chips, { label: 'Result summary' }));
   if (result.reasons.length) { const ul = el('ul', 'dg-reasons'); if (live) ul.id = 'bt-result-reasons'; for (const r of result.reasons) ul.append(el('li', '', r.text)); s.append(ul); }
   for (const n of result.notes) s.append(el('p', 'hint', n));
   s.append(quadDiagram(result));
+  s.append(el('h3', 'dg-sub-title', 'Detailed evidence'));
   const cards = el('div', 'dg-cards'); for (const mo of result.motors) cards.append(motorCard(mo)); s.append(cards);
   const cb = combinedResultBlock(extras.combined || null, { live }); if (cb) s.append(cb);
   const ex = extras.electronics || null;

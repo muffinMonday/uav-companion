@@ -109,6 +109,9 @@ try {
     // Stationary never auto-advances; move to guided tilts
     await p.click('#fs-btn-finish-obs');
     await p.waitForSelector('#fs-btn-confirm-tilt');
+    ok(await p.locator('#fs-tilt-prompt .dv-cue svg.dv-tilt[aria-hidden="true"]').count() === 1 && /Tilt nose down/.test(await text(p, '#fs-tilt-prompt')) && /Do this now|Tilt 1 of 5/i.test(await text(p, '#fs-tilt-prompt')), 'accelerometer: the active tilt is a prominent action callout with a direction cue next to its text');
+    ok((await p.locator('#fs-tilt-progress li').count()) === 5 && (await p.locator('#fs-tilt-progress li[aria-current="step"]').count()) === 1, 'accelerometer: five compact progress items with exactly one current');
+    ok(await p.locator('#fs-viewer-card').isVisible(), 'the 3D aircraft view stays alongside the tilt cue');
     const tiltAngles = [
       { rollDeci: 0, pitchDeci: 250, headingDeg: 0 },
       { rollDeci: 0, pitchDeci: -250, headingDeg: 0 },
@@ -122,6 +125,7 @@ try {
       await p.click('#fs-btn-confirm-tilt');
     }
     await p.waitForSelector('#fs-btn-continue');
+    ok((await p.locator('#fs-review-metrics .dv-metric').count()) >= 4 && /Observation completed/.test(await text(p, '#fs-review-status')) && await p.locator('#fs-review-status [data-kind="completed"] svg').count() === 1, 'review: metric cards with units, and a status chip with icon and word');
     const accReview = await text(p, '#fs-stage-card');
     ok(/Observation completed/.test(accReview) && /filtered counts/.test(accReview) && !/\bhealthy\b|\bfaulty\b/i.test(accReview), 'Accelerometer review reports evidence-based counts without healthy/faulty claims');
 
@@ -136,6 +140,8 @@ try {
     await p.waitForFunction(() => Number(document.querySelector('#fs-metric-3 .fs-metric-v').textContent) >= 12, null, { timeout: 10000 });
     await p.click('#fs-btn-finish-obs');
     await p.waitForSelector('#fs-btn-confirm-rot');
+    ok((await p.locator('#fs-rotation-cues li').count()) === 3 && /Roll[\s\S]*Pitch[\s\S]*Yaw/.test(await text(p, '#fs-rotation-cues')) && /Gently rotate/.test(await text(p, '#fs-rotation-prompt')), 'gyroscope: roll, pitch and yaw cues beside a clear rotation instruction');
+    ok(/counts/.test(await text(p, '#fs-metric-0')) && /separate/i.test(await text(p, '#fs-metric-2')), 'gyro counts stay separate from processed attitude');
     await p.evaluate(() => { window.__synthFc.imu = { acc: [-10, 4, 2048], gyro: [120, -45, 30], mag: [0, 0, 0] }; window.__synthFc.attitude = { rollDeci: 300, pitchDeci: 50, headingDeg: 10 }; });
     await p.waitForTimeout(180);
     await p.click('#fs-btn-confirm-rot');
@@ -188,12 +194,14 @@ try {
     // Optional height-change exercise
     await p.click('#fs-btn-finish-obs');
     await p.waitForSelector('#fs-btn-alt-exercise');
+    ok(await p.locator('#fs-alt-reference[data-phase="set-ref"] svg.dv-alt-svg').count() === 1 && /not a barometer-specific measurement/i.test(await text(p, '#fs-stage-card')) && !/accurate|accuracy of|barometer (is )?(healthy|good|faulty)/i.test(await text(p, '#fs-stage-card')), 'altitude: a vertical reference illustration and an honest reported-estimate note, no barometer health or accuracy claim');
     await p.evaluate(() => { window.__synthFc.altitude = { altitudeCm: 100, varioCmS: 0 }; });
     await p.waitForTimeout(150);
     await p.click('#fs-btn-alt-exercise'); // set reference height
     await p.evaluate(() => { window.__synthFc.altitude = { altitudeCm: 185, varioCmS: 0 }; });
     await p.waitForTimeout(260);
     await p.click('#fs-btn-alt-exercise'); // confirm raised
+    ok(await p.locator('#fs-alt-reference[data-phase="raise"]').count() === 1 || await p.locator('#fs-alt-reference[data-phase="lower"]').count() === 1, 'altitude: the illustration follows the exercise phase');
     await p.evaluate(() => { window.__synthFc.altitude = { altitudeCm: 103, varioCmS: 0 }; });
     await p.waitForTimeout(260);
     await p.click('#fs-btn-alt-exercise'); // confirm lowered -> review
@@ -233,6 +241,7 @@ try {
     await p.click('#fs-btn-continue');
     await p.waitForSelector('#fs-summary-list');
     ok((await p.locator('#fs-summary-list li').count()) === 4, 'session summary lists all 4 stages');
+    ok((await p.locator('#fs-summary-tally .dv-metric').count()) === 4 && (await p.locator('#fs-summary-list li .dv-chip svg').count()) === 4, 'summary: a scannable tally and one icon-plus-word chip per stage');
     await ctx.close();
   }
 
@@ -252,6 +261,7 @@ try {
     await p.waitForSelector('#fs-summary-list');
     const states = await p.locator('#fs-summary-list li').evaluateAll((els) => els.map((e) => [e.dataset.stage, e.dataset.state]));
     ok(states.every(([id, st]) => (id === 'gps' ? st === 'excluded' : st === 'skipped')), 'skipped stages are recorded as skipped (never completed/passed) and GPS stays excluded');
+    ok(/0/.test(await text(p, '#fs-summary-tally .dv-metric:first-child .dv-metric-v')) && /Skipped/.test(await text(p, '#fs-summary-list')), 'skipped stages are not counted as completed observations');
     await ctx.close();
   }
 

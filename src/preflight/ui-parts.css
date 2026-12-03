@@ -324,3 +324,11 @@ html{scroll-padding-bottom:9.5rem} /* scrolled-to controls stay clear of the fix
 }
 /* safety-critical surfaces are never animated or delayed */
 .dg-overlay,.dg-overlay *,.dg-stopbar,.dg-callout[data-kind="safety"],#bt-stophost *{animation-delay:0s!important}
+
+/* counted observations and grouped checks */
+.dg-tally{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:var(--sp-2) 0}
+.dg-tally .dg-state{white-space:normal}
+.dg-check-group{color:var(--muted);font-size:var(--fs-micro);font-weight:var(--fw-bold);letter-spacing:.05em;text-transform:uppercase;margin-left:auto}
+.dg-battery-line,.dg-connline{display:flex;align-items:center;gap:var(--sp-2)}
+.dg-connline{margin:var(--sp-2) 0}
+.dg-battery-line[data-battery="declared-connected"],.dg-battery-line[data-battery="unknown"]{color:var(--no);font-weight:var(--fw-semibold)}

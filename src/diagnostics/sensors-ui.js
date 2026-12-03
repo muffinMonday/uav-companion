@@ -10,7 +10,9 @@
 //  - Persistent 3D viewer instance is created once and switched between schematic (Acc/Gyro) and metric (Altitude)
 //    without destroying and recreating the WebGL context between stages.
 //  - Text goes through textContent (el() builder); no health/fault/airworthiness/GPS-Rescue-Ready claims.
-import { button, el, icon } from '../preflight/ui-parts.js';
+import { button, callout, el, icon } from '../preflight/ui-parts.js';
+import { altitudeReference, metricCard, metricGrid, resultChip, rotationCues, stateChip, tiltCueSvg, tiltProgress, toneChip } from './diag-visuals.js';
+import { resultVisual, stateVisual } from './visual-model.js';
 import { COORD } from './coordinator.js';
 import { identityText } from './hub-ui.js';
 import { evaluateSensorCompatibility, fingerprintFromUid, parseSensorsMask } from './sensor-compat.js';
@@ -78,7 +80,7 @@ export function mountFlightSensors(root, opts) {
 
   // Persistent status banner (interrupted / armed / disconnected / error / stale)
   const banner = el('div', 'fs-banner'); banner.id = 'fs-banner'; banner.setAttribute('role', 'status'); banner.hidden = true;
-  const bannerText = el('p', ''); banner.append(bannerText);
+  const bannerText = el('p', ''); banner.append(icon('alert'), bannerText);
 
   // Stage-specific progressive disclosure card (rebuilt ONLY on discrete screen/stage/substep transitions!)
   const stageCard = el('section', 'dash-card dg-section'); stageCard.id = 'fs-stage-card';
@@ -88,21 +90,24 @@ export function mountFlightSensors(root, opts) {
   const liveHead = el('div', 'fs-card-head');
   const liveTitle = el('h2', 'section-title', 'Live telemetry');
   const freshBadge = el('span', 'badge dg-state'); freshBadge.id = 'fs-fresh-badge';
+  const liveKicker = el('p', 'dg-callout-kicker fs-live-kicker'); liveKicker.append(icon('observe'), el('span', '', 'Live observation'));
   liveHead.append(liveTitle, freshBadge);
+  liveCard.dataset.kind = 'observe';
   const liveGrid = el('div', 'fs-live-grid'); liveGrid.id = 'fs-live-grid';
   const metricSlots = Array.from({ length: 4 }, (_, i) => {
     const box = el('div', 'fs-metric'); box.id = `fs-metric-${i}`;
+    const ic = el('span', 'fs-metric-ic'); ic.setAttribute('aria-hidden', 'true');
     const k = el('span', 'fs-metric-k', '');
     const v = el('span', 'fs-metric-v', '–');
-    box.append(k, v);
+    box.append(ic, k, v);
     liveGrid.append(box);
-    return { box, k, v };
+    return { box, ic, k, v, icName: '' };
   });
   const provBox = el('div', 'fs-provenance'); provBox.id = 'fs-provenance'; provBox.hidden = true;
   const provTitle = el('b', '', '');
   const provNote = el('p', '', '');
   provBox.append(provTitle, provNote);
-  liveCard.append(liveHead, liveGrid, provBox);
+  liveCard.append(liveKicker, liveHead, liveGrid, provBox);
 
   // Persistent 3D aircraft viewer card (created ONCE, reused across Acc/Gyro/Altitude!)
   const viewerCard = el('section', 'dash-card dg-section fs-viewer-card'); viewerCard.id = 'fs-viewer-card'; viewerCard.hidden = true;
@@ -436,7 +441,9 @@ export function mountFlightSensors(root, opts) {
       btn.dataset.stage = id; btn.dataset.state = info.state;
       if (v.screen === 'stage' && v.activeStageId === id) btn.setAttribute('aria-current', 'step');
       btn.disabled = !v.started && info.state === STAGE_STATE.NOT_STARTED;
-      btn.append(el('span', '', `${idx + 1}. ${info.shortTitle}`), el('span', 'fs-step-sub', badge.label));
+      const sv = stateVisual(info.state);
+      const sub = el('span', 'fs-step-sub'); sub.append(icon(sv.icon), document.createTextNode(badge.label));
+      btn.append(el('span', '', `${idx + 1}. ${info.shortTitle}`), sub);
       btn.addEventListener('click', () => {
         stopPolling();
         wf.openStage(id);
@@ -479,12 +486,12 @@ export function mountFlightSensors(root, opts) {
   function makeCardHeader(titleText, helpText) {
     const head = el('div', 'fs-card-head');
     head.append(el('h2', 'section-title', titleText));
-    const q = el('button', 'btn small fs-help-btn', '?');
+    const q = el('button', 'btn small fs-help-btn dg-help-btn', '?');
     q.type = 'button'; q.id = 'fs-help-toggle';
     q.setAttribute('aria-label', `About ${titleText}`);
     q.setAttribute('aria-expanded', String(helpOpen));
     q.setAttribute('aria-controls', 'fs-help-note');
-    const note = el('p', 'fs-help-note', helpText);
+    const note = el('p', 'fs-help-note dg-help-note', helpText);
     note.id = 'fs-help-note';
     note.hidden = !helpOpen;
     q.addEventListener('click', () => {
@@ -501,7 +508,7 @@ export function mountFlightSensors(root, opts) {
     stageCard.append(head, note);
 
     if (cv.state !== COORD.READ_ONLY) {
-      stageCard.append(el('p', '', 'Connect your flight controller over USB power only (remove propellers and keep the aircraft disarmed).'));
+      stageCard.append(callout('action', { title: 'Connect your flight controller over USB power only', body: 'Remove propellers and keep the aircraft disarmed.' }));
       const acts = el('div', 'fs-actions');
       if (cv.canConnect && opts.realAvailable && opts.onConnectReal) acts.append(button('Connect USB', () => opts.onConnectReal(), { id: 'fs-connect-real', primary: true }));
       if (cv.canConnect && opts.onConnectMock) acts.append(button('Connect simulated aircraft', () => opts.onConnectMock(), { id: 'fs-connect-mock', primary: !opts.realAvailable }));
@@ -510,15 +517,15 @@ export function mountFlightSensors(root, opts) {
       return;
     }
 
-    stageCard.append(el('p', '', 'Recommended sequence: Accelerometer → Gyroscope → Barometer & Altitude' + (v.includeGps ? ' → GPS.' : ' (GPS excluded).')));
-    stageCard.append(el('p', 'hint', 'Place the aircraft on a flat, stationary surface with propellers removed and USB power only. Read-only diagnostics do not run while armed.'));
+    stageCard.append(callout('action', { title: 'Recommended sequence: Accelerometer → Gyroscope → Barometer & Altitude' + (v.includeGps ? ' → GPS.' : ' (GPS excluded).'), label: 'Next' }));
+    stageCard.append(callout('safety', { label: 'Before you start', body: 'Place the aircraft on a flat, stationary surface with propellers removed and USB power only. Read-only diagnostics do not run while armed.' }));
 
     // Detected sensor summary (independent MSP_STATUS_EX flags)
     const s = v.sensors;
     const sText = s.known
       ? `Reported sensors (MSP_STATUS_EX): ACC ${s.acc ? 'yes' : 'no'} · GYRO ${s.gyro ? 'yes' : 'no'} · BARO ${s.baro ? 'yes' : 'no'} · GPS ${s.gps ? 'yes' : 'no'}.`
       : 'Sensor presence flags will be verified when checks start.';
-    stageCard.append(el('p', 'hint', sText));
+    stageCard.append(callout('info', { label: 'Reported sensors', body: sText }));
 
     // Optional GPS toggle (enabled by default, toggleable before starting)
     const gpsRow = el('label', 'dg-switch-row');
@@ -556,22 +563,17 @@ export function mountFlightSensors(root, opts) {
     stageCard.append(head, note);
 
     if (st.id === 'accelerometer') {
-      stageCard.append(el('p', '', 'Place the aircraft flat and completely still for the stationary observation (suggested 15–20 s), then follow five gentle physical tilts while watching the 3D model.'));
-      stageCard.append(el('p', 'hint', 'Displays aligned, low-pass filtered accelerometer counts (not raw ADC or calibrated g).'));
+      stageCard.append(callout('action', { title: 'Place the aircraft flat and completely still for the stationary observation (suggested 15–20 s), then follow five gentle physical tilts while watching the 3D model.' }));
+      stageCard.append(callout('info', { body: 'Displays aligned, low-pass filtered accelerometer counts (not raw ADC or calibrated g).' }));
     } else if (st.id === 'gyroscope') {
-      stageCard.append(el('p', '', 'Keep the aircraft completely still on a stable surface for the stationary observation (suggested 20–30 s), then gently rotate it around its axes.'));
-      stageCard.append(el('p', 'hint', 'Displays filtered gyro counts (not unverified degrees per second) separately from fused 3D attitude.'));
+      stageCard.append(callout('action', { title: 'Keep the aircraft completely still on a stable surface for the stationary observation (suggested 20–30 s), then gently rotate it around its axes.' }));
+      stageCard.append(callout('info', { body: 'Displays filtered gyro counts (not unverified degrees per second) separately from fused 3D attitude.' }));
     } else if (st.id === 'altitude') {
-      stageCard.append(el('p', '', 'Monitors Betaflight’s general Reported Altitude Estimate (MSP_ALTITUDE) for 60 s, with an optional gentle 0.5–1 m raise/hold/lower exercise afterwards.'));
-      const b1Note = el('div', 'fs-provenance');
-      b1Note.append(
-        el('b', '', 'Barometer-specific stability test: unavailable'),
-        el('p', '', 'Standard MSP does not expose raw barometric pressure or Betaflight’s altitude_source setting (Phase 0 blocker B-1). The general Reported Altitude Monitor remains available with provenance tracking and discontinuity separation.'),
-      );
-      stageCard.append(b1Note);
+      stageCard.append(callout('action', { title: 'Monitors Betaflight’s general Reported Altitude Estimate (MSP_ALTITUDE) for 60 s, with an optional gentle 0.5–1 m raise/hold/lower exercise afterwards.' }));
+      stageCard.append(callout('attention', { label: 'Not available', title: 'Barometer-specific stability test: unavailable', body: 'Standard MSP does not expose raw barometric pressure or Betaflight’s altitude_source setting (Phase 0 blocker B-1). The general Reported Altitude Monitor remains available with provenance tracking and discontinuity separation.' }));
     } else if (st.id === 'gps') {
-      stageCard.append(el('p', '', 'Keep the aircraft stationary (suggested 60–120 s, preferably outdoors with clear sky) to observe fix status, satellites used, freshness toggle and relative horizontal drift.'));
-      stageCard.append(el('p', 'hint', 'Lack of an indoor fix is normal and not a hardware fault. Coordinates without a 3D fix are never plotted, absolute coordinates are never stored, and this check never declares GPS Rescue Ready.'));
+      stageCard.append(callout('action', { title: 'Keep the aircraft stationary (suggested 60–120 s, preferably outdoors with clear sky) to observe fix status, satellites used, freshness toggle and relative horizontal drift.' }));
+      stageCard.append(callout('info', { body: 'Lack of an indoor fix is normal and not a hardware fault. Coordinates without a 3D fix are never plotted, absolute coordinates are never stored, and this check never declares GPS Rescue Ready.' }));
     }
 
     const acts = el('div', 'fs-actions');
@@ -596,7 +598,7 @@ export function mountFlightSensors(root, opts) {
       : st.id === 'gyroscope' ? 'Keep the aircraft completely still while stationary filtered gyro count offset, variation and drift are recorded.'
         : st.id === 'altitude' ? 'Keep the aircraft at a steady height while the general Reported Altitude Monitor records raw samples and provenance.'
           : 'Keep the aircraft stationary while GPS fix, satellite count, update toggle and relative horizontal drift are observed.';
-    stageCard.append(el('p', '', instr));
+    stageCard.append(callout('action', { title: instr }));
 
     const timerLine = el('p', 'dg-step-now'); timerLine.id = 'fs-timer-line';
     const progBar = el('progress', 'dg-bar'); progBar.id = 'fs-obs-progress'; progBar.max = Math.max(1, st.targetDurationMs); progBar.value = Math.min(st.elapsedMs, st.targetDurationMs);
@@ -646,16 +648,20 @@ export function mountFlightSensors(root, opts) {
     const step = st.currentTiltStep;
     const { head, note } = makeCardHeader(`${v.stepIndex + 1} of ${v.stepCount} · Accelerometer — Guided tilts (${st.tiltIndex + 1} of ${st.tiltTotal})`, 'Gently tilt the aircraft in each prompted direction and confirm once you have tilted it and compared it with the 3D model. This step never advances automatically.');
     stageCard.append(head, note);
+    stageCard.append(tiltProgress(TILT_STEPS, st.tiltResults, st.tiltIndex));
     if (step) {
-      const promptBox = el('div', 'dg-next');
-      promptBox.append(el('h3', 'dg-next-title', step.label), el('p', '', 'Watch the 3D aircraft model below as you hold this gentle tilt, then confirm.'));
+      const promptBox = callout('action', { id: 'fs-tilt-prompt', label: `Tilt ${st.tiltIndex + 1} of ${st.tiltTotal}`, title: step.label, body: 'Watch the 3D aircraft model below as you hold this gentle tilt, then confirm.' });
+      promptBox.classList.add('dg-next', 'fs-cue-callout');
+      promptBox.append(tiltCueSvg(step.id));
       stageCard.append(promptBox);
     }
     if (st.tiltResults.length) {
-      const ul = el('ul', 'fs-tilt-list');
+      const ul = el('ul', 'fs-tilt-list'); ul.id = 'fs-tilt-results';
       for (const r of st.tiltResults) {
         const li = el('li');
-        li.append(el('span', '', r.label), el('b', '', r.userConfirmed ? (r.directional === 'consistent' ? 'Confirmed · direction matched' : r.directional === 'inconsistent' ? 'Confirmed · check direction' : 'Confirmed') : 'Skipped'));
+        const word = r.userConfirmed ? (r.directional === 'consistent' ? 'Confirmed · direction matched' : r.directional === 'inconsistent' ? 'Confirmed · check direction' : 'Confirmed') : 'Skipped';
+        const rv = r.userConfirmed ? (r.directional === 'inconsistent' ? 'attention' : 'ok') : 'neutral';
+        li.append(el('span', '', r.label), toneChip(word, { icon: r.userConfirmed ? (r.directional === 'inconsistent' ? 'alert' : 'check') : 'action', tone: rv }));
         ul.append(li);
       }
       stageCard.append(ul);
@@ -680,12 +686,9 @@ export function mountFlightSensors(root, opts) {
   function renderGyroMovement(st, v) {
     const { head, note } = makeCardHeader(`${v.stepIndex + 1} of ${v.stepCount} · Gyroscope — Guided rotation`, 'Gently rotate the aircraft around roll, pitch and yaw, then let it settle back still. Filtered gyro count excursions are recorded separately from processed 3D attitude movement.');
     stageCard.append(head, note);
-    const promptBox = el('div', 'dg-next');
-    promptBox.append(
-      el('h3', 'dg-next-title', 'Gently rotate the aircraft around roll, pitch and yaw'),
-      el('p', '', 'Observe filtered gyro count spikes while moving and return to quiet counts when still, alongside the separate processed 3D attitude view. Confirm when finished.'),
-    );
-    stageCard.append(promptBox);
+    const promptBox = callout('action', { id: 'fs-rotation-prompt', title: 'Gently rotate the aircraft around roll, pitch and yaw', body: 'Observe filtered gyro count spikes while moving and return to quiet counts when still, alongside the separate processed 3D attitude view. Confirm when finished.' });
+    promptBox.classList.add('dg-next');
+    stageCard.append(promptBox, rotationCues());
     const acts = el('div', 'fs-actions');
     acts.append(button('Confirm rotation observed', () => {
       stopPolling();
@@ -707,9 +710,11 @@ export function mountFlightSensors(root, opts) {
       lower: { title: '3. Lower back to the starting height', body: 'Gently return the aircraft to its original reference height, hold steady, then finish to review repeatability.', cta: 'Confirm returned to baseline' },
     }[st.exercisePhase] || { title: 'Height-change exercise', body: '', cta: 'Finish' };
 
-    const promptBox = el('div', 'dg-next');
-    promptBox.append(el('h3', 'dg-next-title', phaseInfo.title), el('p', '', phaseInfo.body));
+    const promptBox = callout('action', { id: 'fs-alt-prompt', title: phaseInfo.title, body: phaseInfo.body });
+    promptBox.classList.add('dg-next', 'fs-cue-callout');
+    promptBox.append(altitudeReference(st.exercisePhase));
     stageCard.append(promptBox);
+    stageCard.append(callout('info', { body: 'The height shown is the flight controller’s reported altitude estimate, not a barometer-specific measurement; this exercise does not rate sensor accuracy.' }));
 
     const acts = el('div', 'fs-actions');
     acts.append(button(phaseInfo.cta, () => {
@@ -732,10 +737,9 @@ export function mountFlightSensors(root, opts) {
     const { head, note } = makeCardHeader(`${v.stepIndex + 1} of ${v.stepCount} · ${meta.title} — Review`, meta.help);
     stageCard.append(head, note);
 
-    const badgeKind = res.status === FINDING_STATUS.COMPLETED ? 'ok' : (res.status === FINDING_STATUS.REVIEW || res.status === FINDING_STATUS.INTERRUPTED) ? 'no' : '';
-    const statusRow = el('p', '');
-    statusRow.append(el('span', `badge dg-state ${badgeKind}`.trim(), res.statusLabel || res.status));
-    if (res.unit) statusRow.append(document.createTextNode(` · Units: ${res.unit}`));
+    const statusRow = el('p', 'fs-review-status'); statusRow.id = 'fs-review-status';
+    statusRow.append(resultChip(res.status, res.statusLabel || res.status));
+    if (res.unit) statusRow.append(document.createTextNode(` Units: ${res.unit}`));
     stageCard.append(statusRow);
 
     if (res.quality && res.quality.count > 0) {
@@ -744,42 +748,30 @@ export function mountFlightSensors(root, opts) {
 
     // Structured stats table per sensor
     if (st.id === 'accelerometer' && res.axes) {
-      const dl = el('dl', 'dg-readout');
-      dl.append(el('dt', '', 'Derived stationary |a|'), el('dd', '', `${res.magnitudeMedianCounts} counts (SD ${res.magnitudeStdCounts})`));
-      for (const a of res.axes) {
-        dl.append(el('dt', '', `Axis ${a.axis.toUpperCase()} (filtered counts)`), el('dd', '', `mean ${a.mean} · SD ${a.stdDev} · span ${a.span}`));
-      }
-      stageCard.append(dl);
+      const cards = [metricCard('Derived stationary |a|', `${res.magnitudeMedianCounts} counts`, { icon: 'observe', sub: `SD ${res.magnitudeStdCounts}` })];
+      for (const a of res.axes) cards.push(metricCard(`Axis ${a.axis.toUpperCase()} (filtered counts)`, `mean ${a.mean}`, { sub: `SD ${a.stdDev} · span ${a.span}` }));
+      stageCard.append(metricGrid(cards, { id: 'fs-review-metrics' }));
     } else if (st.id === 'gyroscope' && res.axes) {
-      const dl = el('dl', 'dg-readout');
-      for (const a of res.axes) {
-        dl.append(el('dt', '', `Gyro ${a.axis.toUpperCase()} (filtered counts)`), el('dd', '', `offset ${a.meanOffset} · SD ${a.stdDev} · drift ${a.drift ?? '–'}`));
-      }
-      stageCard.append(dl);
+      stageCard.append(metricGrid(res.axes.map((a) => metricCard(`Gyro ${a.axis.toUpperCase()} (filtered counts)`, `offset ${a.meanOffset}`, { icon: 'observe', sub: `SD ${a.stdDev} · drift ${a.drift ?? '–'}` })), { id: 'fs-review-metrics' }));
     } else if (st.id === 'altitude') {
       if (res.barometerSpecificTest) {
-        const bBox = el('div', 'fs-provenance');
-        bBox.append(el('b', '', `Barometer-specific stability test: ${res.barometerSpecificTest.statusLabel}`), el('p', '', res.barometerSpecificTest.reason));
-        stageCard.append(bBox);
+        stageCard.append(callout('attention', { label: 'Not available', title: `Barometer-specific stability test: ${res.barometerSpecificTest.statusLabel}`, body: res.barometerSpecificTest.reason }));
       }
       if (res.stats) {
-        const dl = el('dl', 'dg-readout');
-        dl.append(
-          el('dt', '', 'Probable source'), el('dd', '', res.stats.dominantProvenanceLabel),
-          el('dt', '', 'Median / Variation (SD)'), el('dd', '', `${res.stats.medianM} m · SD ${res.stats.stdDevM} m`),
-          el('dt', '', 'Continuous drift / Jumps'), el('dd', '', `${res.stats.driftM ?? '–'} m · ${res.stats.jumps} jump(s), ${res.stats.sourceSwitches} source switch(es)`),
-        );
-        stageCard.append(dl);
+        stageCard.append(metricGrid([
+          metricCard('Probable source', res.stats.dominantProvenanceLabel, { icon: 'info' }),
+          metricCard('Median / Variation (SD)', `${res.stats.medianM} m`, { icon: 'observe', sub: `SD ${res.stats.stdDevM} m` }),
+          metricCard('Continuous drift / Jumps', `${res.stats.driftM ?? '–'} m`, { sub: `${res.stats.jumps} jump(s), ${res.stats.sourceSwitches} source switch(es)`, tone: res.stats.jumps || res.stats.sourceSwitches ? 'attention' : 'neutral', icon: res.stats.jumps || res.stats.sourceSwitches ? 'alert' : undefined }),
+        ], { id: 'fs-review-metrics' }));
       }
     } else if (st.id === 'gps' && res.stats) {
-      const dl = el('dl', 'dg-readout');
-      dl.append(
-        el('dt', '', '3D fix samples'), el('dd', '', `${res.stats.validFixSamples} of ${res.stats.totalSamples}`),
-        el('dt', '', 'Satellites used'), el('dd', '', `${res.stats.minSat}–${res.stats.maxSat} (latest ${res.stats.latestSat})`),
-        el('dt', '', 'Horizontal drift (relative)'), el('dd', '', res.stats.displacement ? `median ${res.stats.displacement.medianM} m · p95 ${res.stats.displacement.p95M} m · max ${res.stats.displacement.maxM} m` : 'No valid 3D fix plotted'),
-      );
-      if (res.stats.latestPdop !== null) dl.append(el('dt', '', 'Latest pDOP'), el('dd', '', String(res.stats.latestPdop)));
-      stageCard.append(dl);
+      const gc = [
+        metricCard('3D fix samples', `${res.stats.validFixSamples} of ${res.stats.totalSamples}`, { icon: res.stats.validFixSamples > 0 ? 'check' : 'help', tone: res.stats.validFixSamples > 0 ? 'ok' : 'neutral' }),
+        metricCard('Satellites used', `${res.stats.minSat}–${res.stats.maxSat}`, { icon: 'observe', sub: `latest ${res.stats.latestSat}` }),
+        metricCard('Horizontal drift (relative)', res.stats.displacement ? `median ${res.stats.displacement.medianM} m` : 'No valid 3D fix plotted', { icon: res.stats.displacement ? 'observe' : 'help', sub: res.stats.displacement ? `p95 ${res.stats.displacement.p95M} m · max ${res.stats.displacement.maxM} m` : undefined }),
+      ];
+      if (res.stats.latestPdop !== null) gc.push(metricCard('Latest pDOP', String(res.stats.latestPdop), { icon: 'info' }));
+      stageCard.append(metricGrid(gc, { id: 'fs-review-metrics' }));
     }
 
     if (res.findings && res.findings.length) {
@@ -788,7 +780,7 @@ export function mountFlightSensors(root, opts) {
       stageCard.append(ul);
     }
     if (res.limitations && res.limitations.length) {
-      const lim = el('details', 'dg-evidence');
+      const lim = el('details', 'dg-evidence fs-limit-details');
       lim.append(el('summary', '', 'Measurement limitations & provenance notes'));
       const ul = el('ul', 'fs-limits');
       for (const l of res.limitations) ul.append(el('li', '', l));
@@ -814,7 +806,21 @@ export function mountFlightSensors(root, opts) {
   function renderSummaryScreen(v) {
     const { head, note } = makeCardHeader('Flight Sensors — Session summary', 'In-memory summary for this session only. Persistent sensor history will be added in a later phase; Motor Bench history is untouched.');
     stageCard.append(head, note);
-    stageCard.append(el('p', 'hint', 'Select any stage below to revisit its review without repeating measurements. Observations are evidence-based and never declare flight readiness or component health.'));
+    stageCard.append(callout('info', { body: 'Select any stage below to revisit its review without repeating measurements. Observations are evidence-based and never declare flight readiness or component health.' }));
+    // a scannable tally: each kind of outcome stays separate (a skipped, unavailable, incomplete or interrupted stage is never counted as a completed observation)
+    const tally = { completed: 0, review: 0, incomplete: 0, unavailable: 0, skipped: 0, interrupted: 0 };
+    for (const sid of STAGE_IDS) {
+      const inf = v.stages[sid];
+      if (inf.state === STAGE_STATE.EXCLUDED) continue;
+      const k = inf.result ? resultVisual(inf.result.status).kind : (inf.state === STAGE_STATE.SKIPPED ? 'skipped' : inf.state === STAGE_STATE.UNAVAILABLE ? 'unavailable' : inf.state === STAGE_STATE.INTERRUPTED ? 'interrupted' : 'incomplete');
+      if (k === 'variation') tally.review += 1; else tally[k] = (tally[k] || 0) + 1;
+    }
+    stageCard.append(metricGrid([
+      metricCard('Observation completed', String(tally.completed), { icon: 'check', tone: tally.completed ? 'ok' : 'neutral' }),
+      metricCard('Review suggested', String(tally.review), { icon: 'alert', tone: tally.review ? 'attention' : 'neutral' }),
+      metricCard('Incomplete / interrupted', String(tally.incomplete + tally.interrupted), { icon: 'help', tone: tally.interrupted ? 'no' : 'neutral' }),
+      metricCard('Skipped / unavailable', String(tally.skipped + tally.unavailable), { icon: 'action' }),
+    ], { id: 'fs-summary-tally', cls: 'dv-metric-grid-4' }));
 
     const ul = el('ul', 'fs-summary-list'); ul.id = 'fs-summary-list';
     for (const id of STAGE_IDS) {
@@ -822,7 +828,7 @@ export function mountFlightSensors(root, opts) {
       const li = el('li', 'fs-summary-row'); li.dataset.stage = id; li.dataset.state = info.state;
       const left = el('div');
       const statusText = info.result ? info.result.statusLabel : (STAGE_BADGE[info.state]?.label || info.state);
-      left.append(el('b', '', `${info.title} `), el('span', 'badge dg-state', statusText));
+      left.append(el('b', '', `${info.title} `), info.result ? resultChip(info.result.status, statusText) : stateChip(info.state, statusText));
       if (info.result && info.result.findings && info.result.findings[0]) {
         left.append(el('p', 'hint', info.result.findings[0]));
       } else if (info.state === STAGE_STATE.EXCLUDED) {
@@ -952,9 +958,14 @@ export function mountFlightSensors(root, opts) {
       progBar.value = Math.min(st.elapsedMs, st.targetDurationMs);
     }
 
-    const setSlot = (idx, k, val) => {
-      metricSlots[idx].k.textContent = k;
-      metricSlots[idx].v.textContent = val;
+    const setSlot = (idx, k, val, vis) => {
+      const slot = metricSlots[idx];
+      slot.k.textContent = k;
+      slot.v.textContent = val;
+      // a compact icon and tone for observation cards (GPS); replaced only when it changes, never on every tick
+      const name = vis ? vis.icon : '';
+      if (slot.icName !== name) { slot.icName = name; if (name) slot.ic.replaceChildren(icon(name)); else slot.ic.replaceChildren(); }
+      slot.box.dataset.tone = vis ? vis.tone : '';
     };
 
     provBox.hidden = st.id !== 'altitude';
@@ -1035,10 +1046,10 @@ export function mountFlightSensors(root, opts) {
         });
         latestDisp = relPts[relPts.length - 1].distM;
       }
-      setSlot(0, 'Fix status', g ? (g.fix ? '3D fix' : 'No 3D fix') : '–');
-      setSlot(1, 'Satellites used', g ? String(g.numSat) : '–');
-      setSlot(2, 'Relative displacement', latestDisp !== null ? `${fmt2(latestDisp)} m` : 'Not plotted (no fix)');
-      setSlot(3, 'Position freshness', g ? (g.freshUpdate ? 'Updating' : 'No new GPS update') : '–');
+      setSlot(0, 'Fix status', g ? (g.fix ? '3D fix' : 'No 3D fix') : '–', { icon: g && g.fix ? 'check' : 'help', tone: g && g.fix ? 'ok' : 'neutral' });
+      setSlot(1, 'Satellites used', g ? String(g.numSat) : '–', { icon: 'observe', tone: 'neutral' });
+      setSlot(2, 'Relative displacement', latestDisp !== null ? `${fmt2(latestDisp)} m` : 'Not plotted (no fix)', { icon: latestDisp !== null ? 'observe' : 'help', tone: 'neutral' });
+      setSlot(3, 'Position freshness', g ? (g.freshUpdate ? 'Updating' : 'No new GPS update') : '–', { icon: g && g.freshUpdate ? 'check' : 'clock', tone: g && g.freshUpdate ? 'ok' : 'neutral' });
       if (!chartCard.hidden) {
         ensureGpsPlot().update({
           points: relPts,

@@ -6,7 +6,7 @@
 //      blockers and required actions first, passed checks folded into a completed group;
 //   3. Readiness summary          a plain-language headline, what to do next, one primary action, troubleshooting only if relevant.
 // Wording rule (backlog "Product wording"): never "safe to fly", airworthy, certified or a guaranteed result.
-import { button, checkRow, confirmRow, countWord, el, plural, section, statusEl } from './ui-parts.js';
+import { button, checkRow, confirmRow, countWord, el, plural, section, statusEl, tally } from './ui-parts.js';
 
 // Kept for callers and tests that name the raw gate statuses; the screen itself uses the words in ui-parts STATUS.
 export const STATUS_LABEL = Object.freeze({ pass: 'Passed', warn: 'Check', fail: 'Blocked', unknown: 'Not confirmed' });
@@ -46,6 +46,11 @@ const PLAIN = Object.freeze({
   telemetry: { passed: 'Motor telemetry is readable.', note: 'DShot error statistics are not available with the battery disconnected. They are checked again once the aircraft is powered.', action: 'The telemetry does not match the number of motors.', unavailable: 'Motor telemetry could not be read.' },
 });
 
+// The checks, grouped for scanning: which part of the aircraft or setup each one is about. Order is fixed so rows of one group sit together.
+const GROUPS = Object.freeze({ transport: 'Connection', firmware: 'Connection', 'approved-aircraft': 'Connection', arming: 'Arming', 'motor-count': 'Motors', protocol: 'Motors', bidir: 'Motors', '3d': 'Motors', poles: 'Motors', telemetry: 'Telemetry' });
+const GROUP_ORDER = ['Connection', 'Arming', 'Motors', 'Telemetry'];
+const byGroup = (a, b) => GROUP_ORDER.indexOf(a.group || 'Connection') - GROUP_ORDER.indexOf(b.group || 'Connection');
+
 // Raw readiness status to the screen's vocabulary. `warn` is acceptable by policy (it is carried by the later live checks), so it
 // reads as Passed with a note; `unknown` is a check that could not be established.
 export function gateView(g) {
@@ -58,7 +63,7 @@ export function gateView(g) {
   else text = p.unavailable || g.why || '';
   if (g.status === 'fail' && g.manual && p.action && p.action !== g.manual) text = `${p.action} ${g.manual}`;
   return {
-    id: g.id, title: g.title, status, text, note: g.status === 'warn',
+    id: g.id, title: g.title, status, text, note: g.status === 'warn', group: GROUPS[g.id] || 'Connection',
     evidence: [['Found', g.detected], ['Required', g.required], ['Why it matters', g.why], ['What to do', g.manual], ['Status code', g.status + (g.hardwareUnverified ? ' (not yet verified on hardware)' : '')]],
   };
 }
@@ -68,13 +73,25 @@ export function readinessModel(report, attestations = {}, extraChecks = []) {
   const att = attestations || {};
   const confirmations = CONFIRMATIONS.map((c) => ({ ...c, checked: att[c.key] === true }));
   const auto = (report && report.gates ? report.gates : []).filter((g) => g.id !== 'battery' && !(g.id === 'arming' && g.needsAttestation));
-  const views = [...auto.map(gateView), ...extraChecks];
+  const views = [...auto.map(gateView), ...extraChecks.map((x) => ({ group: GROUPS[x.id] || 'Connection', ...x }))].sort(byGroup);
   const rank = { action: 0, unavailable: 1, unconfirmed: 1, checking: 2, passed: 3 };
   const needs = views.filter((v) => v.status !== 'passed').sort((a, b) => rank[a.status] - rank[b.status]);
   const passed = views.filter((v) => v.status === 'passed');
   const missing = confirmations.filter((c) => !c.checked);
   const remaining = needs.length + missing.length;
   return { confirmations, needs, passed, missing, remaining, views };
+}
+
+// Counted observations: what passed, what needs action, what could not be established (icon and words; the lists below carry the detail).
+export function readinessTally(model) {
+  const n = (k) => model.views.filter((v) => v.status === k).length;
+  const pass = n('passed'), act = n('action'), unk = model.views.length - pass - act;
+  return tally([
+    { kind: 'ok', icon: 'check', text: `${pass} of ${model.views.length} checks passed` },
+    ...(act ? [{ kind: 'no', icon: 'alert', text: `${act} ${plural(act, 'check needs', 'checks need')} action` }] : []),
+    ...(unk ? [{ kind: '', icon: 'help', text: `${unk} not confirmed` }] : []),
+    { kind: model.missing.length ? 'info' : 'ok', icon: model.missing.length ? 'clock' : 'check', text: `${model.confirmations.length - model.missing.length} of ${model.confirmations.length} confirmations` },
+  ], { label: 'Readiness summary', id: 'bt-tally' });
 }
 
 export function summaryText(model) {
@@ -138,7 +155,7 @@ export function renderReadiness(root, ctx) {
   const t = summaryText(model);
   const banner = statusEl({ cls: t.kind, title: t.headline, detail: t.detail }); banner.id = 'bt-summary'; banner.dataset.remaining = String(model.remaining);
   banner.setAttribute('role', 'status');
-  sum.append(banner);
+  sum.append(banner, readinessTally(model));
   for (const n of ctx.below || []) sum.append(n);
   if (ctx.troubleshooting && ctx.troubleshooting.length && model.remaining > 0) {
     const d = el('details', 'dg-trouble'); d.id = 'bt-trouble'; d.append(el('summary', '', 'Troubleshooting'));
@@ -183,7 +200,7 @@ export function renderProgressive(root, ctx) {
 
   const t = summaryText(model);
   const banner = statusEl({ cls: t.kind, title: t.headline, detail: t.detail }); banner.id = 'bt-summary'; banner.dataset.remaining = String(model.remaining); banner.setAttribute('role', 'status');
-  card.append(banner);
+  card.append(banner, readinessTally(model));
 
   if (stage === 'readiness') {
     if (model.needs.length) { // blocking failures first and prominent

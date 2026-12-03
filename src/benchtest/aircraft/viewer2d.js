@@ -26,7 +26,9 @@ export function createViewer2d(host, { onMotorTap = () => {} } = {}) {
   const stage = svg('g'); const board = svg('g'); const motors = svg('g');
   const metricGroup = svg('g', { display: 'none' });
   root.append(stage, metricGroup);
-  stage.append(svg('rect', { x: -26, y: -40, width: 52, height: 80, rx: 14, class: 'av2-body' }), svg('path', { d: 'M -14 -40 L 0 -62 L 14 -40 Z', class: 'av2-nose' }), svg('text', { x: 0, y: -66, class: 'av2-front', 'text-anchor': 'middle' }, 'FRONT'));
+  stage.append(svg('rect', { x: -26, y: -40, width: 52, height: 80, rx: 14, class: 'av2-body' }), svg('path', { d: 'M -14 -40 L 0 -62 L 14 -40 Z', class: 'av2-nose' }), svg('text', { x: 0, y: -66, class: 'av2-front', 'text-anchor': 'middle' }, 'FRONT'),
+    // the FPV camera at the front and the antenna mount at the rear, so the top-down drawing matches the 3D quad's front/back
+    svg('rect', { x: -8, y: -50, width: 16, height: 9, rx: 2, class: 'av2-nose' }), svg('circle', { cx: 0, cy: 36, r: 4, class: 'av2-fc-arrow' }));
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) stage.append(svg('line', { x1: 0, y1: 0, x2: sx * 2.1 / Math.SQRT2 * S, y2: sz * 2.1 / Math.SQRT2 * S, class: 'av2-arm' }));
   stage.append(board, motors);
   host.replaceChildren(root);

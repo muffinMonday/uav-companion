@@ -77,3 +77,11 @@ export function motorDetail(g, live = {}, result = null) {
   } else rows.push(['Observed in the last test', 'not tested in this session']);
   return rows;
 }
+
+// ---- the compact on-model tag: only "M1".."M4" (plus a status glyph) beside the motor. Everything else (RPM, status, position, direction) is in the selected-motor panel.
+// The tag sits OUTSIDE the propeller and the spin arrow, on the motor's outward diagonal, and is depth tested so it can never be drawn over an arrow.
+export const TAG = Object.freeze({ w: 0.6, h: 0.32, out: 1.32, up: 0.05, canvasW: 160, canvasH: 80 });
+export function tagPlacement(m, { out = TAG.out, up = TAG.up } = {}) { return { x: (m.x > 0 ? 1 : -1) * out, y: up, z: (m.z > 0 ? 1 : -1) * out }; }
+// distance from the motor axis to the nearest edge of the tag, against the arrow and propeller radii
+export function tagClearance(p, { arrowR, propR }) { return Math.hypot(p.x, p.z) - Math.hypot(TAG.w, TAG.h) / 2 - Math.max(arrowR, propR); }
+export const tagText = (m) => `M${m.number}${m.glyph ? ' ' + m.glyph : ''}`;

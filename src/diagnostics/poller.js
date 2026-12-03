@@ -160,6 +160,7 @@ export function createSensorPoller({ lease, clock = defaultClock, onSample = () 
       else best.nextDue = t1 + effectiveInterval(best);
 
       if (prevState !== best.state) onStreamState(best.name, best.state, snapshotStats()[best.name]);
+      if (best.name === 'MSP_ATTITUDE') { const pf = globalThis.__attPerf; if (pf && typeof pf.sample === 'function') pf.sample(t1, elapsed, 'sensors'); } // optional timing probe, present only with ?perf=1 (milliseconds only)
       onSample({ name: best.name, value, ts: t1, rttMs: elapsed, intervalMs: best.lastIntervalMs, epoch, seq: mySeq });
     } catch (err) {
       const t1 = clock.now();

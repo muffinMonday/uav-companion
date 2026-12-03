@@ -81,6 +81,13 @@ export function callout(kind, { title, body, label, id, cls = '' } = {}) {
   return d;
 }
 
+// ---- a compact row of counted observations: [{ kind: 'ok'|'no'|'unk'|'info'|'', icon, text }]. Each chip has an icon and words.
+export function tally(items, { label = 'Summary', id } = {}) {
+  const d = el('div', 'dg-tally'); d.setAttribute('role', 'group'); d.setAttribute('aria-label', label); if (id) d.id = id;
+  for (const it of items) { const b = el('span', `badge dg-state ${it.kind || ''}`.trim()); b.append(icon(it.icon || 'dot'), document.createTextNode(it.text)); d.append(b); }
+  return d;
+}
+
 // ---- the same expandable-help pattern everywhere: a small "?" button with its own accessible label, and a note that opens beside it.
 export function helpToggle({ id, noteId, label, text, open = false, cls = '', onToggle }) {
   const btn = el('button', `btn small dg-help-btn ${cls}`.trim(), '?'); btn.type = 'button'; if (id) btn.id = id;
@@ -180,13 +187,14 @@ export function confirmRow({ id, attest, label, help, checked, onChange }) {
 }
 
 // ---- an automatic check row: icon, title, status word, short explanation, expandable technical evidence
-export function checkRow({ id, title, status, text, evidence = [] }) {
+export function checkRow({ id, title, status, text, evidence = [], group }) {
   const s = STATUS[status] || STATUS.unconfirmed;
   const li = el('li', `dg-check dg-${status}`); li.dataset.gate = id; li.dataset.status = status;
   if (status === 'passed' && firstTime('chk:' + id) && !calmMotion()) li.classList.add('dg-new'); // a brief emphasis the first time a check passes
   const head = el('div', 'dg-check-head');
   const ic = el('span', 'dg-check-icon'); ic.append(icon(s.icon));
   head.append(ic, el('b', 'dg-check-title', title), statusBadge(status));
+  if (group) { li.dataset.group = group; head.append(el('small', 'dg-check-group', group)); }
   li.append(head);
   if (text) li.append(el('p', 'dg-check-text', text));
   const rows = evidence.filter(([, v]) => v);
