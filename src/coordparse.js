@@ -114,3 +114,19 @@ export function parseCoordinates(input) {
   if (!r.ok) return r;
   return { ok: true, swapped, candidates: candidates(lat, lon) };
 }
+
+/**
+ * One coordinate typed into its own field (the marker edit form): plain decimal degrees, optionally signed ("-33.8688", "+114.3", ".5", "30."), nothing else.
+ * `axis` is 'lat' (-90..90) or 'lon' (-180..180). Returns { ok: true, value } or { ok: false, error } with a message fit to show under the field.
+ * Blank, a name, two numbers, an exponent, Infinity/NaN and out-of-range values are all refused; nothing is rounded here (the store keeps 6 decimals, about 0.1 m).
+ */
+export function parseCoordField(text, axis) {
+  const label = axis === 'lat' ? 'Latitude' : 'Longitude', max = axis === 'lat' ? 90 : 180;
+  const t = typeof text === 'string' ? text.trim().replace(/[−–—]/g, '-') : '';
+  if (!t) return { ok: false, error: `${label} is required.` };
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(t)) return { ok: false, error: `${label} must be a decimal number such as ${axis === 'lat' ? '30.5928 or -33.8688' : '114.3055 or -118.2437'}.` };
+  const value = Number(t);
+  if (!Number.isFinite(value)) return { ok: false, error: `${label} must be a finite number.` };
+  if (Math.abs(value) > max) return { ok: false, error: `${label} must be between -${max} and ${max}.` };
+  return { ok: true, value };
+}

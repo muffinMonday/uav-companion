@@ -86,7 +86,32 @@ export const NOT_SUB = new Set(['home', 'hotel', 'residence']);
 export const isSub = (item) => item?.isSub === true;
 export const isMain = (item) => item?.isSub !== true;
 /** The stop number to show for a marker: a Side Quest has no stop number (its `order` only says where it sits among its siblings). */
-export const stopNo = (item) => (isSub(item) ? undefined : item.order);
+export const stopNo = (item, nums) => (isSub(item) ? undefined : nums?.get(item.id) ?? item.order);
+
+/**
+ * THE itinerary order of two main stops: stored `order` ascending (a marker with none after those with one), ties by creation time (earliest first), then id.
+ * Every list, badge, chain and route that orders the stops of a day uses this one comparison, so duplicate, missing and gapped `order` values sort the same way everywhere.
+ */
+export const byItinerary = (a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || String(a.created).localeCompare(String(b.created)) || String(a.id).localeCompare(String(b.id));
+
+/**
+ * The effective stop numbers of a day's main stops, worked out at read time (nothing is stored): Map id -> 1..n.
+ * A stop of a trip with a date takes its place in `byItinerary` order among the stops of its trip and date, counting from 1 without gaps, so a stop with no stored
+ * `order` (an import, an older marker) still has a number, and duplicate or gapped orders become 1, 2, 3. Left out (no number here): Side Quests, the Home marker, markers with no
+ * trip or no date (they keep a stored `order`, if any, through stopNo) and an Accommodation with no stored `order` (it is an overnight link, not a stop of the day).
+ */
+export function stopNumbers(items) {
+  const groups = new Map();
+  for (const i of items) {
+    if (!isMain(i) || i.type === 'residence' || !i.tripId || !i.date || (i.type === 'hotel' && i.order === undefined)) continue;
+    const k = `${i.tripId}|${i.date}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(i);
+  }
+  const nums = new Map();
+  for (const g of groups.values()) g.sort(byItinerary).forEach((i, n) => nums.set(i.id, n + 1));
+  return nums;
+}
 
 /**
  * Validates one raw item (from storage or an import). Returns a clean item or null.
@@ -217,9 +242,9 @@ export function sortForList(items, mode = listMode(items)) {
   if (mode === 'plain') return items.slice().sort(byNewest);
   const big = Number.POSITIVE_INFINITY;
   const num = (a, b, k) => (a[k] ?? big) - (b[k] ?? big);
-  if (mode === 'day') return items.slice().sort((a, b) => num(a, b, 'day') || num(a, b, 'order') || byNewest(a, b));
+  if (mode === 'day') return items.slice().sort((a, b) => num(a, b, 'day') || byItinerary(a, b));
   const dkey = (i) => i.date ?? '9999-99-99';
-  return items.slice().sort((a, b) => dkey(a).localeCompare(dkey(b)) || num(a, b, 'day') || num(a, b, 'order') || byNewest(a, b));
+  return items.slice().sort((a, b) => dkey(a).localeCompare(dkey(b)) || num(a, b, 'day') || byItinerary(a, b));
 }
 
 /** "Thu 12 Nov", with the year when it is not this year (or the range crosses years). Dates are calendar dates, so no time zone applies. */

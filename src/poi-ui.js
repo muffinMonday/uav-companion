@@ -1,7 +1,7 @@
 // Points of interest on the map: placing, listing, editing, moving, backup. Data and storage live in poi.js.
 import { log } from './log.js';
 import L from 'leaflet';
-import { KEY, TRIPS_KEY, TYPES, TYPE_GROUPS, groupOf, typeOf, pinSvg, createStore, toGeoJSON, parseGeoJSON, sortForList, posInt, isoDate, listMode, groupLabel, dateLabel, isMain, isSub, stopNo, NOT_SUB } from './poi.js';
+import { KEY, TRIPS_KEY, TYPES, TYPE_GROUPS, groupOf, typeOf, pinSvg, createStore, toGeoJSON, parseGeoJSON, sortForList, posInt, isoDate, listMode, groupLabel, dateLabel, isMain, isSub, stopNo, stopNumbers, NOT_SUB } from './poi.js';
 import { createMarkerWeather, formatWhen, rainOutlook } from './markerweather.js';
 import { createMarkerElevation } from './elevation.js';
 import { getPrivacy, onPrivacyChange } from './privacy.js';
@@ -9,11 +9,11 @@ import { createCheckin, checkinCell, checkinStamp } from './checkin-ui.js';
 import { reduced, EASE } from './motion.js';
 import { getWindLimit } from './weather.js';
 import { getDistanceSettings, setDistanceSettings, onDistanceSettings } from './units.js';
-import { BASE_TYPES, needsDistance, nearestBases, beyondRange, fmtDistance, compass, toDisplay, fromDisplay, haversineM } from './distance.js';
+import { BASE_TYPES, needsDistance, nearestBases, beyondRange, fmtDistance, compass, bearingDeg, toDisplay, fromDisplay, haversineM } from './distance.js';
 import { sortTrips, tripSummary, tripDatesLabel, outsideTrip, todayISO, tripPhase } from './trips.js';
 import { loadPrefs, savePrefs } from './prefs.js';
 import { visitGroups, visitLabel } from './places.js';
-import { dayInfo, dayText, tripSequence, defaultParent, sideQuestPatch, mainStopPatch, sideQuestMap } from './trips.js';
+import { dayInfo, dayText, shownStopNo, tripSequence, defaultParent, sideQuestPatch, mainStopPatch, sideQuestMap } from './trips.js';
 import { mapLinkIcons } from './maplinks-ui.js';
 import { MODES } from './maplinks.js';
 import { planMove, planSideMove, stepSideIndex, stepSlot, groupKey, addDays } from './reorder.js';
@@ -32,7 +32,7 @@ import { selectionLegs } from './route/legs.js';
 import { createRouter } from './route/router.js';
 import { createSpider } from './spider.js';
 import { createRouteRenderer } from './route/render.js';
-import { fmtDuration } from './route/geometry.js';
+import { fmtDuration, layoutLabels, cumulative } from './route/geometry.js';
 
 const $ = (id) => document.getElementById(id);
 const HOLD_MS = 380; // press and hold this long before a pin can be moved
@@ -46,7 +46,7 @@ const makeIcon = (type, tripColor, seq = '', visits = 0, side = null) => L.divIc
   iconSize: [30, 40], iconAnchor: [15, 38],
 });
 /** Short form for the pin: "D2·3", "D2" or "#3"; '' when the marker has neither a day nor a stop. */
-const seqBadge = (it, trip) => { const d = dayInfo(it, trip)?.day, n = stopNo(it); return d !== undefined ? `D${d}${n !== undefined ? `·${n}` : ''}` : n !== undefined ? `#${n}` : ''; };
+const seqBadge = (it, trip, nums) => { const d = dayInfo(it, trip)?.day, n = shownStopNo(it, trip, nums); return d !== undefined ? `D${d}${n !== undefined ? `·${n}` : ''}` : n !== undefined ? `#${n}` : ''; };
 /** "Day 2 · Stop 3", or just one of them, or '' when the marker is not part of an itinerary. */
 
 export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, showWeather, locateOnce, panel }) {
@@ -66,6 +66,7 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
   let suppressClick = false;
   let visitMap = new Map();   // id -> every marker at the same spot (two or more), see places.js
   let sideMap = { byParent: new Map(), orphans: [] }; // Side Quests under their parent main stops (trips.js sideQuestMap)
+  let stopNums = new Map();   // effective stop number of each numbered main stop (poi.js stopNumbers), recomputed with the Side Quests
   let subParent = new Map();  // Side Quest id -> its parent's id (a Side Quest with no parent is not in it)
   let expandedParent = null;  // the main stop whose Side Quests are unfolded in the lists (one at a time)
   const expansion = newExpansion(); // which trips and days are open in the saved list: this page only, so every reload starts folded (poi-model.js)
@@ -384,7 +385,7 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
     if (!plan) return false;
     const res = store.setMany(plan.items);
     const m = plan.moved;
-    const where = targetKey === 'none' ? 'out of the itinerary' : `to ${[m.date && dateLabel({ date: m.date }), tripLabel(m, tripOf(m))].filter(Boolean).join(' · ')}`;
+    const where = targetKey === 'none' ? 'out of the itinerary' : `to ${[m.date && dateLabel({ date: m.date }), tripLabel(m, tripOf(m), stopNums)].filter(Boolean).join(' · ')}`;
     toast(`Moved “${m.name}” ${where}.${res.ok ? '' : ' The browser would not store it.'}`, 10000, { label: 'Undo', run: () => { store.setMany(res.previous); toast('Move undone.', 3000); } });
     return true;
   }
@@ -583,7 +584,7 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
     markCard(b, it.id); // highlighted while this marker (or, for a parent, one of its Side Quests) is selected
     const t = el('span', 't');
     const detail = it.note ? it.note.split('\n')[0] : `${fmt(it.lat)}, ${fmt(it.lon)}`;
-    const when = [gmode === 'day' ? (stopNo(it) !== undefined && `Stop ${stopNo(it)}`) : tripLabel(it, tripOf(it)), gmode === 'date' && it.endDate && dateLabel(it)].filter(Boolean).join(' · ');
+    const when = [gmode === 'day' ? (stopNo(it, stopNums) !== undefined && `Stop ${stopNo(it, stopNums)}`) : tripLabel(it, tripOf(it), stopNums), gmode === 'date' && it.endDate && dateLabel(it)].filter(Boolean).join(' · ');
     const name = el('b', '', it.name);
     if (isSub(it)) name.append(' ', el('span', 'badge', 'Side Quest'));
     if (it.unverified) name.append(' ', el('span', 'badge', 'Unverified'));
@@ -664,6 +665,21 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
 
   /** Straight-line distance to the nearest home point and the nearest hotel whose dates fit, in a marker window. */
   function renderDist(box, id) {
+    renderBaseDist(box, id);
+    // a Side Quest's own entry: how far it is from the main stop it hangs from (straight line, same haversine and units as the dotted link on the map)
+    const it = store.get(id), parent = it && isSub(it) ? store.get(subParent.get(id)) : null;
+    if (!parent) return;
+    const { units } = getDistanceSettings(), m = sideDistanceM(parent, it);
+    const row = el('div', 'dist-row side-dist'), ic = el('span', 'dist-ic');
+    ic.innerHTML = pinSvg(parent.type); // built from constants only
+    ic.firstChild.setAttribute('width', '16'); ic.firstChild.setAttribute('height', '21');
+    const txt = el('div', 'dist-txt');
+    txt.append(el('div', 'dist-v', `${fmtDistance(m, units)} from ${parent.name}`), el('small', '', 'Straight line to its main stop'));
+    txt.title = `Straight line, bearing ${Math.round(bearingDeg(it.lat, it.lon, parent.lat, parent.lon))}°. Not a driving distance.`;
+    row.append(ic, txt);
+    box.prepend(row); box.hidden = false;
+  }
+  function renderBaseDist(box, id) {
     box.replaceChildren();
     const it = store.get(id);
     if (!it || !needsDistance(it)) { box.hidden = true; return; }
@@ -975,6 +991,7 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
   // ---------- markers ----------
   const tripOf = (it) => (it.tripId ? store.getTrip(it.tripId) : null);
   function computeSide(items) {
+    stopNums = stopNumbers(items); // effective stop numbers (poi.js): badges, lists and routes all read the same ones
     sideMap = sideQuestMap(items);
     subParent = new Map();
     for (const [pid, list] of sideMap.byParent) for (const s of list) subParent.set(s.id, pid);
@@ -988,20 +1005,48 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
     return !!pid && !(showAllSide || selecting || pid === expandedParent || pid === focusParent());
   }
   const sideOf = (it) => ({ sub: isSub(it), hidden: sideHidden(it), count: sideMap.byParent.get(it.id)?.length ?? 0 });
-  const iconOf = (it) => makeIcon(it.type, tripColor(it), isSub(it) ? '' : seqBadge(it, tripOf(it)), visitCount(it.id), sideOf(it));
-  const sigOf = (it) => { const s = sideOf(it); return `${it.type}|${tripColor(it) ?? ''}|${isSub(it) ? '' : seqBadge(it, tripOf(it))}|${visitCount(it.id)}|${s.sub ? 1 : 0}${s.hidden ? 1 : 0}${s.count}`; };
+  const iconOf = (it) => makeIcon(it.type, tripColor(it), isSub(it) ? '' : seqBadge(it, tripOf(it), stopNums), visitCount(it.id), sideOf(it));
+  const sigOf = (it) => { const s = sideOf(it); return `${it.type}|${tripColor(it) ?? ''}|${isSub(it) ? '' : seqBadge(it, tripOf(it), stopNums)}|${visitCount(it.id)}|${s.sub ? 1 : 0}${s.hidden ? 1 : 0}${s.count}`; };
   const sideLinks = L.layerGroup().addTo(map); // dotted lines from the Side Quests on show to their main stop
+  /** Straight-line distance between a Side Quest and its main stop, in metres (haversine; never a route, never a request). */
+  const sideDistanceM = (parent, s) => haversineM(parent.lat, parent.lon, s.lat, s.lon);
+  /** The words on a Side Quest link: the displacement, marked with ↔ so it is never read as a driving distance. */
+  const sideLabelText = (m, units) => `↔ ${fmtDistance(m, units)}`;
   function drawSideLinks() {
     sideLinks.clearLayers();
+    const shown = [];
     for (const pid of new Set([expandedParent, focusParent()])) {
       const parent = pid && store.get(pid);
       if (!parent) continue;
       for (const s of sideMap.byParent.get(pid) ?? []) {
-        if (sideHidden(s) || !shownOnMap(parent) || !shownOnMap(s)) continue; // a link never outlives either end
+        if (sideHidden(s) || !shownOnMap(parent) || !shownOnMap(s)) continue; // a link never outlives either end (nor does its distance label)
         L.polyline([[parent.lat, parent.lon], [s.lat, s.lon]], { color: tripColor(parent) ?? '#546e7a', weight: 2, opacity: 0.8, dashArray: '2 6', interactive: false }).addTo(sideLinks);
+        shown.push({ parent, s });
       }
     }
+    if (!shown.length) return;
+    // one compact label per link, near its middle, placed by the route labels' own collision rules (route/geometry.js layoutLabels): clear of the other labels and the pins
+    const { units } = getDistanceSettings(), b = ((map._rot?.bearing?.() ?? 0) * Math.PI) / 180, cos = Math.cos(b), sin = Math.sin(b);
+    const screen = (p) => ({ x: p.x * cos - p.y * sin, y: p.x * sin + p.y * cos });
+    const lp = (o) => { const q = map.latLngToLayerPoint([o.lat, o.lon]); return { x: q.x, y: q.y }; };
+    const items = shown.map(({ parent, s }) => {
+      const pts = [lp(parent), lp(s)], { cum, total } = cumulative(pts), m = sideDistanceM(parent, s), t = sideLabelText(m, units);
+      return { key: s.id, parent, s, m, text: t, pts, cum, texts: { full: t, compact: t }, span: [0, total] };
+    });
+    const pinBoxes = [...markers].filter(([id, mk]) => layer.hasLayer(mk) && !sideHidden(store.get(id))).map(([, mk]) => { const s = screen(map.latLngToLayerPoint(mk.getLatLng())); return { x: s.x, y: s.y - 18, w: 32, h: 44 }; });
+    const placed = layoutLabels(items, { screen, obstacles: pinBoxes });
+    for (const it of items) {
+      const spot = placed.get(it.key);
+      if (!spot || spot.omitted) continue;
+      const lab = el('span', 'dist-label-text side-label', spot.text);
+      lab.style.borderColor = tripColor(it.parent) ?? '#546e7a';
+      lab.title = `Straight-line distance, not a road distance`;
+      lab.setAttribute('role', 'img'); lab.setAttribute('aria-label', `Straight-line distance from ${it.s.name} to ${it.parent.name}, ${fmtDistance(it.m, units)}. Not a road distance`);
+      lab.dataset.state = 'displacement';
+      L.marker(map.layerPointToLatLng([spot.x, spot.y]), { icon: L.divIcon({ className: 'dist-label side-label-box', html: lab, iconSize: null }), interactive: false, keyboard: false }).addTo(sideLinks);
+    }
   }
+  map.on('zoomend', () => { if (sideLinks.getLayers().length) drawSideLinks(); }); // label places are worked out in screen pixels
   /** Unfolds the Side Quests of one main stop in the lists (and on the map), or folds them all (null). */
   function setExpanded(id) {
     const next = id && sideMap.byParent.has(id) ? id : null;
@@ -1151,20 +1196,25 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
   const content = createMarkerContent({
     photos: () => markerPhotos,
     store, cin, elev, toast, checkPoint, zoneSummary, weatherButton, showWeather, tripOf, iconOf, sigOf, eyeLabel, renderDist, renderStats, addVisit, convert, remove, openPopup, selectMarker, setDetails, setWindowMode, goTo,
-    detailsOn: () => detailsOn, expanded: () => expanded, markers: () => markers, visitMap: () => visitMap, sideMap: () => sideMap, subParent: () => subParent,
+    stopNums: () => stopNums, markerMoved, detailsOn: () => detailsOn, expanded: () => expanded, markers: () => markers, visitMap: () => visitMap, sideMap: () => sideMap, subParent: () => subParent,
     newTripHandler: () => newTripHandler, setWxLine: (line) => { wxLine = line; },
     closeWindow, startMove: (id) => move?.start(id),
   });
   // staged Move (Review 01 S7). Save uses the drag's own update and invalidation; see marker-move.js
+  /** What follows a marker's coordinates being saved (staged Move, or the Latitude / Longitude fields of the edit form): the pin goes to the stored spot and the old forecast and elevation are dropped. */
+  function markerMoved(id, item) {
+    const m = markers.get(id);
+    if (m) m.setLatLng([item.lat, item.lon]); // the pin is not re-read from the store on a change
+    mw.invalidate(id); // the old forecast and elevation belong to the old spot
+    elev.invalidate(id);
+    mw.refresh([id]);
+  }
   function applyStagedMove(id, lat, lon) {
     const m = markers.get(id);
     if (m) m.setLatLng([lat, lon]);
     const res = store.update(id, { lat, lon }); // persists and emits: routes, distance lines, spider fan, list and shared sync follow, as for a drag
     if (!res.item) return res;
-    if (m) m.setLatLng([res.item.lat, res.item.lon]); // the pin is not re-read from the store on a change
-    mw.invalidate(id); // the old forecast and elevation belong to the old spot
-    elev.invalidate(id);
-    mw.refresh([id]);
+    markerMoved(id, res.item);
     return res;
   }
   const move = createMarkerMove({ map, panel, get: (id) => store.get(id), apply: applyStagedMove, isShared: (it) => !!store.getTrip(it.tripId)?.shared, closeWindow, reopen: (id) => openPopup(id), toast });

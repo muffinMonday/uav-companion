@@ -1,5 +1,5 @@
 // Helpers for trips: wording, length, ordering and a date check. Pure functions; storage is in poi.js.
-import { dateLabel, listMode, sortForList, isMain, isSub } from './poi.js';
+import { dateLabel, listMode, sortForList, isMain, isSub, byItinerary, stopNo } from './poi.js';
 import { countryName } from './countries.js';
 import { daysBetween, addDays } from './dates.js';
 import { haversineM } from './distance.js';
@@ -92,6 +92,11 @@ export function dayInfo(item, trip) {
   if (item.day !== undefined) return { day: item.day, last: item.day, derived: false };
   return null;
 }
+/**
+ * The stop number to show for a marker: its effective number (poi.js stopNumbers) when it falls on a day of its trip, else only a stored `order`.
+ * A marker dated outside its trip is in no day of the itinerary, so it is not given a number it never had.
+ */
+export const shownStopNo = (item, trip, nums) => stopNo(item, dayInfo(item, trip) ? nums : undefined);
 /** "Day 2", "Day 1–3" or ''. */
 export const dayText = (info) => (info ? (info.last > info.day ? `Day ${info.day}–${info.last}` : `Day ${info.day}`) : '');
 
@@ -125,7 +130,7 @@ export function tripPhase(trip, today) {
   return !s ? 'undated' : s.state === 'upcoming' ? 'upcoming' : 'active';
 }
 
-const byStop = (a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || String(a.created).localeCompare(String(b.created));
+const byStop = byItinerary;
 
 /**
  * A trip laid out by day: { days: [{ day, date, stops, km }], undated, outside }.

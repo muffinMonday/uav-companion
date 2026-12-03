@@ -9,7 +9,7 @@ import { loadPrefs, savePrefs } from './prefs.js';
 import { onSwipe, atTop } from './swipe.js';
 import { routeLinks } from './maplinks-ui.js';
 import { MODES, MAX_STOPS } from './maplinks.js';
-import { typeOf } from './poi.js';
+import { typeOf, stopNumbers } from './poi.js';
 import { checkinCell } from './checkin-ui.js';
 import { whenText } from './sessions.js';
 import { mascotEl } from './mascot-ui.js';
@@ -163,13 +163,13 @@ export function initDashboard({ poi, panel, trips, cloud = {}, shared = false, s
       c.append(ul);
     }
     if (status.state === 'now' && tripLength(trip)) { // under way: today's stops
-      const day = planDays(store.items(), trip).days[status.day - 1];
+      const day = planDays(store.items(), trip).days[status.day - 1], nums = stopNumbers(store.items());
       if (day?.stops.length) {
         const list = el('div', 'dash-today');
         list.append(el('small', '', 'Today'));
         for (const s of day.stops) {
           const b = el('button', 'dash-stop'); b.type = 'button';
-          b.append(el('span', 'plan-n', s.order !== undefined ? String(s.order) : '•'), el('span', '', s.name));
+          b.append(el('span', 'plan-n', nums.has(s.id) ? String(nums.get(s.id)) : s.order !== undefined ? String(s.order) : '•'), el('span', '', s.name));
           b.addEventListener('click', () => { if (isPhone()) setState('peek'); poi.openMarker(s.id); }); // on a phone the map needs the room
           const line = el('div', 'dash-stop-row'); line.append(b);
           const cell = checkinCell({ cin: poi.checkin, store, id: s.id, ns: 'dash' }); // Check in, or what was recorded

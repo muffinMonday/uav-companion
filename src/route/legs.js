@@ -1,7 +1,7 @@
 // Itinerary legs: which directed hops between stops are drawn on the map. Pure functions, no map or storage.
 // This is the sequencing that poi-ui.js used to do inline (chain of a day, overnight links through a hotel); routing never changes it,
 // it only changes the geometry, distance and duration of a leg.
-import { isMain } from '../poi.js';
+import { isMain, stopNumbers, byItinerary } from '../poi.js';
 import { addDays } from '../dates.js';
 
 /**
@@ -9,13 +9,13 @@ import { addDays } from '../dates.js';
  * checked in) is a stop of the chain, so a day that goes airport, hotel, street is drawn airport > hotel > street. The Home marker is never part of it,
  * and neither is an Accommodation with no stop number (older data): that one is drawn only as an overnight link.
  */
-export function chainOf(items, tripId, date) {
-  return items.filter((i) => i.tripId === tripId && i.date === date && isMain(i) && i.order !== undefined && i.type !== 'residence')
-    .sort((a, b) => a.order - b.order || String(a.created).localeCompare(String(b.created)));
+export function chainOf(items, tripId, date, nums = stopNumbers(items)) {
+  // a stop with no stored order still has an effective stop number (poi.js stopNumbers), so it can never drop out of the chain and silently suppress its legs
+  return items.filter((i) => i.tripId === tripId && i.date === date && isMain(i) && nums.has(i.id)).sort(byItinerary);
 }
 
 /** The days of a trip that have stops, in order. */
-export const stopDates = (items, tripId) => [...new Set(items.filter((i) => i.tripId === tripId && i.date && isMain(i) && i.order !== undefined && i.type !== 'hotel' && i.type !== 'residence').map((i) => i.date))].sort();
+export const stopDates = (items, tripId, nums = stopNumbers(items)) => [...new Set(items.filter((i) => i.tripId === tripId && i.date && isMain(i) && nums.has(i.id) && i.type !== 'hotel').map((i) => i.date))].sort();
 
 const end = (m) => ({ id: m.id, lat: m.lat, lon: m.lon });
 /** One directed leg. `bold`: the selected marker's own legs; `overnight`: a link between days (through a hotel or straight to the next day). */
@@ -35,15 +35,15 @@ export function chainLegs(chain, selId, tripId) {
  * `it` is the selected marker (or null); `tripDrawn(tripId)` says whether the trip is on the map (a hidden trip draws nothing).
  */
 export function selectionLegs({ items, it, shownDay, tripDrawn }) {
-  const day = [], selected = [];
+  const day = [], selected = [], nums = stopNumbers(items);
   if (shownDay && tripDrawn(shownDay.tripId)) {
-    const chain = chainOf(items, shownDay.tripId, shownDay.date);
+    const chain = chainOf(items, shownDay.tripId, shownDay.date, nums);
     if (chain.length >= 2) day.push(...chainLegs(chain, null, shownDay.tripId));
   }
   if (!it?.tripId || !it.date || !tripDrawn(it.tripId)) return { day, selected };
-  const tripId = it.tripId, chain = chainOf(items, tripId, it.date);
+  const tripId = it.tripId, chain = chainOf(items, tripId, it.date, nums);
   if (chain.length >= 2) selected.push(...chainLegs(chain, it.id, tripId));
-  const dates = stopDates(items, tripId);
+  const dates = stopDates(items, tripId, nums);
   const over = (a, b) => selected.push(makeLeg(a, b, tripId, { bold: true, overnight: true }));
   const hotels = items.filter((h) => h.tripId === tripId && h.type === 'hotel' && h.date);
   const hotelFor = (night) => hotels.find((h) => h.date <= night && night <= (h.endDate && h.endDate > h.date ? addDays(h.endDate, -1) : h.date));
@@ -52,17 +52,17 @@ export function selectionLegs({ items, it, shownDay, tripDrawn }) {
   const arrivalInto = () => {
     const hotel = hotelFor(addDays(it.date, -1));
     if (hotel) { if (hotel.id !== it.id) over(hotel, it); }
-    else if (di > 0) { const before = chainOf(items, tripId, dates[di - 1]); if (before.length) over(before[before.length - 1], it); }
+    else if (di > 0) { const before = chainOf(items, tripId, dates[di - 1], nums); if (before.length) over(before[before.length - 1], it); }
   };
   if (it.type === 'hotel') {
     if (at < 0) { // an Accommodation with no stop number: a leg in from the last stop of its first day
       const d = [...dates].reverse().find((x) => x <= it.date);
-      if (d) { const c = chainOf(items, tripId, d); if (c.length) over(c[c.length - 1], it); }
+      if (d) { const c = chainOf(items, tripId, d, nums); if (c.length) over(c[c.length - 1], it); }
     } else if (at === 0 && di >= 0) arrivalInto(); // checked in first thing: it follows the night before (otherwise the chain already leads into it)
     // out to the first stop of the day it checks out
     const morning = it.endDate && it.endDate > it.date ? it.endDate : addDays(it.date, 1);
     const next = dates.find((x) => x >= morning);
-    if (next) { const c = chainOf(items, tripId, next); if (c.length) over(it, c[0]); }
+    if (next) { const c = chainOf(items, tripId, next, nums); if (c.length) over(it, c[0]); }
     return { day, selected };
   }
   if (at < 0) return { day, selected };
@@ -71,7 +71,7 @@ export function selectionLegs({ items, it, shownDay, tripDrawn }) {
   if (at === chain.length - 1 && di >= 0) {
     const hotel = hotelFor(it.date);
     if (hotel) { if (!chain.some((x) => x.id === hotel.id)) over(it, hotel); }
-    else if (di < dates.length - 1) { const after = chainOf(items, tripId, dates[di + 1]); if (after.length) over(it, after[0]); }
+    else if (di < dates.length - 1) { const after = chainOf(items, tripId, dates[di + 1], nums); if (after.length) over(it, after[0]); }
   }
   return { day, selected };
 }

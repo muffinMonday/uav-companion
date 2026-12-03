@@ -1,9 +1,10 @@
 // The content of the marker window (view and edit form) as a plain DOM builder. It was the body of popupContent in poi-ui.js; moved here unchanged
 // (Review 01 S3) so a host other than a Leaflet popup can show it. It creates no popup: the host passes what it can do (close, update).
 // Everything that lives in poi-ui.js (the store, the marker layer, the open window's state and the actions) comes in through `d`, read when needed, never copied.
-import { typeOf, TYPE_GROUPS, pinSvg, sortForList, posInt, isoDate, listMode, dateLabel, isMain, isSub, stopNo, NOT_SUB } from './poi.js';
-import { sortTrips, tripDatesLabel, outsideTrip, dayInfo, dayText, tripSequence } from './trips.js';
+import { typeOf, TYPE_GROUPS, pinSvg, sortForList, posInt, isoDate, listMode, dateLabel, isMain, isSub, NOT_SUB } from './poi.js';
+import { sortTrips, tripDatesLabel, outsideTrip, dayInfo, dayText, tripSequence, shownStopNo } from './trips.js';
 import { visitLabel } from './places.js';
+import { parseCoordField } from './coordparse.js';
 import { mapLinkIcons } from './maplinks-ui.js';
 import { markerActions, popupLayout, panelLayout, panelActions } from './marker-actions.js';
 import { el, statusEl, disclaimer, toolBar } from './cards.js';
@@ -13,7 +14,7 @@ import { checkinStamp } from './checkin-ui.js';
 import { forgetWeatherPage } from './weather-carousel.js';
 
 export const fmt = (v) => v.toFixed(5);
-export const tripLabel = (it, trip) => [dayText(dayInfo(it, trip)), stopNo(it) !== undefined && `Stop ${stopNo(it)}`].filter(Boolean).join(' · ');
+export const tripLabel = (it, trip, nums) => [dayText(dayInfo(it, trip)), shownStopNo(it, trip, nums) !== undefined && `Stop ${shownStopNo(it, trip, nums)}`].filter(Boolean).join(' · ');
 
 /**
  * `d` = {
@@ -63,7 +64,7 @@ export function createMarkerContent(d) {
       close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
       close.addEventListener('click', () => host.close());
       root.append(toggle, close);
-      const trip0 = tripLabel(it, store.getTrip(it.tripId));
+      const trip0 = tripLabel(it, store.getTrip(it.tripId), d.stopNums());
       const phone = window.matchMedia('(max-width: 520px)').matches;
       // the eye: the same setting as the map button and the switch in the Points of Interest tab
       const panel = host.actions === 'panel'; // the adaptive host: Navigate and the actions go under the heading, not in the bar and the coordinate row
@@ -113,7 +114,7 @@ export function createMarkerContent(d) {
         const strip = el('div', 'pop-visits');
         strip.append(el('span', 'pop-visits-label', `${visits.length} visits here`));
         for (const v of visits) {
-          const chip = el('button', 'chip visit-chip', visitLabel(v, { trip: store.getTrip(v.tripId), tripName: v.tripId && v.tripId !== it.tripId ? store.getTrip(v.tripId)?.name ?? '' : '' }));
+          const chip = el('button', 'chip visit-chip', visitLabel(v, { nums: d.stopNums(), trip: store.getTrip(v.tripId), tripName: v.tripId && v.tripId !== it.tripId ? store.getTrip(v.tripId)?.name ?? '' : '' }));
           chip.type = 'button';
           if (v.id === id) chip.setAttribute('aria-current', 'true');
           else chip.addEventListener('click', () => goTo(v.id));
@@ -185,7 +186,7 @@ export function createMarkerContent(d) {
           const b = el('button', 'pop-seq-btn'); b.type = 'button';
           b.textContent = arrow === '‹' ? `‹ ${word}` : `${word} ›`;
           if (!target) { b.disabled = true; return b; }
-          const where = [dayText(dayInfo(target, tripOf(target))), stopNo(target) !== undefined && `Stop ${stopNo(target)}`].filter(Boolean).join(' · ');
+          const where = [dayText(dayInfo(target, tripOf(target))), shownStopNo(target, tripOf(target), d.stopNums()) !== undefined && `Stop ${shownStopNo(target, tripOf(target), d.stopNums())}`].filter(Boolean).join(' · ');
           b.title = `${word} stop: ${target.name}${where ? ` (${where})` : ''}`;
           b.setAttribute('aria-label', b.title);
           b.addEventListener('click', () => goTo(target.id));
@@ -211,6 +212,20 @@ export function createMarkerContent(d) {
         type.append(og);
       }
       const note = el('textarea'); note.maxLength = 500; note.value = it.note; note.rows = 3;
+      // Coordinates: decimal degrees, checked as they are typed and again on Save (nothing is stored until then). The store keeps 6 decimals (sanitize in poi.js).
+      const latIn = el('input'), lonIn = el('input');
+      for (const [inp, v, nm] of [[latIn, it.lat, 'Latitude'], [lonIn, it.lon, 'Longitude']]) { inp.type = 'text'; inp.inputMode = 'decimal'; inp.autocomplete = 'off'; inp.spellcheck = false; inp.value = String(v); inp.setAttribute('aria-label', `${nm} in decimal degrees`); }
+      latIn.name = 'lat'; lonIn.name = 'lon';
+      const coordErr = el('small', 'form-hint warn coord-err'); coordErr.setAttribute('role', 'alert'); coordErr.hidden = true;
+      /** Parses both fields, paints the inline error and aria-invalid, returns { lat, lon } or null. */
+      const checkCoords = () => {
+        const a = parseCoordField(latIn.value, 'lat'), b = parseCoordField(lonIn.value, 'lon');
+        latIn.setAttribute('aria-invalid', String(!a.ok)); lonIn.setAttribute('aria-invalid', String(!b.ok));
+        const msg = [a.ok ? '' : a.error, b.ok ? '' : b.error].filter(Boolean).join(' ');
+        coordErr.textContent = msg; coordErr.hidden = !msg;
+        return a.ok && b.ok ? { lat: a.value, lon: b.value } : null;
+      };
+      latIn.addEventListener('input', checkCoords); lonIn.addEventListener('input', checkCoords);
       // The stop is optional. The day is not typed in: it follows from the date and the trip's start date.
       const order = el('input'); order.type = 'number'; order.min = '1'; order.max = '999'; order.step = '1'; order.placeholder = 'optional'; order.value = it.order ?? '';
       // Dates are optional too. The end date is for a stay of several days (a hotel), and only makes sense after a start date.
@@ -301,7 +316,7 @@ export function createMarkerContent(d) {
       const save = el('button', 'btn small primary', 'Save'); save.type = 'submit';
       const cancel = el('button', 'btn small', 'Cancel'); cancel.type = 'button';
       // The form's own values are the only record of "unsaved": compared with what they were when the form opened. Nothing is stored before Save.
-      const snapshot = () => JSON.stringify([name.value, type.value, note.value, order.value, date.value, endDate.value, tripPick.value, subBox.checked, nearPick.value]);
+      const snapshot = () => JSON.stringify([name.value, type.value, latIn.value.trim(), lonIn.value.trim(), note.value, order.value, date.value, endDate.value, tripPick.value, subBox.checked, nearPick.value]);
       const opened = snapshot();
       let ask = null, lastField = name;
       form.addEventListener('focusin', (e) => { if (!ask?.contains(e.target)) lastField = e.target; });
@@ -323,17 +338,23 @@ export function createMarkerContent(d) {
       if (host.guardEdit) host.edit = { leave };
       cancel.addEventListener('click', () => { if (host.guardEdit) leave(); else setTimeout(view, 0); }); // deferred for the same reason as Edit (popup)
       acts.append(save, cancel);
-      form.append(lab('Name', name), lab('Type', type), subLost, subLab, tripLab, nearLab, when, dayLine, trip, hint, el('small', 'form-hint', 'Trip, dates and stop are all optional. Use an end date for a stay of several days.'), lab('Note', note), acts);
+      const where = el('div', 'two coord-row'); where.append(lab('Latitude', latIn), lab('Longitude', lonIn));
+      form.append(lab('Name', name), lab('Type', type), where, coordErr, subLost, subLab, tripLab, nearLab, when, dayLine, trip, hint, el('small', 'form-hint', 'Trip, dates and stop are all optional. Use an end date for a stay of several days.'), lab('Note', note), acts);
       form.addEventListener('submit', (e) => {
         e.preventDefault();
+        const pos = checkCoords();
+        if (!pos) { (parseCoordField(latIn.value, 'lat').ok ? lonIn : latIn).focus({ preventScroll: true }); return; } // inline message is up; nothing is saved
         const sub = subBox.checked && !NOT_SUB.has(type.value);
+        const moved = pos.lat !== it.lat || pos.lon !== it.lon;
         const res = store.update(id, {
+          ...(moved && pos),
           name: name.value, type: type.value, note: note.value, order: sub ? (isSub(it) ? it.order : undefined) : posInt(order.value), date: isoDate(date.value), endDate: isoDate(endDate.value),
           isSub: sub, parentId: sub ? (nearPick.value || null) : null,
           tripId: type.value === 'residence' ? null : (tripPick.value || null), // a Home marker is never in a trip
         });
         if (!res.item) { toast('Could not save that change.'); return; }
         if (!res.ok) toast('Changed for now, but the browser would not store it. Export your markers to keep them.');
+        if (moved) d.markerMoved(id, res.item); // pin, forecast, elevation: the same follow-up as a drag or a staged Move
         const m = d.markers().get(id);
         if (m) {
           m.setIcon(iconOf(res.item)); m._sig = sigOf(res.item);

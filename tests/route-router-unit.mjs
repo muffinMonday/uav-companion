@@ -195,3 +195,39 @@ ok(s.router.peek(leg('a', 'b', { la: 30.6005 })) === null, 'peek never returns a
   const second = s3.router.resolve(l).result;
   ok(second.state === 'road' && second !== first, 'a route fetched again is a new object (a new stored row)');
 }
+
+// ---------- one itinerary, mixed road and straight-line legs; provider unavailable; cache kept; a moved stop; no repeated retries
+{
+  const A = leg('a', 'b'), B = { ...leg('b', 'c'), from: { id: 'b', lat: 30.7, lon: 114.4 }, to: { id: 'c', lat: 30.8, lon: 114.5 } };
+  const C = { ...leg('c', 'd'), from: { id: 'c', lat: 30.8, lon: 114.5 }, to: { id: 'd', lat: 30.9, lon: 114.6 } };
+  const day = [A, B, C];
+  // nothing known and no provider at all: every leg is still a drawable straight line with a distance
+  const none = createRouter({ storage: mem(), now: () => 1 });
+  ok(day.every((l) => { const r = none.resolve(l); return r.result.state === 'fallback' && r.result.coords.length === 2 && r.result.distanceM > 0 && r.result.durationS === null && !r.pending; }), 'no provider: every leg of the day is a straight line with its haversine distance');
+  // the provider answers for the first leg only and refuses the rest: a mixed itinerary
+  s = setup({ behaviour: (l) => (l.from.id === 'a' ? { source: 'provider', route: rowFor(l, 15500) } : err('no_route', 422)) });
+  s.router.ensure(day); await settle();
+  const states = day.map((l) => s.router.resolve(l).result.state).join();
+  ok(states === 'road,fallback,fallback', 'mixed: a road for the leg that has one, straight lines for the others, all in one day');
+  ok(day.every((l) => { const x = s.router.resolve(l); return !x.pending; }) && s.router.resolve(A).result.distanceM === 15500, 'nothing is left pending and the road keeps its own distance (never replaced by the straight-line one)');
+  const asked = s.calls.invoke.length;
+  s.router.ensure(day); s.router.ensure(day); await settle();
+  ok(s.calls.invoke.length === asked, 'redrawing the same day asks for nothing again: the road is cached, the refusals are remembered');
+  // the provider goes away (offline, rate limited): the cached road survives and the others stay straight lines, without a retry storm
+  s.set(() => err('provider_limit', 429)); s.clock.adv(30 * 60_000);
+  const D = { ...leg('d', 'e'), from: { id: 'd', lat: 30.9, lon: 114.6 }, to: { id: 'e', lat: 31.0, lon: 114.7 } };
+  s.router.ensure([A, D]); await settle();
+  ok(s.router.resolve(A).result.state === 'road' && s.router.resolve(D).result.state === 'fallback' && s.router.resolve(D).result.reason === 'provider_limit', 'provider unavailable: the cached road is kept, the new leg falls back and says why');
+  const n1 = s.calls.invoke.length;
+  s.router.ensure([D, { ...D, id: 'x' }]); await settle();
+  ok(s.calls.invoke.length === n1, 'while the provider is limiting, no further request is made (the existing pause)');
+  // moving a stop: the legs that touch it get new identities (their old roads can never be shown), unrelated cached roads stay
+  const movedB = { ...A, to: { ...A.to, lat: A.to.lat + 0.01 } };
+  ok(routeKey(movedB) !== routeKey(A) && s.router.resolve(movedB).result.state === 'fallback' && s.router.resolve(movedB).result.key === routeKey(movedB), 'a moved stop: the old road is not reused, the new leg is a straight line until its road is known');
+  ok(s.router.resolve(A).result.state === 'road' && s.router.peek(A) !== null && s.router.peek(movedB) === null, 'the unmoved leg keeps its cached road; peek never asks');
+  ok(routeKey({ ...A, to: { ...A.to, lat: A.to.lat + 1e-7 } }) === routeKey(A), 'a change below about 1 m (the 5th decimal) keeps the cache entry');
+  // overnight / accommodation links are ordinary legs to the router: the same fallback applies
+  const over = { id: 'h>d', tripId: 't1', from: { id: 'h', lat: 30.82, lon: 114.52 }, to: { id: 'd', lat: 30.9, lon: 114.6 }, overnight: true };
+  const ov = createRouter({ storage: mem(), now: () => 1 }).resolve(over).result;
+  ok(ov.state === 'fallback' && ov.coords.length === 2 && ov.distanceM > 0, 'an overnight leg falls back to a straight line like any other');
+}

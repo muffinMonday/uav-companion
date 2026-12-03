@@ -88,3 +88,18 @@ r = P('https://www.google.com/maps/place/Somewhere'); ok(r.ok === false && /No c
 r = P('https://www.google.com/maps/@95.0,114.3,15z'); ok(r.ok === false && /out of range/.test(r.error), 'a link with impossible coordinates is refused');
 r = P('https://example.com/page'); ok(r.ok === false, 'any other link: no coordinates found');
 r = P('http://'); ok(r === null || r.ok === false, 'a broken link does not crash');
+
+// ---------- one coordinate typed into its own field (marker edit form)
+{
+  const { parseCoordField: F } = await load('src/coordparse.js');
+  const v = (t, a) => { const r = F(t, a); return r.ok ? r.value : null; };
+  ok(v('30.5928', 'lat') === 30.5928 && v(' 114.3055 ', 'lon') === 114.3055, 'field: plain decimal degrees, spaces around are fine');
+  ok(v('-33.8688', 'lat') === -33.8688 && v('-118.2437', 'lon') === -118.2437 && v('+12.5', 'lat') === 12.5 && v('−45.5', 'lat') === -45.5, 'field: negative and signed values, including a typographic minus');
+  ok(v('.5', 'lat') === 0.5 && v('30.', 'lat') === 30 && v('0', 'lon') === 0 && v('-0', 'lon') === 0, 'field: ".5", "30." and zero');
+  ok(v('90', 'lat') === 90 && v('-90', 'lat') === -90 && v('180', 'lon') === 180 && v('-180', 'lon') === -180, 'field: the limits themselves are valid');
+  ok(!F('90.000001', 'lat').ok && !F('-91', 'lat').ok && !F('180.5', 'lon').ok && !F('-181', 'lon').ok && F('91', 'lat').error.includes('between -90 and 90'), 'field: latitude beyond 90 and longitude beyond 180 are refused with the range');
+  ok(F('', 'lat').error === 'Latitude is required.' && F('   ', 'lon').error === 'Longitude is required.' && !F(undefined, 'lat').ok && !F(null, 'lon').ok, 'field: blank is refused');
+  ok(['abc', '12abc', '1,5', '12 34', '30.5, 114.3', '1e5', '--5', '5-', '0x10', '1.2.3', 'NaN', 'Infinity', '-Infinity', '30.59N', '30°35′'].every((t) => !F(t, 'lat').ok), 'field: malformed and non-finite text is refused (one plain number only)');
+  ok(!F('1e999', 'lon').ok && !F('9'.repeat(400), 'lon').ok, 'field: a number too large to be finite is refused');
+  ok(v('30.123456789', 'lat') === 30.123456789, 'field: precision is not cut here (the store keeps 6 decimals)');
+}

@@ -2,7 +2,7 @@
 // A trip groups markers; distances from a waypoint to a hotel or home point stay inside its trip. Data is in poi.js.
 import { COUNTRIES, countryCode, countryName } from './countries.js';
 import { sortTrips, tripSummary, tripLength, tripStatus, countdownLabel, todayISO, isPastTrip, planDays, tripWarnings, warningsLine, dayInfo, dayText, sideQuestMap, comingTrips } from './trips.js';
-import { formatDate, typeOf, MAX_NOTES, MAX_CHECKLIST } from './poi.js';
+import { formatDate, typeOf, stopNumbers, MAX_NOTES, MAX_CHECKLIST } from './poi.js';
 import { getDistanceSettings } from './units.js';
 import { fmtDistance } from './distance.js';
 import { createTripWeather, weatherInfo, forecastSpots } from './tripweather.js';
@@ -339,13 +339,14 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
     // the days
     const units = getDistanceSettings().units;
     const plan = planDays(items, t);
+    const nums = stopNumbers(items); // effective stop numbers: the same ones the map badges use
     const limit = getWindLimit();
     const sm = sideQuestMap(items); // each main stop's Side Quests, folded under it until it is tapped
     const stopRow = (it, day, dragKey, parentId) => { // dragKey: the date of the day page it is on (rows there can be held and dragged)
       const row = el('button', 'plan-stop'); row.type = 'button';
       poi.cards.mark(row, it.id); // highlighted while this marker (or, for a parent, one of its Side Quests) is selected
       const info = dayInfo(it, t);
-      const mark = el('span', 'plan-n', it.isSub ? '↳' : it.order !== undefined ? String(it.order) : '•');
+      const mark = el('span', 'plan-n', it.isSub ? '↳' : info && nums.has(it.id) ? String(nums.get(it.id)) : it.order !== undefined ? String(it.order) : '•');
       const text = el('span', 'plan-name');
       text.append(el('b', '', it.name), el('small', '', [typeOf(it.type).label, day === undefined && it.date && formatDate(it.date), info && info.last > info.day && dayText(info)].filter(Boolean).join(' · ')));
       const z = zoneChecks.get(t.id)?.get(it.id);
