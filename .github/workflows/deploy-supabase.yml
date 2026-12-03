@@ -126,7 +126,7 @@ jobs:
           set -e
           for f in $(node scripts/supabase-deploy.mjs functions); do
             echo "Deploying $f"
-            npx --yes supabase@3.4.0 functions deploy "$f"
+            npx --yes supabase@3.4.0 functions deploy "$f" --yes
           done
 
       - name: Record the outcome
