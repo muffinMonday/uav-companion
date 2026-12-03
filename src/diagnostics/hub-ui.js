@@ -57,9 +57,10 @@ export function mountHub(root, opts) {
   usb.append(usbLine, usbNote, usbActions);
 
   const cards = el('ul', 'hub-cards'); cards.setAttribute('aria-label', 'Diagnostic modules');
-  const card = (id, titleText, text, action) => {
+  const card = (id, iconName, titleText, text, action) => {
     const li = el('li', 'dash-card hub-card'); li.id = id;
-    li.append(el('h2', 'section-title', titleText), el('p', '', text));
+    const pic = el('span', 'hub-card-icon'); pic.setAttribute('aria-hidden', 'true'); pic.append(icon(iconName, 'hub-icon'));
+    li.append(pic, el('h2', 'section-title', titleText), el('p', 'hub-card-text', text));
     if (action) li.append(action);
     return li;
   };
@@ -70,10 +71,10 @@ export function mountHub(root, opts) {
   const sensorsNote = el('p', 'hint hub-card-note'); sensorsNote.id = 'hub-sensors-note';
   const motorsNote = el('p', 'hint hub-card-note'); motorsNote.id = 'hub-motors-note';
   cards.append(
-    card('hub-card-sensors', 'Flight Sensors', 'Guided accelerometer, gyroscope, barometer/altitude and optional GPS checks. Read-only.', sensorsBtn),
-    card('hub-card-receiver', 'Receiver', 'Receiver configuration and a guided stick and switch check. Read-only.', unavailable('hub-open-receiver')),
-    card('hub-card-motors', 'Motors & ESCs', 'Guided, low-output motor test with propellers removed, and ESC inspection.', motorsBtn),
-    card('hub-card-history', 'History', 'Results saved on this device. No flight controller needed.', historyBtn),
+    card('hub-card-sensors', 'imu', 'Flight Sensors', 'Guided accelerometer, gyroscope, barometer/altitude and optional GPS checks. Read-only.', sensorsBtn),
+    card('hub-card-receiver', 'radio', 'Receiver', 'Receiver configuration and a guided stick and switch check. Read-only.', unavailable('hub-open-receiver')),
+    card('hub-card-motors', 'motor', 'Motors & ESCs', 'Guided, low-output motor test with propellers removed, and ESC inspection.', motorsBtn),
+    card('hub-card-history', 'history', 'History', 'Results saved on this device. No flight controller needed.', historyBtn),
   );
   cards.children[0].append(sensorsNote);
   cards.children[2].append(motorsNote);
