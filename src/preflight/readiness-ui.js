@@ -6,7 +6,7 @@
 //      blockers and required actions first, passed checks folded into a completed group;
 //   3. Readiness summary          a plain-language headline, what to do next, one primary action, troubleshooting only if relevant.
 // Wording rule (backlog "Product wording"): never "safe to fly", airworthy, certified or a guaranteed result.
-import { checkRow, confirmRow, countWord, el, plural, section, statusEl } from './ui-parts.js';
+import { button, checkRow, confirmRow, countWord, el, plural, section, statusEl } from './ui-parts.js';
 
 // Kept for callers and tests that name the raw gate statuses; the screen itself uses the words in ui-parts STATUS.
 export const STATUS_LABEL = Object.freeze({ pass: 'Passed', warn: 'Check', fail: 'Blocked', unknown: 'Not confirmed' });
@@ -147,5 +147,98 @@ export function renderReadiness(root, ctx) {
   }
   wrap.append(sum, live);
   root.append(wrap);
+  return wrap;
+}
+
+// ---- the progressive readiness component (the user workspace): ONE card that goes through three stages, with one primary action at a time.
+//   readiness  the automatic-check summary, blocking failures first, the user's safety confirmations, expandable technical details; the primary action
+//              ("Continue to the safety checklist") stays disabled while anything is outstanding
+//   unlock     (real hardware only) every requirement is met: the same card now asks for the explicit acknowledgement and the typed phrase
+//   continue   unlocked (or practice mode): the primary action proceeds to the physical safety checklist
+// The stage is DERIVED from the readiness model and the controller's unlock state on every draw; it is never stored, so it cannot get ahead of the facts:
+// an unmet check or an unticked confirmation returns the card to its first stage, and nothing here unlocks anything by itself. The physical safety
+// checklist that follows is a separate required procedure and is not merged into this card.
+// ctx: renderReadiness's ctx plus { mode: 'real'|'mock', unlocked, phrase, form: { phrase, ack }, onUnlock(phrase, ack), canProceed, onProceed(), identity: Node, secondary: Node[], hint }
+export function renderProgressive(root, ctx) {
+  const state = ctx.state;
+  if (state !== 'READINESS_BLOCKED' && state !== 'READINESS_INCOMPLETE' && state !== 'READINESS_CONDITIONAL') return renderReadiness(root, ctx);
+  root.replaceChildren();
+  const model = readinessModel(ctx.report, ctx.attestations, ctx.extraChecks || []);
+  const met = model.remaining === 0;
+  const real = ctx.mode === 'real';
+  const stage = !met ? 'readiness' : real && !ctx.unlocked ? 'unlock' : 'continue';
+  const wrap = el('div', 'dg-ready dg-flow'); wrap.dataset.state = state; wrap.dataset.stage = stage; wrap.dataset.overall = ctx.report.overall;
+  wrap.setAttribute('aria-label', 'Aircraft readiness check');
+  const card = section('Readiness', 'bt-sec-flow', 'safety'); card.dataset.stage = stage;
+  // where you are: labelled steps (words and a mark, never colour alone)
+  const steps = [['readiness', 'Checks and confirmations'], ...(real ? [['unlock', 'Unlock for this session']] : []), ['continue', 'Continue']];
+  const at = steps.findIndex((s) => s[0] === stage);
+  const ol = el('ol', 'dg-flow-steps'); ol.id = 'bt-flow-steps';
+  steps.forEach(([, label], i) => {
+    const li = el('li', i < at ? 'done' : i === at ? 'current' : '', (i < at ? 'Done: ' : '') + label);
+    if (i === at) li.setAttribute('aria-current', 'step');
+    ol.append(li);
+  });
+  card.append(ol);
+
+  const t = summaryText(model);
+  const banner = statusEl({ cls: t.kind, title: t.headline, detail: t.detail }); banner.id = 'bt-summary'; banner.dataset.remaining = String(model.remaining); banner.setAttribute('role', 'status');
+  card.append(banner);
+
+  if (stage === 'readiness') {
+    if (model.needs.length) { // blocking failures first and prominent
+      const ul = el('ul', 'dg-checks'); ul.id = 'bt-needs';
+      for (const v of model.needs) ul.append(checkRow(v));
+      card.append(el('h3', 'section-title', 'Needs your attention'), ul);
+    }
+    const conf = el('div', 'dg-keep'); conf.id = 'bt-sec-confirm';
+    conf.append(el('h3', 'section-title', 'Your safety confirmations'), el('p', 'hint', 'These cannot be read from the flight controller. Confirm each one yourself.'));
+    const list = el('div', 'dg-confirms');
+    for (const c of model.confirmations) list.append(confirmRow({ id: 'att-' + c.key, attest: c.key, label: c.label, help: c.help, checked: c.checked, onChange: (v) => ctx.onAttest({ [c.key]: v }) }));
+    conf.append(list); card.append(conf);
+    if (model.passed.length) {
+      const d = el('details', 'dg-passed'); d.id = 'bt-passed';
+      d.append(el('summary', '', model.passed.length + ' ' + plural(model.passed.length, 'check', 'checks') + ' passed (technical details)'));
+      const ul = el('ul', 'dg-checks'); for (const v of model.passed) ul.append(checkRow(v)); d.append(ul); card.append(d);
+    }
+  } else {
+    card.append(el('p', 'dg-allclear', 'All ' + model.views.length + ' automatic checks passed and you confirmed each of the ' + model.confirmations.length + ' items.'));
+    const conf = el('div', 'dg-keep'); conf.id = 'bt-sec-confirm';
+    const list = el('div', 'dg-confirms dg-confirms-done');
+    for (const c of model.confirmations) list.append(confirmRow({ id: 'att-' + c.key, attest: c.key, label: c.label, help: '', checked: c.checked, onChange: (v) => ctx.onAttest({ [c.key]: v }) }));
+    const cd = el('details', 'dg-passed'); cd.append(el('summary', '', 'Your confirmations (you can change them)')); cd.append(list); conf.append(cd); card.append(conf);
+    const d = el('details', 'dg-passed'); d.id = 'bt-passed';
+    d.append(el('summary', '', 'Technical details of the ' + model.views.length + ' checks'));
+    const ul = el('ul', 'dg-checks'); for (const v of model.views) ul.append(checkRow(v)); d.append(ul); card.append(d);
+  }
+  if (ctx.identity) card.append(ctx.identity);
+
+  if (stage === 'unlock') {
+    const u = el('div', 'dg-keep'); u.id = 'bt-sec-unlock';
+    u.append(el('h3', 'section-title', 'Unlock real-hardware controls (this session only)'));
+    u.append(el('p', 'hint', 'The unlock lasts only until you reload, reconnect, hide the page or a fault occurs. It is never stored.'));
+    u.append(confirmRow({ id: 'bt-unlock-ack', label: 'I understand that motors can start', help: 'Propellers are removed. The battery plug is within reach.', checked: ctx.form.ack, onChange: (val) => { ctx.form.ack = val; } }));
+    const ph = el('input'); ph.type = 'text'; ph.id = 'bt-unlock-phrase'; ph.value = ctx.form.phrase; ph.autocomplete = 'off'; ph.addEventListener('input', () => { ctx.form.phrase = ph.value; });
+    const lp = el('label', 'dg-field'); lp.append(el('span', '', 'Type ' + ctx.phrase), ph);
+    u.append(lp, button('Unlock for this session', () => ctx.onUnlock(ctx.form.phrase, ctx.form.ack), { id: 'btn-unlock', primary: true }));
+    card.append(u);
+  }
+  if (stage === 'continue' && real) card.append(el('p', 'hint dg-unlocked', 'Real-hardware controls are unlocked for this session only.'));
+
+  // the one primary action. Its id stays btn-proceed in every stage (disabled, and hidden while the unlock is the primary action).
+  const act = el('div', 'dg-actions'); act.id = 'bt-actions';
+  const proceed = button('Continue to the safety checklist', () => ctx.onProceed(), { id: 'btn-proceed', primary: true, disabled: stage !== 'continue' || !ctx.canProceed });
+  proceed.hidden = stage === 'unlock';
+  act.append(proceed);
+  if (stage !== 'unlock' && ctx.hint) act.append(el('p', 'hint', ctx.hint));
+  for (const n of ctx.secondary || []) act.append(n);
+  card.append(act);
+  if (ctx.troubleshooting && ctx.troubleshooting.length && model.remaining > 0) {
+    const d = el('details', 'dg-trouble'); d.id = 'bt-trouble'; d.append(el('summary', '', 'Troubleshooting'));
+    for (const n of ctx.troubleshooting) d.append(n);
+    card.append(d);
+  }
+  const live = el('p', 'hint dg-live'); live.setAttribute('role', 'status'); live.textContent = ctx.message || '';
+  wrap.append(card, live); root.append(wrap);
   return wrap;
 }

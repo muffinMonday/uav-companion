@@ -22,7 +22,7 @@ const vite = await startVite(5192, { VITE_BENCH_PHASE3: '1' });
 const b = await chromium.launch({ channel: CHANNEL, headless: true });
 const errs = [];
 const LAB = 'http://127.0.0.1:5192/tools/motor-bench-lab/';
-const USER = 'http://127.0.0.1:5192/motor-diagnostics/';
+const USER = 'http://127.0.0.1:5192/motor-diagnostics/?view=motors';
 const text = (p, sel) => p.locator(sel).innerText();
 const waitState = (p, s, timeout = 25000) => p.waitForSelector(`#bt-state[data-state="${s}"]`, { timeout, state: 'attached' });
 async function hold(p, sel, ms = 1200) {
@@ -135,7 +135,7 @@ try {
   await u.goto(USER, { waitUntil: 'networkidle' });
   await u.evaluate(async (stored2) => { localStorage.setItem('uavzones.aircraftdiag.v1', stored2); }, stored);
   await u.reload({ waitUntil: 'networkidle' });
-  await u.waitForSelector('#bt-sec-history');
+  await u.click('#btn-view-history'); await u.waitForSelector('#bt-sec-history');
   await u.locator('#bt-sec-history details.dg-hist-item summary').first().click();
   await u.waitForSelector('#bt-sec-history .dg-electronics');
   ok(/2025\.12\.5/.test(await text(u, '#bt-sec-history .dg-electronics')) && (await u.locator('#bt-sec-history .dg-combined-result').count()) === 1, 'the saved-history view shows Aircraft electronics and the combined result');
@@ -147,7 +147,7 @@ try {
     d.saveRecord(rec);
   });
   await u.reload({ waitUntil: 'networkidle' });
-  await u.waitForSelector('#bt-sec-history');
+  await u.click('#btn-view-history'); await u.waitForSelector('#bt-sec-history');
   await u.locator('#bt-sec-history details.dg-hist-item[data-record-id="rold1"] summary').click();
   await u.waitForSelector('#bt-sec-history details[data-record-id="rold1"] .dg-electronics');
   const oldText = await text(u, '#bt-sec-history details[data-record-id="rold1"]');

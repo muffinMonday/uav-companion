@@ -10,7 +10,7 @@ import { overrideFlagForTests, preflightEnabled } from '../src/preflight/flag.js
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const pass = (t) => console.log('PASS  ' + t);
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-const code = (f) => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/(^|[^:'"`])\/\/.*$/, '$1')).join('\n');
+const code = (f) => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').split(/\r?\n/).map((l) => l.replace(/(^|[^:'"`])\/\/.*$/, '$1')).join('\n');
 
 const preflightFiles = walk(path.join(ROOT, 'src/preflight')).filter((f) => f.endsWith('.js'));
 const toolFiles = walk(path.join(ROOT, 'tools/preflight-spike')).filter((f) => /\.(js|html)$/.test(f));
@@ -53,8 +53,8 @@ pass('no storage, no network call and no repeating timer in src/preflight or the
 
 // 4. the app has no entry point: nothing outside src/preflight and tools/ references it; the build input is index.html only
 const refs = [];
-// src/benchtest is the separate Phase 3 module and imports ../preflight by design; tests/bench-safety-unit.mjs applies the stricter rules to it and checks that nothing else references it.
-for (const f of [...walk(path.join(ROOT, 'src')).filter((x) => !x.includes(path.join('src', 'preflight')) && !x.includes(path.join('src', 'benchtest'))), path.join(ROOT, 'index.html'), ...walk(path.join(ROOT, 'src/components'))]) {
+// src/benchtest is the separate Phase 3 module and imports ../preflight by design; tests/bench-safety-unit.mjs applies the stricter rules to it and checks that nothing else references it. src/diagnostics (the hub and the shared USB coordinator) imports ../preflight by design; tests/diag-hub-unit.mjs pins that it has no write, motor, storage or network path.
+for (const f of [...walk(path.join(ROOT, 'src')).filter((x) => !x.includes(path.join('src', 'preflight')) && !x.includes(path.join('src', 'benchtest')) && !x.includes(path.join('src', 'diagnostics'))), path.join(ROOT, 'index.html'), ...walk(path.join(ROOT, 'src/components'))]) {
   if (!/\.(js|html|css)$/.test(f)) continue;
   if (path.relative(ROOT, f).split('\\').join('/') === 'src/motor-diag-entry.js') continue; // the flag-gated dashboard entry of the beta; tests/bench-safety-unit.mjs pins what it may contain
   if (/preflight|motor-diagnostics|Check aircraft/i.test(fs.readFileSync(f, 'utf8'))) refs.push(path.relative(ROOT, f));

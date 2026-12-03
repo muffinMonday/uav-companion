@@ -55,12 +55,12 @@ const tapSize = (p, sel) => p.evaluate((s) => [...document.querySelectorAll(s)].
 try {
   // ---------- design language: the workspace and the lab are made of the app's own styles and the same components
   {
-    const { ctx, p } = await open(F + 'motor-diagnostics/?synthetic=1');
+    const { ctx, p } = await open(F + 'motor-diagnostics/?synthetic=1&view=motors');
     const tokens = await p.evaluate(() => ({ accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), font: getComputedStyle(document.body).fontFamily, bg: getComputedStyle(document.body).backgroundColor }));
     ok(tokens.accent === '#0e7c8f' && /system-ui/.test(tokens.font), `the workspace uses the app's tokens and font (accent ${tokens.accent})`);
     const primary = await p.locator('#btn-connect-real').evaluate((e) => ({ cls: e.className, bg: getComputedStyle(e).backgroundColor, r: getComputedStyle(e).borderRadius }));
     ok(/\bbtn\b/.test(primary.cls) && /\bprimary\b/.test(primary.cls) && primary.bg === 'rgb(14, 124, 143)', 'buttons are the app\'s .btn.primary');
-    ok((await p.locator('.dg-header .badge').count()) >= 2 && /Experimental/.test(await text(p, '.dg-title .badge')) && (await p.locator('.dash-card.dg-section').count()) >= 1, 'header badge and section cards reuse .badge and .dash-card');
+    ok((await p.locator('#bench .dg-header .badge').count()) >= 2 && /Experimental/.test(await text(p, '#bench .dg-title .badge')) && (await p.locator('.dash-card.dg-section').count()) >= 1, 'header badge and section cards reuse .badge and .dash-card');
     ok(/Step 1 of 9/.test(await text(p, '#bt-step')) && (await p.locator('progress.dg-bar').count()) === 1, 'a progress indicator shows the current step of nine');
     const labCtx = await open(F + 'tools/motor-bench-lab/');
     const sameClasses = await Promise.all([p, labCtx.p].map((q) => q.evaluate(() => ['dg-header', 'dg-app', 'dg-body', 'dash-card', 'btn primary'].map((c) => !!document.querySelector('.' + c.split(' ').join('.'))))));
@@ -72,7 +72,7 @@ try {
 
   // ---------- readiness screen: three sections, blockers first, no run-together text, accessible rows
   {
-    const { ctx, p } = await open(F + 'motor-diagnostics/?synthetic=1', { width: 420, height: 900, mobile: true });
+    const { ctx, p } = await open(F + 'motor-diagnostics/?synthetic=1&view=motors', { width: 420, height: 900, mobile: true });
     await p.click('#btn-connect-mock'); await waitState(p, 'READ_ONLY_READINESS');
     ok((await p.locator('#bt-sec-confirm, #bt-sec-checks, #bt-sec-summary').count()) === 3, 'the readiness screen has the confirmations, the automatic checks and the summary');
     ok((await p.locator('#esc-family, #bt-esc-family, #bt-esc-model, [data-manual]').count()) === 0 && !/ESC (firmware )?(family|model)/i.test(await text(p, '#bt-readiness')), 'no manual ESC family or model input exists');
@@ -146,7 +146,7 @@ try {
 
   // ---------- with the 4-way flag off the workflow has no scan step
   {
-    const { ctx, p } = await open(P + 'motor-diagnostics/?synthetic=1');
+    const { ctx, p } = await open(P + 'motor-diagnostics/?synthetic=1&view=motors');
     await p.click('#btn-connect-mock'); await waitState(p, 'READ_ONLY_READINESS'); await toPowered(p);
     await waitState(p, 'MOTOR_READY', 40000);
     ok(true, 'flag off: powered zero check goes straight to the motor choice');

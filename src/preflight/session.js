@@ -1,6 +1,6 @@
 // Motor diagnostics: read-only FC session (Phase 1). Sequential allowlisted reads with timeout and one retry.
 // No write exists in this module. collectSnapshot() is the only data the inventory and readiness code consume.
-import { ALLOWED_REQUESTS, MspParser, MspError, NAME_BY_ID, decode, encodeRequest } from './msp-codec.js';
+import { ALLOWED_REQUESTS, ALLOW_EMPTY_RESPONSE, MspParser, MspError, NAME_BY_ID, decode, encodeRequest } from './msp-codec.js';
 import { TIMINGS } from './constants.js';
 
 // Order matters only for readability. Identity first: if it fails the snapshot is marked unidentified.
@@ -22,8 +22,19 @@ export class ReadOnlySession {
     this.ctx = {}; // filled from MSP_API_VERSION so later decoders can follow API-dependent layouts
     this.parseErrors = 0;
     this.queued = 0; // requests accepted and not yet settled: lets a low-priority caller skip a tick instead of queueing behind a busy link
-    transport.onData((b) => this._onData(b));
-    transport.onClose((r) => { this.closed = true; this._settle({ error: new MspError('transport-closed', String(r)) }); });
+    this._onDataCb = (b) => this._onData(b);
+    this._onCloseCb = (r) => { this.closed = true; this._settle({ error: new MspError('transport-closed', String(r)) }); };
+    transport.onData(this._onDataCb);
+    transport.onClose(this._onCloseCb);
+  }
+  // Ends this session: detaches from the transport (so a later session on it never sees this one's traffic), fails the request in flight and
+  // makes every queued request fail at once. Idempotent. It does not close the transport.
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true; this.closed = true;
+    if (this.t.offData) this.t.offData(this._onDataCb);
+    if (this.t.offClose) this.t.offClose(this._onCloseCb);
+    this._settle({ error: new MspError('transport-closed', 'session ended') });
   }
   _settle(result) { const p = this.pending; if (!p) return; this.pending = null; clearTimeout(p.timer); result.error ? p.reject(result.error) : p.resolve(result.frame); }
   _onData(bytes) {
@@ -51,12 +62,13 @@ export class ReadOnlySession {
         try {
           const f = await this._once(id);
           if (f.flagError) throw new MspError('fc-rejected', `${name} was rejected by the FC`);
+          if (f.payload.length === 0 && !ALLOW_EMPTY_RESPONSE.has(name)) throw new MspError('unsupported-by-build', `${name} is not supported by this firmware build (empty reply)`);
           const v = decode(name, f.payload, this.ctx);
           if (name === 'MSP_API_VERSION') this.ctx = { apiMajor: v.major, apiMinor: v.minor };
           return v;
         } catch (e) {
           last = e;
-          if (e.code === 'fc-rejected' || e.code === 'short-payload' || e.code === 'transport-closed' || e.code === 'write-blocked' || e.code === 'not-allowlisted') break; // retrying cannot help
+          if (e.code === 'fc-rejected' || e.code === 'unsupported-by-build' || e.code === 'short-payload' || e.code === 'transport-closed' || e.code === 'write-blocked' || e.code === 'not-allowlisted') break; // retrying cannot help
         }
       }
       throw last;

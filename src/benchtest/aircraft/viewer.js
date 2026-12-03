@@ -4,6 +4,7 @@
 import { createViewer2d } from './viewer2d.js';
 import { createViewer3d } from './viewer3d.js';
 import { wrap180 } from './attitude.js';
+import { CAMERA_DEFAULT, METRIC_CAMERA_DEFAULT } from './camera.js';
 
 const TOKENS = { fg: '--fg', muted: '--muted', ok: '--ok', no: '--no', unk: '--unk', accent: '--accent', surface: '--surface', surface2: '--surface-2', line: '--line' };
 
@@ -22,17 +23,24 @@ export function createAircraftViewer(host, { onMotorTap = () => {}, loadThree = 
   const stage = document.createElement('div'); stage.className = 'av-stage'; host.append(stage);
   let impl = null, destroyed = false, mode = 'loading';
   let spec = null, attitude = null, yawZero = null, lastSent = '';
+  let scaleMode = 'schematic', scaleOpts = {}, lastAltM = null;
   let themeKey = document.documentElement.dataset.theme || '';
 
   const setMode = (m) => { mode = m; host.dataset.mode = m; onMode(m); };
   setMode('loading');
 
+  function syncScaleAndAlt() {
+    if (!impl) return;
+    if (impl.setScaleMode) impl.setScaleMode(scaleMode, scaleOpts);
+    if (lastAltM !== null && impl.setAltitude) impl.setAltitude(lastAltM, { snap: true });
+  }
   function start2d(why) {
     if (destroyed) return;
     if (impl) { try { impl.destroy(); } catch { /* ignore */ } }
     impl = createViewer2d(stage, { onMotorTap });
     setMode('2d'); host.dataset.why = why || '';
     if (spec) impl.update(spec);
+    syncScaleAndAlt();
     pushAttitude(true);
   }
   (async () => {
@@ -46,6 +54,7 @@ export function createAircraftViewer(host, { onMotorTap = () => {}, loadThree = 
       if (destroyed) { v.destroy(); return; }
       impl = v; setMode('3d');
       if (spec) impl.update(spec);
+      syncScaleAndAlt();
       pushAttitude(true);
     } catch (e) { start2d(e && e.message ? String(e.message).slice(0, 80) : 'webgl-unavailable'); }
   })();
@@ -71,13 +80,30 @@ export function createAircraftViewer(host, { onMotorTap = () => {}, loadThree = 
       if (impl) impl.update(spec);
       pushAttitude(false);
     },
+    // the fast path: a new valid attitude reading, without a scene update
+    liveAttitude(att) { if (destroyed || !att) return; attitude = att; if (yawZero === null) yawZero = att.headingDeg; pushAttitude(false); },
+    setScaleMode(nextMode, opts = {}) {
+      if (destroyed) return;
+      scaleMode = nextMode === 'metric' ? 'metric' : 'schematic';
+      scaleOpts = { ...opts };
+      if (impl && impl.setScaleMode) impl.setScaleMode(scaleMode, scaleOpts);
+    },
+    setAltitude(altM, opts = {}) {
+      if (destroyed) return;
+      if (altM !== null && altM !== undefined && Number.isFinite(altM)) lastAltM = altM;
+      if (impl && impl.setAltitude) impl.setAltitude(altM, opts);
+    },
+    altitudeState: () => (impl && impl.altitudeState ? impl.altitudeState() : null),
     zeroYaw() { yawZero = attitude ? attitude.headingDeg : null; pushAttitude(true); },
     resetYaw() { yawZero = null; lastSent = ''; },
-    resetCamera() { if (impl && impl.setCamera) impl.setCamera({ azimuth: 0, polar: 58, distance: 7.2 }); },
+    resetCamera() { if (impl && impl.setCamera) impl.setCamera(scaleMode === 'metric' ? { ...METRIC_CAMERA_DEFAULT } : { ...CAMERA_DEFAULT }); },
     getCamera() { return impl && impl.getCamera ? impl.getCamera() : null; },
     setCamera(c) { if (impl && impl.setCamera) impl.setCamera(c); },
     relativeYaw: () => (attitude && yawZero !== null ? wrap180(attitude.headingDeg - yawZero) : null),
     projectMotor: (i) => (impl && impl.projectMotor ? impl.projectMotor(i) : null),
+    projectLabel: (i) => (impl && impl.projectLabel ? impl.projectLabel(i) : null),
+    hitTest: (x, y) => (impl && impl.hitTest ? impl.hitTest(x, y) : null),
+    spinInfo: () => (impl && impl.spinInfo ? impl.spinInfo() : null),
     mode: () => mode,
     stats: () => (impl && impl.stats ? impl.stats() : { frames: 0, rafPending: false, disposed: destroyed }),
     destroy() { destroyed = true; if (impl) { try { impl.destroy(); } catch { /* ignore */ } impl = null; } stage.remove(); setMode('destroyed'); },

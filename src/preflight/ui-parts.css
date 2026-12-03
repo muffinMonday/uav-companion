@@ -255,3 +255,11 @@ html{scroll-padding-bottom:9.5rem} /* scrolled-to controls stay clear of the fix
   .dg-section .btn,.dg-keep .btn,.dg-actions .btn{min-height:48px}
   .dg-confirm input{width:28px;height:28px}
 }
+
+/* the progressive readiness card (user workspace): where you are, in words and marks */
+.dg-flow-steps{list-style:none;display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:var(--sp-2) 0;padding:0;font-size:var(--fs-meta)}
+.dg-flow-steps li{padding:var(--sp-1) var(--sp-2);border:1px solid var(--line);border-radius:var(--radius-sm)}
+.dg-flow-steps li.current{border:2px solid var(--accent);font-weight:var(--fw-semibold)}
+.dg-flow-steps li.done{border-left:6px solid var(--ok)}
+.dg-flow .dg-keep{margin:var(--sp-2) 0}
+.dg-flow [hidden]{display:none!important}

@@ -40,11 +40,11 @@ const ATT = ALLOWED_REQUESTS.MSP_ATTITUDE;
   assert.deepEqual([a.config.status, a.config.mixerMode, a.config.yawMotorsReversed], ['done', 3, true]); assert.deepEqual(a.config.boardAlignment, { rollDeg: 0, pitchDeg: 0, yawDeg: 90 });
   assert.equal(a.identityCurrent, true); assert.equal(a.epoch, 1);
   assert.ok(a.attitude.ageMs >= 0 && a.attitude.ageMs < 1000);
-  assert.ok(count(h, ATT) >= 5 && count(h, ATT) <= 20, `attitude is read at a modest rate (${count(h, ATT)} reads in 1.5 s)`);
+  assert.ok(count(h, ATT) >= 20 && count(h, ATT) <= 30, `attitude is read at about 18 Hz in the USB-only readiness step (${count(h, ATT)} reads in 1.5 s)`);
   assert.ok(writesOk(h));
   assert.ok(!JSON.stringify(h.c.view()).includes('11111111'), 'the view never carries the raw UID');
   const fc = h.c.view().identity.fcFingerprint; assert.match(fc, /^[0-9a-f]{12}$/);
-  pass('readiness reads attitude at a modest rate plus mixer and board alignment; the view has a short derived id and no raw UID; only allowlisted reads were written');
+  pass('readiness reads attitude at about 18 Hz plus mixer and board alignment; the view has a short derived id and no raw UID; only allowlisted reads were written');
 }
 
 // ---- suspension: no attitude read while motors run, while stopping, during the zero check or safe-state initialization
@@ -84,10 +84,12 @@ const ATT = ALLOWED_REQUESTS.MSP_ATTITUDE;
 // ---- it must never delay a safety read: telemetry keeps its cadence and no extra fault appears
 {
   const h = await makeHarness({ fc: { attitude: { rollDeci: 5, pitchDeci: 5, headingDeg: 5 } } });
-  await h.toMotorReady(); await h.adv(5000);
+  await h.toMotorReady();
+  const tel0 = count(h, ALLOWED_REQUESTS.MSP_MOTOR_TELEMETRY), att0 = count(h, ATT);
+  await h.adv(5000);
   assert.equal(h.state(), STATE.MOTOR_READY, h.faultReason());
-  const tel = count(h, ALLOWED_REQUESTS.MSP_MOTOR_TELEMETRY), att = count(h, ATT);
-  assert.ok(att < tel / 3, `attitude (${att}) is far rarer than telemetry (${tel})`);
+  const tel = count(h, ALLOWED_REQUESTS.MSP_MOTOR_TELEMETRY) - tel0, att = count(h, ATT) - att0;
+  assert.ok(att < tel / 3, `with the battery connected attitude (${att} in 5 s) is far rarer than telemetry (${tel})`);
   assert.ok(h.c.view().telemetryAgeMs < 200, 'telemetry stays fresh');
   pass('with attitude polling on, telemetry stays fresh and there is no fault');
 }

@@ -5,12 +5,17 @@
 // owned by a different module).
 //
 // Key (shape change = version bump + docs/DATABASE.md note):
-//   uavzones.aircraftviz.v1   { v: 1, aircraft: { [id]: { fc, mounts, spin, configSig, savedAt } } }
+//   uavzones.aircraftviz.v1   { v: 1, aircraft: { [id]: { fc, mounts, spin, battery, diagonalMm, configSig, savedAt } } }
+// `battery` ({ maxCellV: 3.7..4.5, cells: 1..8 or null for automatic }) and `diagonalMm` (50..2500 mm motor-to-motor diagonal, or null for the
+// labelled assumed default of 225 mm) were added without a version bump: both are optional, every reader falls back to defaults, and an older build
+// simply drops them. They only scale/label the drawing; neither is a flight-controller setting.
 // `id` is the shortened, privacy-safe flight-controller fingerprint (12 hex digits of a hash; the raw UID is never stored). Without an id
 // nothing is saved. This module knows nothing about the flight controller itself, so the main app (Privacy panel) can depend on it.
 export const PREFS_KEY = 'uavzones.aircraftviz.v1';
 export const STORE_VERSION = 1;
 export const LIMITS = Object.freeze({ maxAircraft: 12, maxBytes: 24000 });
+export const DEFAULT_DIAGONAL_MM = 225; // explicitly labelled assumed default (5-inch class) when the user has not entered a size
+export const DIAGONAL_LIMITS = Object.freeze({ min: 50, max: 2500 });
 const ID_RE = /^[0-9a-f]{12}$/;
 
 function pick(storage) {
@@ -18,6 +23,19 @@ function pick(storage) {
   try { return globalThis.localStorage || null; } catch { return null; } // even reading the property can throw when site data is blocked
 }
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// maximum per-cell voltage (4.20 LiPo, 4.35 LiHV or a custom value) and the cell count the user chose (null: automatic)
+function sanitizeBattery(b) {
+  const o = isObj(b) ? b : {};
+  const mv = Number(o.maxCellV), cells = Number(o.cells);
+  return { maxCellV: Number.isFinite(mv) && mv >= 3.7 && mv <= 4.5 ? Math.round(mv * 100) / 100 : 4.2, cells: Number.isInteger(cells) && cells >= 1 && cells <= 8 ? cells : null };
+}
+
+export function sanitizeDiagonalMm(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= DIAGONAL_LIMITS.min && n <= DIAGONAL_LIMITS.max ? Math.round(n) : null;
+}
 
 // Stored data is untrusted: every field is checked and anything unexpected falls back to the default.
 export function sanitize(p) {
@@ -27,6 +45,8 @@ export function sanitize(p) {
     fc: { upsideDown: fc.upsideDown === true, yaw: [0, 90, 180, 270].includes(fc.yaw) ? fc.yaw : 0 },
     mounts: Array.isArray(p.mounts) && p.mounts.length === 4 && p.mounts.every((m) => m === 'up' || m === 'down') ? [...p.mounts] : ['up', 'up', 'up', 'up'],
     spin: p.spin === 'default' || p.spin === 'reversed' ? p.spin : null,
+    battery: sanitizeBattery(p.battery),
+    diagonalMm: sanitizeDiagonalMm(p.diagonalMm),
     configSig: typeof p.configSig === 'string' && p.configSig.length <= 80 ? p.configSig : null,
     savedAt: typeof p.savedAt === 'string' && p.savedAt.length <= 40 ? p.savedAt : null,
   };

@@ -79,3 +79,32 @@ export function configSignature(cfg) {
 export const MOUNTS = Object.freeze(['up', 'down']);
 export const DEFAULT_MOUNTS = Object.freeze(['up', 'up', 'up', 'up']);
 export const normalizeMounts = (m) => (Array.isArray(m) && m.length === 4 && m.every((x) => MOUNTS.includes(x)) ? [...m] : [...DEFAULT_MOUNTS]);
+
+// ---- ONE direction mapping for everything that draws a rotation (the arrows in 3D and 2D, and the animated propellers)
+// Convention: CW and CCW are seen from ABOVE the aircraft (its top-facing side), independent of the camera and of how a motor is mounted.
+// In the scene (three.js frame: x right, y up, front -z) a positive rotation about +y turns counter-clockwise when seen from above, so:
+//   turnOf('CCW') = +1 (positive rotation about +y)   turnOf('CW') = -1   unknown = 0 (never guessed)
+// The arrow arc is parametrised as (cos a, sin a) in (x, z), where z points toward the viewer when seen from above: increasing a runs
+// clockwise on that view, so the arc's parameter sign is -turn (CW -> +1).
+export const turnOf = (direction) => (direction === 'CCW' ? 1 : direction === 'CW' ? -1 : 0);
+export const arcSignOf = (direction) => -turnOf(direction);
+
+// The arrow's points as [x, z] pairs, 270 degrees, starting at angle 0.
+export function arcPoints(direction, r, n = 36) {
+  const sign = arcSignOf(direction);
+  if (sign === 0) return [];
+  const pts = [];
+  for (let i = 0; i <= n; i++) { const a = sign * (i / n) * 1.5 * Math.PI; pts.push([r * Math.cos(a), r * Math.sin(a)]); }
+  return pts;
+}
+
+// Visual propeller speed. It is a picture of "turning, faster or slower", not the real speed: the real one (10 000+ RPM) is far above what a
+// display can show without aliasing. 0 for zero, missing or stale RPM; otherwise between 0.25 and 1.5 turns per second (at most 9 degrees per
+// frame at 60 Hz, well below the 60 degree symmetry of a three-spoke marker, so it never appears to run backwards).
+export const VISUAL_RPS = Object.freeze({ min: 0.25, max: 1.5, rpmPerRps: 6000, maxStepMs: 50 });
+export function visualRps(rpm) {
+  if (!Number.isFinite(rpm) || rpm <= 0) return 0;
+  return Math.min(VISUAL_RPS.max, Math.max(VISUAL_RPS.min, rpm / VISUAL_RPS.rpmPerRps));
+}
+// radians to add to the propeller's rotation about +y after dtMs: signed by the direction, zero when the direction is unknown or the motor is not turning
+export const spinDelta = (direction, rpm, dtMs) => turnOf(direction) * visualRps(rpm) * 2 * Math.PI * Math.min(Math.max(0, dtMs), VISUAL_RPS.maxStepMs) / 1000;

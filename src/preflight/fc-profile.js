@@ -19,10 +19,15 @@ const str = (v, n = 64) => (typeof v === 'string' && v ? v.replace(/[^\x20-\x7e]
 const VARIANT_NAMES = Object.freeze({ BTFL: 'Betaflight', CLFL: 'Cleanflight', INAV: 'INAV', EMUF: 'EmuFlight', QUIC: 'Quicksilver' });
 const MCU_NAMES = Object.freeze({ 0: 'Simulator', 1: 'STM32F103', 2: 'STM32F303', 3: 'STM32F40x', 4: 'STM32F411', 5: 'STM32F446', 6: 'STM32F722', 7: 'STM32F745', 8: 'STM32F746', 9: 'STM32F765', 10: 'STM32H750' });
 
-// [code, label, first API (major*1000+minor) at which the code is valid]
+// [code, label, first API (major*1000+minor) at which the code is valid, last API at which it is valid]
+// Version-keyed (Phase 0 report section 4.1, Betaflight rx/rx.h): up to API 1.45 code 0 is Spektrum 1024; from API 1.46 (4.5.0) code 0 is None and
+// Spektrum 1024 moved to 15; 16 (MAVLink) exists from API 1.47 (2025.12.5). A code outside its row's range stays "Unknown" with the raw number.
+const NO_LIMIT = Infinity;
 const SERIAL_PROVIDERS = Object.freeze([
-  [0, 'Spektrum 1024', 0], [1, 'Spektrum 2048', 0], [2, 'SBUS', 0], [3, 'SUMD', 0], [4, 'SUMH', 0], [5, 'XBUS Mode B', 0], [6, 'XBUS Mode B RJ01', 0],
-  [7, 'IBUS', 0], [8, 'JETI EX Bus', 0], [9, 'CRSF', 0], [10, 'SRXL', 0], [11, 'Custom', 0], [12, 'FPORT', 1041], [13, 'SRXL2', 1043], [14, 'GHST', 1043],
+  [0, 'Spektrum 1024', 0, 1045], [0, 'None', 1046, NO_LIMIT], [1, 'Spektrum 2048', 0, NO_LIMIT], [2, 'SBUS', 0, NO_LIMIT], [3, 'SUMD', 0, NO_LIMIT], [4, 'SUMH', 0, NO_LIMIT],
+  [5, 'XBUS Mode B', 0, NO_LIMIT], [6, 'XBUS Mode B RJ01', 0, NO_LIMIT], [7, 'IBUS', 0, NO_LIMIT], [8, 'JETI EX Bus', 0, NO_LIMIT], [9, 'CRSF', 0, NO_LIMIT],
+  [10, 'SRXL', 0, NO_LIMIT], [11, 'Custom', 0, NO_LIMIT], [12, 'FPORT', 1041, NO_LIMIT], [13, 'SRXL2', 1043, NO_LIMIT], [14, 'GHST', 1043, NO_LIMIT],
+  [15, 'Spektrum 1024', 1046, NO_LIMIT], [16, 'MAVLink', 1047, NO_LIMIT],
 ]);
 const SPI_PROTOCOLS = Object.freeze([
   [0, 'NRF24 V202 250K'], [1, 'NRF24 V202 1M'], [2, 'NRF24 SYMA X'], [3, 'NRF24 SYMA X5C'], [4, 'NRF24 CX10'], [5, 'NRF24 CX10A'], [6, 'NRF24 H8 3D'],
@@ -50,8 +55,8 @@ export function decodeCompiledReceivers(flags, api, tables = COMPILED_RECEIVER_T
 export function decodeSerialProvider(code, api) {
   if (!Number.isInteger(code)) return { code: null, label: null };
   const a = apiNum(api);
-  const row = SERIAL_PROVIDERS.find((r) => r[0] === code);
-  return { code, label: row && a !== null && a >= row[2] ? row[1] : 'Unknown' };
+  const row = a === null ? null : SERIAL_PROVIDERS.find((r) => r[0] === code && a >= r[2] && a <= r[3]);
+  return { code, label: row ? row[1] : 'Unknown' };
 }
 export function decodeSpiProtocol(code, api) {
   if (!Number.isInteger(code)) return { code: null, label: null };

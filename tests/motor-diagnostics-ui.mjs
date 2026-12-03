@@ -70,8 +70,10 @@ try {
     ok(await p.locator('#diag-open').evaluate((a) => a.tagName === 'A' && getComputedStyle(a).minHeight !== ''), 'the action is a real link (keyboard operable)');
     await p.click('#diag-open');
     await p.waitForURL('**/motor-diagnostics/');
-    await p.waitForSelector('#bt-sec-connect');
-    ok(/Motor diagnostics/i.test(await text(p, 'h1')) && /Experimental/i.test(await text(p, 'h1')), 'the card opens the workspace');
+    await p.waitForSelector('#hub-shell');
+    ok(/Aircraft diagnostics/i.test(await text(p, '#hub-shell h1')) && /Experimental/i.test(await text(p, '#hub-shell h1')), 'the card opens the Aircraft diagnostics hub');
+    await p.click('#hub-open-motors'); await p.waitForSelector('#bt-sec-connect');
+    ok(/Motor diagnostics/i.test(await text(p, '#bench h1')) && /Experimental/i.test(await text(p, '#bench h1')), 'the Motors & ESCs card opens the workspace');
     ok((await p.locator('#bt-back').count()) === 1, 'while unpowered there is a way back to the dashboard');
     await p.click('#bt-back');
     await p.waitForSelector('#dash');
@@ -92,7 +94,7 @@ try {
 
   // ---------- the normal user view: no developer presentation
   {
-    const { ctx, p } = await open(ON + 'motor-diagnostics/');
+    const { ctx, p } = await open(ON + 'motor-diagnostics/?view=motors');
     const body = (await p.evaluate(() => document.body.innerText)).replace(/This is a record of what[\s\S]*?subtle vibration faults\./, '');
     ok((await p.locator('#btn-connect-mock, #bt-inject, #bt-trace, [data-attest="blackboxMode"]').count()) === 0, 'no synthetic connection, fault injection, trace or Blackbox control');
     ok(!/Phase 3|prototype|developer|synthetic|state machine|transition|READ_ONLY|DISCONNECTED/i.test(body), 'no developer wording or raw state names are displayed');
@@ -108,12 +110,12 @@ try {
   {
     const { ctx, p } = await open(ON, { width: 412, height: 915, mobile: true });
     // a non-production synthetic start is only possible with ?synthetic=1: go straight to the workspace as the card would
-    await p.goto(ON + 'motor-diagnostics/?synthetic=1', { waitUntil: 'networkidle' });
+    await p.goto(ON + 'motor-diagnostics/?synthetic=1&view=motors', { waitUntil: 'networkidle' });
     await p.click('#btn-connect-mock'); await waitState(p, 'READ_ONLY_READINESS');
     ok((await p.locator('[data-gate="bb-mode"], [data-gate="blackbox"], [data-gate="storage"], select[data-attest="blackboxMode"]').count()) === 0 && !/blackbox/i.test(await text(p, '#bt-readiness')), 'no Blackbox readiness gate or mode control');
     ok((await p.locator('#bt-identity').count()) === 1 && /BTFL/.test(await text(p, '#bt-identity')), 'the detected aircraft is shown to confirm');
     ok((await p.locator('#btn-stopval, #btn-powered-stopval').count()) === 0, 'the owner-only stop-validation procedures are not offered');
-    ok(/Safety and readiness/i.test(await p.locator('#bt-sec-summary .eyebrow').textContent()) && /^Step 2 of 9/.test(await text(p, '#bt-step')), 'readiness is labelled as a safety check and the step is in plain language');
+    ok(/Safety and readiness/i.test(await p.locator('#bt-sec-flow .eyebrow').textContent()) && /^Step 2 of 9/.test(await text(p, '#bt-step')), 'readiness is labelled as a safety check and the step is in plain language');
     ok(await noHScroll(p), 'readiness has no horizontal scroll at 412 px');
     await p.check('[data-attest="armSwitchOff"]'); await p.check('[data-attest="throttleMin"]'); await p.check('[data-attest="batteryDisconnected"]');
     await p.waitForFunction(() => !document.querySelector('#btn-proceed').disabled);
@@ -171,12 +173,13 @@ try {
     await p.click('#btn-finish-stop'); await waitState(p, 'BENCH_COMPLETE');
     ok((await p.locator('#bt-back').count()) === 0, 'the way back is still withheld until the battery is disconnected and confirmed');
     await p.click('#btn-battery-removed');
-    await p.waitForSelector('#btn-reset:not([disabled])', { timeout: 10000 });
+    await p.waitForSelector('#btn-new-test', { timeout: 10000 });
+    ok(/Session finished/.test(await text(p, '#bt-sec-complete')) && (await p.locator('#btn-complete-history, #btn-disconnect-usb').count()) >= 1 && (await p.locator('#bt-overlay').count()) === 0, 'a normal completion is neutral (no emergency presentation) and offers a new test and Disconnect USB');
     await p.click('#btn-save-result');
     ok(/Saved/.test(await text(p, '#bt-save-status')) && await p.evaluate(() => localStorage.getItem('uavzones.aircraftdiag.samples.v1') === null), 'the result is saved on request, with no live samples by default');
-    await p.click('#btn-reset'); await waitState(p, 'DISCONNECTED');
+    await p.click('#btn-disconnect-usb'); await waitState(p, 'DISCONNECTED');
     ok((await p.locator('#bt-back').count()) === 1, 'after the battery is disconnected the way back to the dashboard returns');
-    await p.waitForSelector('#bt-sec-history details');
+    await p.click('#btn-view-history'); await p.waitForSelector('#bt-sec-history details');
     ok((await p.locator('#bt-sec-history details').count()) === 1, 'the saved result is listed in the history');
     await p.click('#bt-back'); await p.waitForSelector('#diag-latest');
     ok(/Latest check: .*(Completed|Difference)/.test(await text(p, '#diag-latest')), 'the dashboard card shows the saved result');
@@ -193,7 +196,7 @@ try {
 
   // ---------- closing the page while powered asks first (the page also stops the motors); recovery through the user route
   {
-    const { ctx, p } = await open(ON + 'motor-diagnostics/?synthetic=1');
+    const { ctx, p } = await open(ON + 'motor-diagnostics/?synthetic=1&view=motors');
     await p.click('#btn-connect-mock'); await waitState(p, 'READ_ONLY_READINESS');
     await p.check('[data-attest="armSwitchOff"]'); await p.check('[data-attest="throttleMin"]'); await p.check('[data-attest="batteryDisconnected"]');
     await p.waitForFunction(() => !document.querySelector('#btn-proceed').disabled);
@@ -208,7 +211,7 @@ try {
     await ctx.close();
   }
   {
-    const { ctx, p } = await open(ON + 'motor-diagnostics/?synthetic=1', { init: { 'uavzones.benchtest.unclean.v1': JSON.stringify({ v: 1, unclean: true, at: 1 }) } });
+    const { ctx, p } = await open(ON + 'motor-diagnostics/?synthetic=1&view=motors', { init: { 'uavzones.benchtest.unclean.v1': JSON.stringify({ v: 1, unclean: true, at: 1 }) } });
     await p.waitForSelector('#bt-overlay');
     ok((await text(p, '#bt-overlay')).startsWith('Disconnect the flight battery now.'), 'after an interrupted session the user route leads with "Disconnect the flight battery now."');
     ok((await p.locator('#bt-back, #btn-proceed, #hold-final, #hold-start').count()) === 0 && (await p.locator('#bt-overlay [data-state], #bt-overlay pre').count()) === 0, 'no ordinary navigation, active control, raw state or trace is offered during recovery');

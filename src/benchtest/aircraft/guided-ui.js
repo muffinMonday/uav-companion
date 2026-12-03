@@ -69,9 +69,8 @@ export function drawGuidedReady(v, deps) {
   // ---- secondary: choose another motor, retest, finish early (all through the existing controller methods)
   const more = el('details', 'dg-choose'); more.id = 'bt-choose-other'; more.open = !!deps.chooseOpen;
   more.addEventListener('toggle', () => deps.onChooseToggle && deps.onChooseToggle(more.open));
-  more.append(el('summary', '', 'Choose another motor'));
-  more.append(el('p', 'hint', 'Pick a motor to test instead of the recommended one, or to test a completed motor again. Starting still needs your position confirmation and the hold.'));
-  more.append(quadPicker({ cells: pickerCells(plan), selected: c.selectedMotor, onPick: (m) => controller.selectMotor(m) }));
+  more.append(el('summary', '', 'Other options'));
+  more.append(el('p', 'hint dg-choose-hint', 'To test a different motor, or to test a completed motor again, tap it on the aircraft above (its drawing or its label). Starting still needs your position confirmation and the hold.'));
   if (plan.stage !== 'combined') more.append(combinedCard(v));
   if (plan.stage !== 'finish' && plan.stage !== 'combined') {
     const f = el('div', 'dg-actions'); f.append(button('Finish the bench session', () => controller.finishBench(), { id: 'btn-finish', disabled: !c.canFinish }));
