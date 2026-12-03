@@ -18,6 +18,12 @@ export function chainOf(items, tripId, date, nums = stopNumbers(items)) {
 /** The days of a trip that have stops, in order. */
 export const stopDates = (items, tripId, nums = stopNumbers(items)) => [...new Set(items.filter((i) => i.tripId === tripId && i.date && isMain(i) && nums.has(i.id) && i.type !== 'hotel').map((i) => i.date))].sort();
 
+/**
+ * Endpoint-aware duplicate rule for the automatic hotel legs of a day's chain: the morning leg is skipped only when the hotel IS the first stop (no hotel to hotel),
+ * the evening leg only when it IS the last stop. A hotel that sits earlier or later in the chain (checked in mid-day) is still linked at the other end.
+ */
+export const hotelNeeded = (chain, hotel, end) => !!hotel && chain.length > 0 && chain[end === 'from' ? 0 : chain.length - 1].id !== hotel.id;
+
 const end = (m) => ({ id: m.id, lat: m.lat, lon: m.lon });
 /**
  * One directed leg. `bold`: the selected marker's own legs; `overnight`: a link between days (through a hotel or straight to the next day);
@@ -37,17 +43,16 @@ export function chainLegs(chain, selId, tripId) {
 /**
  * The automatic hotel legs of one day, from the chain of its main stops (never stored, never a stop): `depart` is the hotel of the night before to the first stop,
  * `ret` the last stop to the hotel of the day's own night. Either is null when there is no chain, no single hotel for that night (none, or several with no valid
- * choice: see hotel-nights.js), the stop is the hotel itself, or the day's own chain already runs through the hotel (a hotel placed among the stops is not linked again).
+ * choice: see hotel-nights.js), or the hotel is itself that end of the chain (see `hotelNeeded`: a hotel placed earlier or later among the stops does not suppress the other end).
  */
 export function dayHotelLegs(items, tripId, date, chain, picks, opts = {}) {
   if (!chain.length) return { depart: null, ret: null };
   const { depart: d, ret: r } = dayHotels(items, tripId, date, picks);
   const first = chain[0], last = chain[chain.length - 1];
-  const inChain = (h) => chain.some((x) => x.id === h.id);
-  return {
-    depart: d.hotel && !inChain(d.hotel) ? makeLeg(d.hotel, first, tripId, { ...opts, overnight: true, hotel: 'from' }) : null,
-    ret: r.hotel && !inChain(r.hotel) ? makeLeg(last, r.hotel, tripId, { ...opts, overnight: true, hotel: 'to' }) : null,
-  };
+  const depart = hotelNeeded(chain, d.hotel, 'from') ? makeLeg(d.hotel, first, tripId, { ...opts, overnight: true, hotel: 'from' }) : null;
+  let ret = hotelNeeded(chain, r.hotel, 'to') ? makeLeg(last, r.hotel, tripId, { ...opts, overnight: true, hotel: 'to' }) : null;
+  if (depart && ret && depart.id === ret.id) ret = null; // the same directed leg is never drawn twice
+  return { depart, ret };
 }
 
 /**
@@ -81,14 +86,15 @@ export function selectionLegs({ items, it, shownDay, tripDrawn, picksOf = () => 
     // the leg in from the last stop of the day it checks in, and out to the first stop of the day it checks out: only for the nights that resolve to this very stay
     if (at < 0) { const c = chainOf(items, tripId, it.date, nums); if (c.length && night(it.date).hotel?.id === it.id) over(c[c.length - 1], it, 'to'); }
     else if (at === 0 && di >= 0) arrivalInto(); // checked in first thing: it follows the night before (otherwise the chain already leads into it)
+    if (at >= 0 && at < chain.length - 1 && night(it.date).hotel?.id === it.id && hotelNeeded(chain, it, 'to')) over(chain[chain.length - 1], it, 'to'); // checked in mid-day: the evening return is still drawn
     const morning = it.endDate && it.endDate > it.date ? it.endDate : addDays(it.date, 1);
     if (night(addDays(morning, -1)).hotel?.id === it.id) { const c = chainOf(items, tripId, morning, nums); if (c.length) over(it, c[0], 'from'); }
   } else if (at >= 0) {
     if (at === 0 && di >= 0) arrivalInto();
-    // the last stop leads to its night's hotel (with no stay at all, the first stop of the next day); a hotel that is already a stop of this day is in the chain, not linked again
+    // the last stop leads to its night's hotel (with no stay at all, the first stop of the next day); a hotel that is itself the last stop is the chain's own end, not linked again
     if (at === chain.length - 1 && di >= 0) {
       const r = night(it.date);
-      if (r.hotel) { if (!chain.some((x) => x.id === r.hotel.id)) over(it, r.hotel, 'to'); }
+      if (r.hotel) { if (hotelNeeded(chain, r.hotel, 'to')) over(it, r.hotel, 'to'); }
       else if (r.state === 'none' && di < dates.length - 1) { const after = chainOf(items, tripId, dates[di + 1], nums); if (after.length) over(it, after[0]); }
     }
   }

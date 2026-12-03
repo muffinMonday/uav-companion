@@ -121,17 +121,71 @@ const hotelIds = (legs) => ids(legs.filter((l) => l.hotel));
 // ---------- hotels placed among the stops by hand
 {
   const first = [hotel('H', 2, 4, { order: 1 }), stop('a2', 2, 2), stop('b2', 2, 3)];
-  ok(chainOf(first, T, D(2)).map((x) => x.id).join() === 'H,a2,b2' && hotelIds(dayOf(first, 2)) === '', 'a hotel that is a stop of the day (checked in first thing): the chain runs through it; no leg to itself, none added to the chain');
+  ok(chainOf(first, T, D(2)).map((x) => x.id).join() === 'H,a2,b2' && hotelIds(dayOf(first, 2)) === 'b2>H', 'a hotel that is the first stop of the day: the chain runs through it, no hotel-to-hotel departure, but the evening return from the last stop is still drawn');
   const first2 = [...first, stop('a3', 3, 1), stop('b3', 3, 2)];
   ok(hotelIds(dayOf(first2, 3)) === 'H>a3 b3>H', 'the next day uses the same hotel through hotel legs');
   const last = [hotel('H', 2, 4, { order: 3 }), stop('a2', 2, 1), stop('b2', 2, 2)];
   ok(chainOf(last, T, D(2)).map((x) => x.id).join() === 'a2,b2,H' && hotelIds(dayOf(last, 2)) === '' && ids(dayOf(last, 2)) === 'a2>b2 b2>H', 'a hotel that is the last stop: that leg is the chain\'s own; no second leg to the same hotel');
   ok(ids(selOf(last, 'H').selected).split(' ').length === new Set(ids(selOf(last, 'H').selected).split(' ')).size, 'a selection never holds the same leg twice');
   const mid = [hotel('H', 2, 4, { order: 2 }), stop('a2', 2, 1), stop('b2', 2, 3)];
-  ok(ids(dayOf(mid, 2)) === 'a2>H H>b2', 'a hotel placed between two stops keeps the order the person gave');
+  ok(ids(dayOf(mid, 2)) === 'a2>H H>b2 b2>H', 'a hotel placed between two stops keeps the order the person gave, and the evening return from the last stop is added');
   const A = [hotel('A', 1, 3), hotel('B', 3, 5, { order: 1 }), stop('a3', 3, 2), stop('b3', 3, 3)];
-  ok(hotelIds(dayOf(A, 3)) === 'A>B', 'a transfer where the new hotel is the first stop of the day: out of the old hotel into it (the chain starts at the new hotel)');
+  ok(hotelIds(dayOf(A, 3)) === 'A>B b3>B', 'a transfer where the new hotel is the first stop of the day: out of the old hotel into it, and back to the new hotel in the evening');
   ok(selOf(A, 'B').selected.every((l) => l.from.id !== l.to.id), 'no leg of a hotel to itself');
+}
+
+// ---------- the hotel is already an earlier stop of the day (reported: D1 airport, check-in, attraction, shopping, dinner, then back to the hotel)
+{
+  const flat = (legs) => legs.map((l) => l.id);
+  const noDup = (legs) => flat(legs).length === new Set(flat(legs)).size && legs.every((l) => l.from.id !== l.to.id);
+  const day1 = [hotel('H', 1, 3, { order: 2 }), stop('arr', 1, 1), stop('att', 1, 3), stop('shop', 1, 4), stop('din', 1, 5)];
+  ok(chainOf(day1, T, D(1)).map((x) => x.id).join() === 'arr,H,att,shop,din', 'setup: the hotel is D1·2 of five stops');
+  ok(ids(dayOf(day1, 1)) === 'arr>H H>att att>shop shop>din din>H' && hotelIds(dayOf(day1, 1)) === 'din>H', 'hotel earlier in the chain: every ordinary leg is unchanged and the evening return din>H is added');
+  const r = dayOf(day1, 1).find((l) => l.hotel);
+  ok(r.hotel === 'to' && r.overnight && !r.bold && r.from.id === 'din' && r.to.id === 'H', 'the return is a thin overnight "to" leg, last stop into the hotel');
+  ok(ids(selOf(day1, 'din').selected) === 'arr>H H>att att>shop shop>din din>H', 'selecting the last stop draws the chain and the same return');
+  ok(ids(selOf(day1, 'din', undefined, { tripId: T, date: D(1) }).day) === 'arr>H H>att att>shop shop>din', 'the day on show does not draw the return a second time when the selection has it');
+  ok(ids(selOf(day1, 'H').selected).includes('din>H') && noDup(selOf(day1, 'H').selected), 'selecting the hotel itself also shows the return, once');
+  ok(!ids(selOf(day1, 'att').selected).includes('din>H'), 'a middle stop does not draw the return (as for any middle stop)');
+  ok(noDup(dayOf(day1, 1)) && flat(dayOf(day1, 1)).length === 5, 'day: five distinct legs, none to itself, so a summary counts the return once');
+  // next day: leaves from the same hotel (stay to Dec 3), hotel not in the chain
+  const both = [...day1, stop('a2', 2, 1), stop('b2', 2, 2)];
+  ok(hotelIds(dayOf(both, 2)) === 'H>a2 b2>H' && noDup(dayOf(both, 2)), 'the next day is unaffected: out of the hotel and back');
+  // hotel last: no duplicate return; hotel first and only the hotel at the other end: no redundant departure
+  const last = [hotel('H', 1, 3, { order: 3 }), stop('a1', 1, 1), stop('b1', 1, 2)];
+  ok(hotelIds(dayOf(last, 1)) === '' && ids(selOf(last, 'b1').selected) === 'a1>b1 b1>H', 'hotel already last: no second return; the selected last stop shows the chain leg only');
+  const first = [hotel('H', 1, 3, { order: 1 }), stop('a1', 1, 2), stop('b1', 1, 3)];
+  ok(hotelIds(dayOf(first, 1)) === 'b1>H' && !ids(selOf(first, 'a1').selected).includes('H>H'), 'hotel already first: no hotel-to-hotel departure');
+  const prev = [hotel('H', 1, 2), stop('a1', 1, 1), stop('b1', 1, 2), hotel('G', 2, 4, { order: 1 }), stop('a2', 2, 2), stop('b2', 2, 3)];
+  ok(hotelIds(dayOf(prev, 2)) === 'H>G b2>G', 'a stay checked in first thing the next day still departs from the previous hotel');
+  // the hotel appears later in the chain but is not first: the morning departure is kept
+  const later = [hotel('H', 1, 2), stop('a1', 1, 1), stop('b1', 1, 2), hotel('G', 2, 4, { order: 2 }), stop('a2', 2, 1), stop('b2', 2, 3)];
+  ok(hotelIds(dayOf(later, 2)) === 'H>a2 b2>G', 'a hotel later in the chain does not suppress the morning departure');
+}
+
+// ---------- no explicit hotel stop, transfers, ambiguity, selection against day, no duplicates
+{
+  const plain = [hotel('H', 1, 3), stop('a1', 1, 1), stop('b1', 1, 2), stop('a2', 2, 1), stop('b2', 2, 2)];
+  ok(hotelIds(dayOf(plain, 1)) === 'b1>H' && hotelIds(dayOf(plain, 2)) === 'H>a2 b2>H', 'a hotel that is not a stop: automatic connections as before');
+  // transfer on Day 2: night 1 at A, night 2 at B (B has an order, so it is also a stop of the day)
+  const tr = [hotel('A', 1, 2), hotel('B', 2, 4, { order: 2 }), stop('a2', 2, 1), stop('b2', 2, 3)];
+  const t = dayOf(tr, 2).filter((l) => l.hotel).map((l) => `${l.hotel}:${l.id}`).join(' ');
+  ok(t === 'from:A>a2 to:b2>B', 'transfer day: out of the previous night\'s hotel, back to the current night\'s hotel (also an earlier stop)');
+  // ambiguous: two overlapping stays, no pick, the affected connection is omitted; a pick restores it
+  const amb = [hotel('H', 1, 4), hotel('G', 1, 4), stop('a2', 2, 1), stop('b2', 2, 2)];
+  ok(hotelIds(dayOf(amb, 2)) === '' && ids(selOf(amb, 'b2').selected) === 'a2>b2', 'overlapping stays with no pick: no hotel leg, day or selection');
+  ok(hotelIds(dayOf(amb, 2, { [D(2)]: 'G' })) === 'b2>G', 'a pick for that night restores the connection for its night only');
+  const ambIn = [hotel('H', 1, 4, { order: 1 }), hotel('G', 1, 4), stop('a1', 1, 2), stop('b1', 1, 3)];
+  ok(hotelIds(dayOf(ambIn, 1)) === '', 'ambiguous night: still no return even with one candidate earlier in the chain');
+  // consistency: whatever the day draws for the last stop is what selecting it draws
+  const day1 = [hotel('H', 1, 3, { order: 2 }), stop('arr', 1, 1), stop('att', 1, 3), stop('din', 1, 4)];
+  const full = new Set(dayOf(day1, 1).map((l) => l.id)), sel = selOf(day1, 'din').selected;
+  ok(sel.every((l) => full.has(l.id)) && full.size === sel.length, 'selected-marker routing and full-day routing draw the same legs for the last stop');
+  // the same directed leg is never produced twice (transfer where the departure and return coincide)
+  const same = [hotel('A', 1, 2), hotel('B', 2, 3, { order: 1 }), stop('x', 2, 2), hotel('C', 1, 9, { tripId: 'other' })];
+  const sh = dayOf(same, 2); ok(new Set(sh.map((l) => l.id)).size === sh.length && sh.every((l) => l.from.id !== l.to.id), 'no duplicate leg ids and no self-referential leg on a transfer day');
+  // no stored date: no automatic connection
+  ok(hotelIds(dayOf([hotel('H', null, null, { order: 1 }), stop('a1', 1, 2)], 1)) === '', 'a hotel with no check-in date never draws an automatic leg');
 }
 
 // ---------- persistence: the choice is part of the trip
