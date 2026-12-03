@@ -51,7 +51,7 @@ These three values are public by design (they end up in the public bundle). They
   - `SUPABASE_ACCESS_TOKEN`: a Supabase personal access token (Supabase dashboard > Account > Access Tokens). It is account-wide, so create it for this purpose, name it `github-actions-deploy`, and revoke it when no longer needed.
   - `SUPABASE_DB_PASSWORD`: the production database password (Supabase dashboard > Project Settings > Database). Reset it in the same place if it was ever shared.
 - **Environment variables:**
-  - `SUPABASE_PROJECT_REF`: `tgptrtcuaryyyfzhrffm` (the project reference; not a secret).
+  - `SUPABASE_PROJECT_REF`: `tgptrtcuaryyyfzhrffm` (the project reference; not a secret). A repository or environment secret of the same name is also supported; the variable takes precedence when set.
 
 ### 4. Repository Actions settings
 

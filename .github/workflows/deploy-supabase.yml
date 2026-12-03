@@ -58,7 +58,7 @@ jobs:
       EXPECTED_MIGRATIONS: ${{ inputs.expected_migrations }}
       FUNCTIONS: ${{ inputs.functions }}
       CONFIRM: ${{ inputs.confirm }}
-      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF || secrets.SUPABASE_PROJECT_REF }}
     steps:
       - name: Refuse anything but main
         run: |
@@ -134,7 +134,7 @@ jobs:
         run: |
           {
             echo "### Supabase: ${OPERATION}"
-            echo "- project reference: set from the repository variable SUPABASE_PROJECT_REF"
+            echo "- project reference: set from the variable or secret SUPABASE_PROJECT_REF"
             echo "- result: \`${{ job.status }}\`"
             echo "- commit: \`$GITHUB_SHA\`"
           } >> "$GITHUB_STEP_SUMMARY"
