@@ -9,12 +9,12 @@ export const TOOLS = [...DIRECT, 'more', ...FOLDED];
 export function toolRow(tool, { pressed = null } = {}) {
   const on = (a, b) => (pressed ? a : b);
   switch (tool) {
-    case 'details': return { name: 'Marker details', state: on('On', 'Off') };
-    case 'side-quests': return { name: 'Side Quests', state: on('All shown', 'Open stop only') };
-    case 'trips': return { name: 'Trip markers', state: on('Shown', 'Hidden') };
+    case 'details': return { name: 'Marker Details', state: on('On', 'Off') };
+    case 'side-quests': return { name: 'Side Quests', state: on('All Shown', 'Open Stop Only') };
+    case 'trips': return { name: 'Trip Markers', state: on('Shown', 'Hidden') };
     case 'crosshair': return { name: 'Crosshair', state: on('On', 'Off') };
-    case 'inspect': return { name: 'Inspect a spot', state: pressed ? 'Tap the map…' : null }; // a one-shot action, not an on/off toggle (MAP-05)
-    case 'areas': return { name: 'My flying areas', state: pressed ? 'Open' : null }; // opens a panel of local drafts (community areas, Phase 1)
+    case 'inspect': return { name: 'Inspect a Spot', state: pressed ? 'Tap the map…' : null }; // a one-shot action, not an on/off toggle (MAP-05)
+    case 'areas': return { name: 'My Flying Areas', state: pressed ? 'Open' : null }; // opens a panel of local drafts (community areas, Phase 1)
     case 'sessions': return { name: 'Flight Sessions', state: null };
     default: return null;
   }

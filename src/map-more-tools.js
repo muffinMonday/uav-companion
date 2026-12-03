@@ -20,7 +20,7 @@ export function initMapMoreTools(map, { onOpen = null, onUse = null } = {}) {
   menu.id = 'more-tools-menu'; menu.className = 'more-menu'; menu.hidden = true;
   menu.setAttribute('role', 'group'); menu.setAttribute('aria-label', 'More map tools');
   const head = document.createElement('div'); head.className = 'more-head';
-  const title = document.createElement('span'); title.className = 'more-title'; title.textContent = 'More tools';
+  const title = document.createElement('span'); title.className = 'more-title'; title.textContent = 'More Tools';
   const closeBtn = document.createElement('button'); closeBtn.type = 'button'; closeBtn.className = 'more-close'; closeBtn.setAttribute('aria-label', 'Close More tools'); closeBtn.textContent = '×';
   head.append(title, closeBtn);
   const list = document.createElement('div'); list.className = 'more-list';
@@ -34,7 +34,7 @@ export function initMapMoreTools(map, { onOpen = null, onUse = null } = {}) {
       const bar = L.DomUtil.create('div', 'leaflet-bar leaflet-control');
       const a = L.DomUtil.create('a', 'more-btn', bar);
       a.href = '#'; a.role = 'button'; a.dataset.tool = 'more';
-      a.title = 'More tools'; a.setAttribute('aria-label', 'More tools');
+      a.title = 'More Tools'; a.setAttribute('aria-label', 'More tools');
       a.setAttribute('aria-haspopup', 'true'); a.setAttribute('aria-expanded', 'false'); a.setAttribute('aria-controls', menu.id);
       a.innerHTML = ICON;
       L.DomEvent.disableClickPropagation(bar);

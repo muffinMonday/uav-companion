@@ -92,7 +92,7 @@ let ctx, p;
   const rows = await p.$$eval('.leaflet-top.leaflet-left a[data-tool]', (as) => as.map((a) => a.dataset.tool));
   ok(rows.includes('areas'), 'the areas tool is a map control (folded into More tools)');
   await p.click('.more-btn');
-  ok(await p.locator('#more-tools-menu .more-row[data-tool="areas"]').count() === 1 && /My flying areas/.test(await p.locator('#more-tools-menu .more-row[data-tool="areas"]').innerText()), 'More tools has a My flying areas row');
+  ok(await p.locator('#more-tools-menu .more-row[data-tool="areas"]').count() === 1 && /My Flying Areas/.test(await p.locator('#more-tools-menu .more-row[data-tool="areas"]').innerText()), 'More tools has a My flying areas row');
   await p.click('.more-btn');
   await openPanel(p);
   ok(/stay in this browser/.test(await p.locator(`${panel} .areas-intro`).innerText()) && /not flight authorization/.test(await p.locator(`${panel} .areas-intro`).innerText()), 'the panel says drafts stay in this browser and are not flight authorization');

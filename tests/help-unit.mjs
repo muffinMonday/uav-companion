@@ -59,8 +59,8 @@ ok(toolRow('nope') === null && toolRow('locate') === null && toolRow('compass') 
 ok(!FOLDED.includes('zoom-in') && DIRECT.join() === 'locate,compass' && TOOLS.includes('more'), 'zoom buttons are not rows; locate and compass stay direct');
 ok(FOLDED.join() === 'details,side-quests,trips,crosshair,inspect,areas,sessions', 'the rows come in a fixed order');
 ok(toolRow('crosshair', { pressed: true }).state === 'On' && toolRow('crosshair', { pressed: false }).state === 'Off', 'crosshair row follows its state');
-ok(toolRow('details', { pressed: true }).name === 'Marker details' && toolRow('details', { pressed: false }).state === 'Off', 'marker details row follows its state');
-ok(toolRow('side-quests', { pressed: true }).state === 'All shown' && toolRow('side-quests', { pressed: false }).state === 'Open stop only', 'Side Quests row says what the switch does');
+ok(toolRow('details', { pressed: true }).name === 'Marker Details' && toolRow('details', { pressed: false }).state === 'Off', 'marker details row follows its state');
+ok(toolRow('side-quests', { pressed: true }).state === 'All Shown' && toolRow('side-quests', { pressed: false }).state === 'Open Stop Only', 'Side Quests row says what the switch does');
 ok(toolRow('trips', { pressed: true }).state === 'Shown' && toolRow('trips', { pressed: false }).state === 'Hidden', 'trip markers row follows its state');
 ok(toolRow('sessions').name === 'Flight Sessions' && toolRow('sessions').state === null, 'Flight Sessions is an action with no state');
 ok(toolRow('inspect', { pressed: false }).state === null && toolRow('inspect', { pressed: true }).state === 'Tap the map…', 'Inspect row is a one-shot action, armed or not');
