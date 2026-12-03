@@ -10,8 +10,8 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 function buildCard() {
   const base = new URL('motor-diagnostics/', document.baseURI).href;
   const c = el('section', 'dash-card dash-diag'); c.id = 'diag-entry';
-  const h = el('h3', '', 'Motor diagnostics '); h.append(el('span', 'badge', 'Experimental')); c.append(h);
-  c.append(el('p', '', 'Run a propeller-free, low-output motor and telemetry check over USB.'));
+  const h = el('h3', '', 'Aircraft Diagnostics '); h.append(el('span', 'badge', 'Experimental')); c.append(h);
+  c.append(el('p', '', 'Check flight sensors, motors and ESCs, inspect receiver configuration, and review saved diagnostic results.'));
   const last = latestSaved();
   if (last) {
     const d = new Date(last.savedAt);
@@ -20,7 +20,7 @@ function buildCard() {
     c.append(p);
   }
   const row = el('div', 'btn-row');
-  const open = el('a', 'btn primary', 'Open diagnostics'); open.href = base; open.id = 'diag-open'; row.append(open);
+  const open = el('a', 'btn primary', 'Open Diagnostics Hub'); open.href = base; open.id = 'diag-open'; row.append(open);
   if (last) { const hist = el('a', 'btn', 'View history'); hist.href = base + '#history'; hist.id = 'diag-history'; row.append(hist); }
   c.append(row);
   c.append(el('p', 'hint', 'Requires a compatible Betaflight flight controller, bidirectional DShot and a supported USB browser.'));

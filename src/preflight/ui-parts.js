@@ -25,6 +25,13 @@ const ICON_PATHS = Object.freeze({
   imu: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 3c3 0 5 4 5 9s-2 9-5 9-5-4-5-9 2-9 5-9z', 'M3 12c0 2.5 4 4.5 9 4.5s9-2 9-4.5-4-4.5-9-4.5-9 2-9 4.5z', 'M12 12h.01'],
   radio: ['M6 10h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z', 'M8 10V5', 'M8.5 15h.01M15.5 15h.01', 'M11 5a3 3 0 0 0 0-3', 'M12.5 6.5a5 5 0 0 0 0-6'],
   motor: ['M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z', 'M12 9.5c-2.5-2-2.5-4.5 0-6.5 2.5 2 2.5 4.5 0 6.5z', 'M12 14.5c-2.5 2-2.5 4.5 0 6.5 2.5-2 2.5-4.5 0-6.5z', 'M9.5 12c-2-2.5-4.5-2.5-6.5 0 2 2.5 4.5 2.5 6.5 0z', 'M14.5 12c2-2.5 4.5-2.5 6.5 0-2 2.5-4.5 2.5-6.5 0z'],
+  // visual-hierarchy pictograms (decorative; the word next to each one carries the meaning)
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8h.01',
+  action: 'M5 12h14M13 6l6 6-6 6',
+  observe: ['M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z', 'M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z'],
+  shield: ['M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z', 'M12 8v5M12 16h.01'],
+  up: 'M12 19V5M6 11l6-6 6 6',
+  down: 'M12 5v14M6 13l6 6 6-6',
   history: ['M9 4h6v3H9z', 'M7 5.5H6a1 1 0 0 0-1 1V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6.5a1 1 0 0 0-1-1h-1', 'M8.5 12h7M8.5 16h5'],
 });
 export function icon(name, cls = '') {
@@ -49,6 +56,58 @@ export function statusBadge(kind) {
   b.append(icon(s.icon), document.createTextNode(s.label));
   b.dataset.state = kind;
   return b;
+}
+
+// ---- visual hierarchy: seven kinds of content, each with an icon AND a word (colour only supports them). Safety and attention are never animated.
+//   info (explanation) / action (the current step) / observe (live, in progress) / done (a completed observation) / attention (needs a look) /
+//   safety (physical safety instruction) / record (saved or recorded result)
+export const CALLOUT = Object.freeze({
+  info: { label: 'About this step', icon: 'info' },
+  action: { label: 'Do this now', icon: 'action' },
+  observe: { label: 'Live observation', icon: 'observe' },
+  done: { label: 'Completed', icon: 'check' },
+  attention: { label: 'Needs attention', icon: 'alert' },
+  safety: { label: 'Safety', icon: 'shield' },
+  record: { label: 'Recorded result', icon: 'history' },
+});
+// body: a string or nodes. label: replaces the default kicker word. The kicker is real text, so the kind never depends on colour.
+export function callout(kind, { title, body, label, id, cls = '' } = {}) {
+  const k = CALLOUT[kind] ? kind : 'info';
+  const d = el('div', `dg-callout ${cls}`.trim()); d.dataset.kind = k; if (id) d.id = id;
+  const head = el('p', 'dg-callout-kicker'); head.append(icon(CALLOUT[k].icon), el('span', '', label || CALLOUT[k].label));
+  d.append(head);
+  if (title) d.append(el('p', 'dg-callout-title', title));
+  for (const b of [].concat(body === undefined ? [] : body)) d.append(typeof b === 'string' ? el('p', 'dg-callout-text', b) : b);
+  return d;
+}
+
+// ---- the same expandable-help pattern everywhere: a small "?" button with its own accessible label, and a note that opens beside it.
+export function helpToggle({ id, noteId, label, text, open = false, cls = '', onToggle }) {
+  const btn = el('button', `btn small dg-help-btn ${cls}`.trim(), '?'); btn.type = 'button'; if (id) btn.id = id;
+  btn.setAttribute('aria-label', label); btn.setAttribute('aria-expanded', String(!!open)); if (noteId) btn.setAttribute('aria-controls', noteId);
+  const note = el('p', 'dg-help-note', text); if (noteId) note.id = noteId; note.hidden = !open;
+  btn.addEventListener('click', () => { const o = note.hidden; note.hidden = !o; btn.setAttribute('aria-expanded', String(o)); if (onToggle) onToggle(o); });
+  return { btn, note };
+}
+
+// ---- a one-time flag per key: a status change gets its brief emphasis the first time it appears, never again on later redraws or telemetry ticks
+const seen = new Set();
+export function firstTime(key) { if (seen.has(key)) return false; seen.add(key); return true; }
+export function calmMotion() { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } }
+
+// ---- empty state: a lightweight decorative clipboard (inline SVG, theme tokens through CSS, no asset). Heading and text carry the meaning.
+export function emptyState({ id, title, text }) {
+  const w = el('div', 'dg-empty'); if (id) w.id = id;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 120 120'); svg.setAttribute('class', 'dg-empty-art'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+  const shape = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); svg.append(n); };
+  shape('circle', { cx: 60, cy: 62, r: 50, class: 'dg-empty-bg' });
+  shape('rect', { x: 32, y: 24, width: 56, height: 74, rx: 7, class: 'dg-empty-page' });
+  shape('rect', { x: 46, y: 17, width: 28, height: 14, rx: 5, class: 'dg-empty-clip' });
+  for (const [y, x2] of [[48, 74], [60, 74], [72, 62]]) shape('line', { x1: 44, y1: y, x2, y2: y, class: 'dg-empty-line' });
+  shape('path', { d: 'M44 86l5 5 9-10', class: 'dg-empty-tick' });
+  w.append(svg, el('h3', 'dg-empty-title', title), el('p', 'dg-empty-text', text));
+  return w;
 }
 
 // ---- buttons (production .btn)
@@ -124,6 +183,7 @@ export function confirmRow({ id, attest, label, help, checked, onChange }) {
 export function checkRow({ id, title, status, text, evidence = [] }) {
   const s = STATUS[status] || STATUS.unconfirmed;
   const li = el('li', `dg-check dg-${status}`); li.dataset.gate = id; li.dataset.status = status;
+  if (status === 'passed' && firstTime('chk:' + id) && !calmMotion()) li.classList.add('dg-new'); // a brief emphasis the first time a check passes
   const head = el('div', 'dg-check-head');
   const ic = el('span', 'dg-check-icon'); ic.append(icon(s.icon));
   head.append(ic, el('b', 'dg-check-title', title), statusBadge(status));

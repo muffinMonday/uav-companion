@@ -16,7 +16,7 @@ import { escQuad, escSummary, RETAIL_NOTE } from './esc-ui.js';
 import { createInfoPanel } from './aircraft/info-ui.js';
 import { createAircraftWorkspace } from './aircraft/workspace.js';
 import { drawGuidedReady } from './aircraft/guided-ui.js';
-import { button, confirmRow, el, icon, plural, quadPicker, section, statusEl, stopBar, workspaceHeader } from '../preflight/ui-parts.js';
+import { button, calmMotion, confirmRow, el, icon, plural, quadPicker, section, statusEl, stopBar, workspaceHeader } from '../preflight/ui-parts.js';
 
 const BATTERY_STATE_TEXT = Object.freeze({
   'attested-disconnected': 'you confirmed the flight battery is disconnected',
@@ -122,6 +122,9 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
   // The saved-results view (user workspace): read-only, no controller, no USB needed. It is offered on the Connect screen and, with the USB connection still open,
   // on the finished-session screen. It replaces the step content while it is open; nothing in it can start a motor.
   let historyOpen = false, historyEl = null, historyFrom = null;
+  // Motion: a short fade/slide only when the user moves between steps or between Connect/Results and Session History, never on a telemetry tick and never for a
+  // fault, recovery or battery-disconnection screen. `enterNext` marks the one redraw that is such a move; `lastStep` is the step the last redraw showed.
+  let enterNext = false, lastStep = null, enterTimer = null, pendingFocus = '';
 
   const shell = el('div', 'dg-app'); shell.id = 'bt-shell';
   const headerHost = el('div'); headerHost.id = 'bt-header';
@@ -143,13 +146,14 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
 
   const historyAllowed = (c) => user && (c.state === STATE.DISCONNECTED || (c.state === STATE.BENCH_COMPLETE && c.canReset === true));
   function closeHistory() { if (historyEl) { if (historyEl._destroy) historyEl._destroy(); historyEl.remove(); historyEl = null; } historyOpen = false; historyFrom = null; }
-  function openHistory() { const c = controller.view().caps; if (!historyAllowed(c)) return false; historyOpen = true; historyFrom = c.state; lastSig = ''; render(); return true; }
+  function openHistory() { const c = controller.view().caps; if (!historyAllowed(c)) return false; historyOpen = true; historyFrom = c.state; lastSig = ''; enterNext = true; render(); return true; }
+  const leaveHistory = () => { closeHistory(); lastSig = ''; enterNext = true; pendingFocus = '#btn-view-history, #btn-complete-history'; render(); };
   function drawHistoryView(v) {
     const wasOpen = !!historyEl;
     if (historyEl) { if (historyEl._destroy) historyEl._destroy(); historyEl.remove(); }
     const wrap = el('div', 'dg-history-view'); wrap.id = 'bt-history-view';
     const bar = el('div', 'dg-actions');
-    const back = button(historyFrom === STATE.BENCH_COMPLETE ? 'Back to results' : 'Back to Connect', () => { closeHistory(); lastSig = ''; render(); }, { id: 'btn-history-back', primary: true });
+    const back = button(historyFrom === STATE.BENCH_COMPLETE ? 'Back to results' : 'Back to Connect', leaveHistory, { id: 'btn-history-back', primary: true });
     bar.append(back);
     wrap.append(bar, el('h2', 'section-title', 'Session history'), el('p', 'hint', 'Read-only. These are results you saved on this device: no flight controller is needed to look at them, and nothing here can start a motor.'));
     const sec = drawHistory(wrap, {});
@@ -172,7 +176,8 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     const c = v.caps;
     const prog = stepOf(c);
     headerHost.replaceChildren(workspaceHeader({
-      backHref, canLeave: !user || canLeaveNow(c), title: user ? 'Motor diagnostics' : 'Motor bench (engineering lab)', badgeText: user ? 'Experimental beta' : 'Lab',
+      // the user workspace leaves through the page's own "Diagnostics hub" bar (motor-diagnostics/user.js); a second Dashboard button here was redundant. The lab keeps its link.
+      backHref: user ? null : backHref, canLeave: !user || canLeaveNow(c), title: user ? 'Motor diagnostics' : 'Motor bench (engineering lab)', badgeText: user ? 'Experimental beta' : 'Lab',
       connection: connectionOf(v), prog, notice: user ? notice() : '',
     }));
     if (!user) headerHost.append(el('p', 'hint', 'Engineering lab: the same screens as the Motor diagnostics workspace, plus a raw state line, the transition trace and (synthetic mode only) fault injection. Unlinked, not access control; real-hardware controls stay locked until unlocked in this session.'));
@@ -244,7 +249,8 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
     refs.live = {};
     if (c.showBatteryInstruction && c.state !== STATE.LOCKED_FAULT && c.state !== STATE.BATTERY_REMOVAL_RECOVERY && c.state !== STATE.UNCLEAN_EXIT_RECOVERY) return;
     if (historyOpen && !historyAllowed(c)) closeHistory(); // the step moved on (a connection began, a fault): history is only for the Connect and finished screens
-    if (historyOpen) { body.dataset.state = c.state; drawHistoryView(v); return; }
+    if (historyOpen) { body.dataset.state = c.state; body.dataset.history = '1'; drawHistoryView(v); return; }
+    delete body.dataset.history;
     const st = c.state;
     body.dataset.state = st;
     const stateLine = el('p', 'dg-stateline'); stateLine.id = 'bt-state'; stateLine.textContent = st; stateLine.dataset.state = st;
@@ -623,8 +629,17 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
       // a redraw replaces the elements: keep the keyboard user where they were (the same control, found again by its id or its data key)
       const a = document.activeElement;
       const keySel = a && shell.contains(a) ? (a.id ? `#${a.id}` : a.dataset && a.dataset.attest ? `[data-attest="${a.dataset.attest}"]` : a.dataset && a.dataset.item ? `[data-item="${a.dataset.item}"]` : '') : '';
+      const stepNo = stepOf(v.caps).step;
+      const calm = v.caps.showBatteryInstruction || stepNo === 0; // a fault, a recovery or a stop: shown at once, never animated
+      const animate = user && !calmMotion() && !calm && (enterNext || (lastStep !== null && stepNo !== lastStep && lastStep !== 0));
+      if (animate && (enterNext || historyOpen)) { body.style.minHeight = body.offsetHeight + 'px'; } // hold the height while the content swaps (released below)
       drawHeader(v); drawBody(v); drawFault(v); drawStop(v); drawTrace(v);
+      lastStep = stepNo; enterNext = false;
+      body.classList.toggle('dg-enter', animate);
+      if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
+      if (animate) enterTimer = setTimeout(() => { enterTimer = null; body.classList.remove('dg-enter'); body.style.minHeight = ''; }, 280); else body.style.minHeight = '';
       if (y > 0) window.scrollTo(0, y);
+      if (pendingFocus) { const t = shell.querySelector(pendingFocus); pendingFocus = ''; if (t) try { t.focus({ preventScroll: true }); } catch { /* a convenience */ } }
       if (keySel) { const again = shell.querySelector(keySel); if (again && again !== document.activeElement) try { again.focus({ preventScroll: true }); } catch { /* focus is a convenience */ } }
     }
     liveUpdate(v);
@@ -633,5 +648,5 @@ export function mountBench(root, { controller, onConnectMock, onConnectReal, rea
 
   const unsub = controller.subscribe(render);
   render();
-  return { render, openHistory, closeHistory: () => { closeHistory(); lastSig = ''; render(); }, unsubscribe: unsub, destroy() { unsub(); closeHistory(); if (viz) viz.destroy(); if (info) info.el.remove(); }, _viz: viz };
+  return { render, openHistory, closeHistory: leaveHistory, unsubscribe: unsub, destroy() { unsub(); closeHistory(); if (viz) viz.destroy(); if (info) info.el.remove(); }, _viz: viz };
 }

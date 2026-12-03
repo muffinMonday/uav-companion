@@ -8,7 +8,7 @@ import { DISCLAIMER, REMINDER } from './result.js';
 import { sanitizeEscObservation } from '../fourway/scan-result.js';
 import { sanitizeElectronics } from './electronics.js';
 import { sanitizeCombined } from './combined.js';
-import { button, el } from '../preflight/ui-parts.js';
+import { button, el, emptyState } from '../preflight/ui-parts.js';
 import { createAircraftViewer } from './aircraft/viewer.js';
 import { buildSceneSpec } from './aircraft/scene-spec.js';
 import { resolveSpin } from './aircraft/model.js';
@@ -95,7 +95,7 @@ export function drawHistory(parent, { storage } = {}) {
   s.append(el('p', 'eyebrow', 'Saved results'), el('h2', 'section-title', 'Motor diagnostics history'));
   const { records, available } = listRecords(storage);
   if (!available) s.append(el('p', 'hint', 'This browser does not allow local storage, so no results can be kept or shown.'));
-  else if (!records.length) s.append(el('p', '', 'No saved results yet. After a complete check you can save its result here, on this device only.'));
+  else if (!records.length) s.append(emptyState({ id: 'bt-history-empty', title: 'No saved results yet', text: 'After a complete check you can save its result here, on this device only.' }));
   else {
     const groups = new Map();
     for (const r of [...records].reverse()) { const k = (r.association && typeof r.association.key === 'string' ? r.association.key : '?'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }

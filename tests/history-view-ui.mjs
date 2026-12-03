@@ -101,6 +101,11 @@ async function open({ width = 412, height = 915, seed = STORE } = {}) {
   const { ctx, p } = await open({ seed: null });
   await p.click('#btn-view-history');
   ok(/No saved results yet/.test(await text(p, '#bt-history-view')) && await p.locator('#btn-history-back').isVisible(), 'with nothing saved the view says so and still has Back to Connect');
+  ok(await p.locator('#bt-history-empty svg[aria-hidden="true"]').count() === 1 && /No saved results yet/.test(await text(p, '#bt-history-empty h3')) && (await p.locator('#bt-history-empty').boundingBox()).height >= 150, 'a genuinely empty history shows the illustrated empty state (decorative SVG, heading, text, reserved height)');
+  await p.click('#btn-history-back'); await p.waitForSelector('#btn-connect-real');
+  ok(await p.evaluate(() => document.activeElement && document.activeElement.id) === 'btn-view-history', 'Back to Connect returns focus to the History button');
+  await p.waitForFunction(() => { const b = document.querySelector('#bt-shell .dg-body'); return !b.classList.contains('dg-enter') && b.style.minHeight === ''; }, null, { timeout: 2000 });
+  ok(true, 'the ~230 ms transition ends and releases its height lock and class (no lingering animation state)');
   await p.goto(URL0 + '#history', { waitUntil: 'networkidle' }); await p.reload({ waitUntil: 'networkidle' });
   await p.waitForSelector('#bt-history-view', { timeout: 8000 });
   ok(true, 'the dashboard card’s "View history" link opens the history view');

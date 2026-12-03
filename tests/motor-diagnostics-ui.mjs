@@ -64,7 +64,7 @@ try {
     const { ctx, p } = await open(ON);
     await p.waitForSelector('#dash:not([hidden])');
     const card = await text(p, '#diag-entry');
-    ok(/Motor diagnostics/.test(card) && /Experimental/.test(card) && card.includes('Run a propeller-free, low-output motor and telemetry check over USB.') && card.includes('Open diagnostics') && card.includes('Requires a compatible Betaflight flight controller, bidirectional DShot and a supported USB browser.'), 'flag on: the dashboard card shows the title, badge, description, action and requirement note');
+    ok(/Aircraft Diagnostics/.test(card) && /Experimental/.test(card) && card.includes('Check flight sensors, motors and ESCs, inspect receiver configuration, and review saved diagnostic results.') && card.includes('Open Diagnostics Hub') && card.includes('Requires a compatible Betaflight flight controller, bidirectional DShot and a supported USB browser.'), 'flag on: the dashboard card shows the title, badge, description, action and requirement note');
     ok(!/Phase 3|prototype|developer|synthetic/i.test(card), 'the card has no implementation language');
     ok((await p.locator('#diag-latest').count()) === 0 && (await p.locator('#diag-history').count()) === 0, 'with no saved result there is no latest line and no history action');
     ok(await p.locator('#diag-open').evaluate((a) => a.tagName === 'A' && getComputedStyle(a).minHeight !== ''), 'the action is a real link (keyboard operable)');
@@ -74,8 +74,8 @@ try {
     ok(/Aircraft diagnostics/i.test(await text(p, '#hub-shell h1')) && /Experimental/i.test(await text(p, '#hub-shell h1')), 'the card opens the Aircraft diagnostics hub');
     await p.click('#hub-open-motors'); await p.waitForSelector('#bt-sec-connect');
     ok(/Motor diagnostics/i.test(await text(p, '#bench h1')) && /Experimental/i.test(await text(p, '#bench h1')), 'the Motors & ESCs card opens the workspace');
-    ok((await p.locator('#bt-back').count()) === 1, 'while unpowered there is a way back to the dashboard');
-    await p.click('#bt-back');
+    ok((await p.locator('#bt-back').count()) === 0 && await p.locator('#hub-return').isEnabled(), 'the redundant Dashboard button is gone from the Motor Bench header; the Diagnostics hub bar is the way back while unpowered');
+    await p.click('#hub-return'); await p.click('#hub-back');
     await p.waitForSelector('#dash');
     ok(new URL(p.url()).pathname === '/', 'Back returns to the dashboard');
     await ctx.close();
@@ -178,10 +178,10 @@ try {
     await p.click('#btn-save-result');
     ok(/Saved/.test(await text(p, '#bt-save-status')) && await p.evaluate(() => localStorage.getItem('uavzones.aircraftdiag.samples.v1') === null), 'the result is saved on request, with no live samples by default');
     await p.click('#btn-disconnect-usb'); await waitState(p, 'DISCONNECTED');
-    ok((await p.locator('#bt-back').count()) === 1, 'after the battery is disconnected the way back to the dashboard returns');
+    ok((await p.locator('#bt-back').count()) === 0 && await p.locator('#hub-return').isEnabled(), 'after the battery is disconnected the Diagnostics hub bar is enabled again');
     await p.click('#btn-view-history'); await p.waitForSelector('#bt-sec-history details');
     ok((await p.locator('#bt-sec-history details').count()) === 1, 'the saved result is listed in the history');
-    await p.click('#bt-back'); await p.waitForSelector('#diag-latest');
+    await p.click('#hub-return'); await p.click('#hub-back'); await p.waitForSelector('#diag-latest');
     ok(/Latest check: .*(Completed|Difference)/.test(await text(p, '#diag-latest')), 'the dashboard card shows the saved result');
     // deletion through the Privacy card
     await p.click('#privacy-btn'); await p.waitForSelector('#aircraft-diag-card', { state: 'visible' });
@@ -219,7 +219,7 @@ try {
     await waitState(p, 'BATTERY_REMOVAL_RECOVERY');
     await p.waitForSelector('#btn-no-rotation', { timeout: 15000 }); await p.click('#btn-no-rotation');
     await p.click('#btn-complete-recovery'); await waitState(p, 'DISCONNECTED');
-    ok(await p.evaluate(() => localStorage.getItem('uavzones.benchtest.unclean.v1') === null) && (await p.locator('#bt-back').count()) === 1, 'recovery clears the marker only after the proof and battery confirmation, then the way back returns');
+    ok(await p.evaluate(() => localStorage.getItem('uavzones.benchtest.unclean.v1') === null) && await p.locator('#hub-return').isEnabled(), 'recovery clears the marker only after the proof and battery confirmation, then the way back returns');
     await ctx.close();
   }
 } finally {

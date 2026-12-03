@@ -263,3 +263,64 @@ html{scroll-padding-bottom:9.5rem} /* scrolled-to controls stay clear of the fix
 .dg-flow-steps li.done{border-left:6px solid var(--ok)}
 .dg-flow .dg-keep{margin:var(--sp-2) 0}
 .dg-flow [hidden]{display:none!important}
+
+/* ======================================================================================
+   Unified diagnostic visual language and motion (tokens only; no new palette).
+   Seven kinds of content, each with an icon and a word: colour never carries the meaning alone.
+   ====================================================================================== */
+.dg-page{--dg-dur-nav:200ms;--dg-dur-help:170ms;--dg-dur-sel:150ms;--dg-dur-hist:230ms;--dg-dur-status:420ms;--dg-ease:cubic-bezier(.2,.7,.2,1)}
+
+/* callouts: info / action / observe / done / attention / safety / record */
+.dg-callout{display:grid;gap:var(--sp-1);margin:var(--sp-3) 0;padding:var(--sp-3);border:1px solid var(--line);border-left-width:4px;border-radius:var(--radius);background:var(--surface-2);color:var(--fg)}
+.dg-callout-kicker{display:flex;align-items:center;gap:var(--sp-1);margin:0;font-size:var(--fs-micro);font-weight:var(--fw-bold);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.dg-callout-title{margin:0;font-size:var(--fs-title);font-weight:var(--fw-bold);line-height:var(--lh-tight)}
+.dg-callout-text{margin:0;font-size:var(--fs-body);line-height:var(--lh-body)}
+.dg-callout[data-kind="info"]{border-left-color:var(--muted)}
+.dg-callout[data-kind="action"]{border-left-color:var(--accent);background:var(--accent-soft)}
+.dg-callout[data-kind="action"] .dg-callout-kicker{color:var(--accent)}
+.dg-callout[data-kind="action"] .dg-callout-title{font-size:var(--fs-head)}
+.dg-callout[data-kind="observe"]{border-left-color:var(--accent);border-style:dashed;border-left-style:solid;background:var(--surface)}
+.dg-callout[data-kind="done"]{border-left-color:var(--ok);background:var(--ok-bg)}
+.dg-callout[data-kind="done"] .dg-callout-kicker{color:var(--ok)}
+.dg-callout[data-kind="attention"]{border-left-color:var(--unk);background:var(--unk-bg)}
+.dg-callout[data-kind="attention"] .dg-callout-kicker{color:var(--unk)}
+.dg-callout[data-kind="safety"]{border-left-color:var(--no);background:var(--no-bg)}
+.dg-callout[data-kind="safety"] .dg-callout-kicker{color:var(--no)}
+.dg-callout[data-kind="record"]{border-left-color:var(--muted);background:var(--surface)}
+
+/* shared contextual help: the same small "?" and the same note everywhere */
+.dg-help-btn{min-width:44px;min-height:44px;border-radius:var(--radius-pill);font-weight:var(--fw-bold)}
+.dg-help-note{margin:var(--sp-2) 0;padding:var(--sp-2) var(--sp-3);border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:var(--radius-sm);font-size:var(--fs-small);line-height:var(--lh-body)}
+.dg-help-note[hidden]{display:none}
+
+/* empty history */
+.dg-empty{display:grid;justify-items:center;gap:var(--sp-2);text-align:center;padding:var(--sp-5) var(--sp-4);min-height:clamp(13rem,34svh,20rem);align-content:center}
+.dg-empty-art{width:clamp(88px,26vw,132px);height:auto;stroke-linecap:round;stroke-linejoin:round}
+.dg-empty-bg{fill:var(--accent-soft);stroke:none}
+.dg-empty-page{fill:var(--surface);stroke:var(--control-border);stroke-width:2.5}
+.dg-empty-clip{fill:var(--surface-2);stroke:var(--control-border);stroke-width:2.5}
+.dg-empty-line{stroke:var(--line);stroke-width:4}
+.dg-empty-tick{fill:none;stroke:var(--accent);stroke-width:4}
+.dg-empty-title{margin:0;font-size:var(--fs-head);font-weight:var(--fw-bold)}
+.dg-empty-text{margin:0;max-width:30rem;color:var(--muted);font-size:var(--fs-body);line-height:var(--lh-body)}
+
+/* a stable content region: the Connect and history views share a minimum height, longer content simply grows (no fixed height, no inner scroll) */
+.dg-body[data-state="DISCONNECTED"],.dg-body[data-history="1"]{min-height:clamp(18rem,52svh,34rem);align-content:start}
+
+/* motion: only on a deliberate move (step change, Connect <-> History, a help note opening, a first-time status change); never on telemetry */
+@keyframes dg-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes dg-pop{0%{transform:scale(.6);opacity:0}60%{transform:scale(1.15);opacity:1}100%{transform:none}}
+@keyframes dg-flash{from{box-shadow:0 0 0 4px var(--accent-soft)}to{box-shadow:0 0 0 0 transparent}}
+.dg-body.dg-enter>*{animation:dg-in var(--dg-dur-nav) var(--dg-ease) backwards}
+.dg-body[data-history="1"].dg-enter>*,.dg-body[data-state="DISCONNECTED"].dg-enter>*{animation-duration:var(--dg-dur-hist)}
+.dg-help-note:not([hidden]),.dg-evidence[open]>dl,.dg-details[open]>:not(summary){animation:dg-in var(--dg-dur-help) var(--dg-ease) backwards}
+.dg-check.dg-passed.dg-new .dg-check-icon .dg-icon{animation:dg-pop var(--dg-dur-status) var(--dg-ease)}
+.dg-check.dg-new{animation:dg-flash var(--dg-dur-status) ease-out}
+.dg-confirm,.dg-motor{transition:background-color var(--dg-dur-sel) ease,border-color var(--dg-dur-sel) ease,box-shadow var(--dg-dur-sel) ease}
+.dg-confirm input:checked{animation:dg-pop var(--dg-dur-sel) var(--dg-ease)}
+@media (prefers-reduced-motion:reduce){
+  .dg-page{--dg-dur-nav:0ms;--dg-dur-help:0ms;--dg-dur-sel:0ms;--dg-dur-hist:0ms;--dg-dur-status:0ms}
+  .dg-body.dg-enter>*,.dg-help-note,.dg-details>*,.dg-evidence>*,.dg-check.dg-new,.dg-check .dg-icon,.dg-confirm input{animation:none!important}
+}
+/* safety-critical surfaces are never animated or delayed */
+.dg-overlay,.dg-overlay *,.dg-stopbar,.dg-callout[data-kind="safety"],#bt-stophost *{animation-delay:0s!important}
