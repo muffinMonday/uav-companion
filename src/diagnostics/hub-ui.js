@@ -64,19 +64,21 @@ export function mountHub(root, opts) {
     if (action) li.append(action);
     return li;
   };
-  const unavailable = (id) => { const b = button('Not available yet', null, { id, disabled: true }); b.setAttribute('aria-disabled', 'true'); return b; };
   const sensorsBtn = button('Open Flight Sensors', () => opts.onOpenSensors && opts.onOpenSensors(), { id: 'hub-open-sensors', primary: true });
+  const receiverBtn = button('Open Receiver', () => opts.onOpenReceiver && opts.onOpenReceiver(), { id: 'hub-open-receiver', primary: true });
   const motorsBtn = button('Open Motors & ESCs', () => opts.onOpenMotors(), { id: 'hub-open-motors', primary: true });
   const historyBtn = button('View saved results', () => opts.onOpenHistory(), { id: 'hub-open-history' });
   const sensorsNote = el('p', 'hint hub-card-note'); sensorsNote.id = 'hub-sensors-note';
+  const receiverNote = el('p', 'hint hub-card-note'); receiverNote.id = 'hub-receiver-note';
   const motorsNote = el('p', 'hint hub-card-note'); motorsNote.id = 'hub-motors-note';
   cards.append(
     card('hub-card-sensors', 'imu', 'Flight Sensors', 'Guided accelerometer, gyroscope, barometer/altitude and optional GPS checks. Read-only.', sensorsBtn),
-    card('hub-card-receiver', 'radio', 'Receiver', 'Receiver configuration and a guided stick and switch check. Read-only.', unavailable('hub-open-receiver')),
+    card('hub-card-receiver', 'radio', 'Receiver', 'Automatic receiver configuration check and optional guided stick and switch test. Read-only.', receiverBtn),
     card('hub-card-motors', 'motor', 'Motors & ESCs', 'Guided, low-output motor test with propellers removed, and ESC inspection.', motorsBtn),
     card('hub-card-history', 'history', 'History', 'Results saved on this device. No flight controller needed.', historyBtn),
   );
   cards.children[0].append(sensorsNote);
+  cards.children[1].append(receiverNote);
   cards.children[2].append(motorsNote);
   shell.append(usb, cards);
   root.replaceChildren(shell);
@@ -98,8 +100,11 @@ export function mountHub(root, opts) {
     if (v.canReconnect) usbActions.append(button('Reconnect USB', () => opts.onReconnect && opts.onReconnect(), { id: 'hub-reconnect' }));
     if (v.canRetryIdentity && coordinator.retryIdentity) usbActions.append(button('Retry identification', () => coordinator.retryIdentity(), { id: 'hub-retry-id' }));
     if (v.canDisconnect) usbActions.append(button('Disconnect USB', () => coordinator.disconnect(), { id: 'hub-disconnect' }));
-    sensorsBtn.disabled = v.state === COORD.MOTOR_OWNED || v.state === COORD.RECOVERY || v.state === COORD.CLOSING || v.connecting;
+    const readBlocked = v.state === COORD.MOTOR_OWNED || v.state === COORD.RECOVERY || v.state === COORD.CLOSING || v.connecting;
+    sensorsBtn.disabled = readBlocked;
     sensorsNote.textContent = v.state === COORD.READ_ONLY ? 'Uses this read-only USB session directly (disarmed only).' : '';
+    receiverBtn.disabled = readBlocked;
+    receiverNote.textContent = v.state === COORD.READ_ONLY ? 'Uses this read-only USB session directly (disarmed only).' : '';
     motorsBtn.disabled = !v.canOpenMotorBench;
     motorsNote.textContent = v.state === COORD.READ_ONLY ? 'Opening it closes this USB connection and reopens it for the Motor Bench, which keeps its own safety checks.' : '';
   }
