@@ -40,7 +40,7 @@ const noHotel = items.filter((i) => i.id !== 'h');
 r = selectionLegs({ items: noHotel, it: noHotel[2], shownDay: null, tripDrawn: drawn });
 ok(ids(r.selected) === 'a>b b>c c>d' && r.selected[2].overnight, 'with no hotel the last stop leads to the first stop of the next day');
 r = selectionLegs({ items, it: items[1], shownDay: { tripId: T, date: '2026-11-11' }, tripDrawn: drawn });
-ok(ids(r.day) === 'd>e' && r.day.every((l) => !l.bold), 'a day shown from the trips screen: all legs thin, separate from the selection');
+ok(ids(r.day) === 'd>e h>d' && r.day.every((l) => !l.bold) && r.day[1].hotel === 'from' && r.selected.length === 2, 'a day shown from the trips screen: all legs thin (its chain and the hotel of the night before into its first stop), separate from the selection');
 r = selectionLegs({ items, it: items[1], shownDay: { tripId: T, date: '2026-11-11' }, tripDrawn: (t) => t !== T });
 ok(r.day.length === 0 && r.selected.length === 0, 'a hidden trip draws no leg at all');
 r = selectionLegs({ items, it: null, shownDay: null, tripDrawn: drawn });

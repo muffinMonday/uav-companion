@@ -2,7 +2,9 @@
 // A trip groups markers; distances from a waypoint to a hotel or home point stay inside its trip. Data is in poi.js.
 import { COUNTRIES, countryCode, countryName } from './countries.js';
 import { sortTrips, tripSummary, tripLength, tripStatus, countdownLabel, todayISO, isPastTrip, planDays, tripWarnings, warningsLine, dayInfo, dayText, sideQuestMap, comingTrips } from './trips.js';
-import { formatDate, typeOf, stopNumbers, MAX_NOTES, MAX_CHECKLIST } from './poi.js';
+import { formatDate, dateLabel, typeOf, stopNumbers, MAX_NOTES, MAX_CHECKLIST } from './poi.js';
+import { dayHotels, nextPicks } from './hotel-nights.js';
+import { chainOf } from './route/legs.js';
 import { getDistanceSettings } from './units.js';
 import { fmtDistance } from './distance.js';
 import { createTripWeather, weatherInfo, forecastSpots } from './tripweather.js';
@@ -374,6 +376,24 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
       for (const k of kids) { const kr = stopRow(k, day, dragKey, it.id); kr.classList.add('plan-side'); group.append(kr); }
       return group;
     };
+    // The hotel a day starts from (the night before) and ends at (its own night), as the map draws them (route/legs.js). Where several stays cover a night and none is chosen yet,
+    // a small select picks one (or "Not decided", which draws no hotel leg for that night); the choice is kept per night in the trip (hotelPicks) and is checked again whenever it is used.
+    const hotelRow = (kind, r) => {
+      if (r.state === 'none' || !r.candidates.length) return null;
+      const row = el('div', 'plan-hotel ' + kind);
+      row.dataset.night = r.night;
+      const label = el('small', 'plan-hotel-label', (kind === 'from' ? '\u{1F3E8} From hotel' : '\u{1F3E8} To hotel'));
+      if (r.candidates.length === 1) { row.append(label, el('b', 'plan-hotel-name', r.candidates[0].name)); return row; }
+      const sel = el('select', 'plan-hotel-pick');
+      sel.setAttribute('aria-label', `Hotel for the night of ${formatDate(r.night)}`);
+      const none = el('option', '', 'Not decided'); none.value = ''; sel.append(none);
+      for (const h of r.candidates) { const o = el('option', '', `${h.name} · ${dateLabel(h)}`); o.value = h.id; sel.append(o); }
+      sel.value = r.hotel?.id ?? '';
+      sel.addEventListener('change', () => { const cur = store.getTrip(t.id); if (cur) store.updateTrip(t.id, { hotelPicks: nextPicks(store.items(), t.id, cur.hotelPicks, r.night, sel.value || null) }); });
+      row.append(label, sel);
+      if (!r.hotel) row.append(el('small', 'hint plan-hotel-note', `${r.candidates.length} stays overlap the night of ${formatDate(r.night)}. Choose one to draw this hotel route.`));
+      return row;
+    };
     // the days, as pages of one card: ‹ and › turn to the previous and next day
     const pages = [];
     if (dated) for (const d of plan.days) pages.push({ day: d });
@@ -412,7 +432,10 @@ export function initTripsUI({ poi, panel, toast, checkPoint, zoneSummary }) {
           if (d.km >= 0.1) body.append(el('small', 'plan-km', '≈ ' + fmtDistance(d.km * 1000, units) + ' between stops'));
           if (!stops.length) body.append(el('small', 'plan-empty', 'Nothing planned'));
         }
+        const hotels = pg.day && chainOf(items, t.id, pg.day.date, nums).length ? dayHotels(items, t.id, pg.day.date, t.hotelPicks) : null;
+        if (hotels) { const r = hotelRow('from', hotels.depart); if (r) body.append(r); }
         for (const it of stops) body.append(stopRow(it, pg.day ? pg.day.day : undefined, pg.day?.date));
+        if (hotels) { const r = hotelRow('to', hotels.ret); if (r) body.append(r); }
         if (stops.length) {
           const fit = el('button', 'btn small', pg.day ? 'Fit map to this day' : 'Fit map to these'); fit.type = 'button';
           fit.addEventListener('click', () => poi.fitItems(stops.map((x) => x.id)));

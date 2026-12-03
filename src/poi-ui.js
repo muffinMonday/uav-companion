@@ -736,7 +736,7 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
   const redrawSoon = () => { if (!redrawTimer) redrawTimer = setTimeout(redrawRoutes, Math.max(0, lastRedraw + REDRAW_GAP - performance.now())); };
   const router = createRouter({ onChange: redrawSoon, isShared: (id) => !!store.getTrip(id)?.shared, log: (a, c) => log.warn(a, c) });
   const renderer = createRouteRenderer({ L, map, el, fmt: (m) => fmtDistance(m, getDistanceSettings().units), pins: () => [...markers].filter(([id]) => shownOnMap(store.get(id))).map(([, m]) => m.getLatLng()) });
-  const legEntries = (layer, legs, color) => legs.map((l) => { const r = router.resolve(l); return { layer, leg: l, result: r.result, pending: r.pending, color, bold: l.bold, overnight: l.overnight }; });
+  const legEntries = (layer, legs, color) => legs.map((l) => { const r = router.resolve(l); return { layer, leg: l, result: r.result, pending: r.pending, color, bold: l.bold, overnight: l.overnight, hotel: l.hotel }; });
   let rotHooked = false;
   // MAP-10's contextual route summary sheet is presentation only: it reads the same entries redrawRoutes() just built for the renderer,
   // never a second computation of distance/status/source. `lastSummary` is null exactly when nothing is drawn (the sheet then hides).
@@ -760,6 +760,7 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
         destGapM: r.state === 'road' ? r.destGapM : 0,
         pending: e.pending,
         overnight: e.overnight,
+        hotel: e.hotel ?? null, // 'from' | 'to': an automatic leg out of / back to the hotel of the night (a label only; the route identity is the two stops)
         bold: e.bold,
       };
     });
@@ -776,7 +777,7 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
     routes.clearLayers(); dayLayer.clearLayers();
     if (!rotHooked && map._rot?.onChange) { rotHooked = true; let t = 0; map._rot.onChange(() => { clearTimeout(t); t = setTimeout(() => { if (viewId || shownDay) redrawRoutes(); }, 250); }); }
     const it = viewId && store.get(viewId);
-    const { day, selected } = selectionLegs({ items: store.items(), it, shownDay, tripDrawn }); // the sequencing lives in route/legs.js
+    const { day, selected } = selectionLegs({ items: store.items(), it, shownDay, tripDrawn, picksOf: (id) => store.getTrip(id)?.hotelPicks }); // the sequencing lives in route/legs.js
     const entries = [];
     if (shownDay && day.length) entries.push(...legEntries(dayLayer, day, tripColour(shownDay.tripId)));
     if (it?.tripId && selected.length) entries.push(...legEntries(routes, selected, tripColour(it.tripId)));

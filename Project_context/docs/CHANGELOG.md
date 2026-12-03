@@ -1,3 +1,6 @@
+## 2026-12-03 - Automatic hotel departure and return legs
+- Trips day pages and the map show "From hotel" and "To hotel" legs from the stay's check-in/checkout dates, with a compact per-night selector only where stays overlap (`trip.hotelPicks`). Frontend only: no migration, no Edge Function. See `CURRENT_STATUS.md`.
+
 ## 2026-12-02 - Marker navigation: late answers cannot touch the open window
 - A zone verdict, forecast or elevation that arrives after the person moved to another marker no longer touches the window now open (zone verdicts are dropped when the window is no longer current; the zoom-animation wait and the forecast line are cleaned up on close). New suite `marker-nav-async`; benchmark protocol fixed for throttled downloads. Frontend only.
 

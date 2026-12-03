@@ -160,11 +160,24 @@ export function sanitize(raw) {
 export const MAX_NOTES = 2000, MAX_CHECKLIST = 30;
 export const TRIP_COLORS = ['#e91e63', '#3949ab', '#00897b', '#fb8c00', '#6d4c41', '#546e7a', '#7cb342', '#8e24aa'];
 
+export const MAX_HOTEL_PICKS = 400;
+/** The chosen Accommodation per night, validated: real dates mapped to marker ids. Undefined when there is none. */
+export function hotelPicks(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out = {};
+  for (const k of Object.keys(raw).sort().slice(0, MAX_HOTEL_PICKS)) {
+    const v = raw[k];
+    if (isoDate(k) === k && typeof v === 'string' && v.length > 0 && v.length <= 64) out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /**
  * The editable fields of a trip, validated, or null if there is no usable name.
  * name (required, up to 80); country (a known country, stored as its ISO code, else dropped); startDate and endDate
  * (real dates; the end only with a start and not before it, one day is start = end); description (up to 500);
- * notes (free text, up to 2000); checklist (up to 30 items of { text up to 80, done }).
+ * notes (free text, up to 2000); checklist (up to 30 items of { text up to 80, done });
+ * hotelPicks (the Accommodation chosen for a night that several stays cover: { "YYYY-MM-DD": marker id }, see hotel-nights.js; whether a pick still means anything is checked when it is used).
  */
 export function tripFields(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -176,6 +189,8 @@ export function tripFields(raw) {
     ? raw.checklist.map((c) => ({ text: typeof c?.text === 'string' ? c.text.trim().slice(0, 80) : '', done: c?.done === true })).filter((c) => c.text).slice(0, MAX_CHECKLIST)
     : [];
   if (checklist.length) out.checklist = checklist;
+  const picks = hotelPicks(raw.hotelPicks);
+  if (picks) out.hotelPicks = picks;
   const country = countryCode(raw.country);
   if (country) out.country = country;
   const startDate = isoDate(raw.startDate);
@@ -547,7 +562,7 @@ export function toGeoJSON(items, trips = []) {
   return {
     type: 'FeatureCollection',
     uavzones: 1,
-    ...(trips.length && { trips: trips.map(({ id, name, country, startDate, endDate, description, color, notes, checklist }) => ({ id, name, ...(country && { country }), ...(startDate && { startDate }), ...(endDate && { endDate }), description, color, ...(notes && { notes }), ...(checklist && { checklist }) })) }),
+    ...(trips.length && { trips: trips.map(({ id, name, country, startDate, endDate, description, color, notes, checklist, hotelPicks }) => ({ id, name, ...(country && { country }), ...(startDate && { startDate }), ...(endDate && { endDate }), description, color, ...(notes && { notes }), ...(checklist && { checklist }), ...(hotelPicks && { hotelPicks }) })) }),
     features: items.map((i) => ({
       type: 'Feature',
       properties: {

@@ -13,7 +13,7 @@
 // Home markers and check-ins are personal and never part of a shared document.
 
 export const DOC_VERSION = 1;
-const TRIP_FIELDS = ['id', 'name', 'description', 'notes', 'checklist', 'country', 'startDate', 'endDate', 'color', 'created', 'updated'];
+const TRIP_FIELDS = ['id', 'name', 'description', 'notes', 'checklist', 'hotelPicks', 'country', 'startDate', 'endDate', 'color', 'created', 'updated'];
 
 const canon = (v) => {
   if (Array.isArray(v)) return v.map(canon);

@@ -22,7 +22,7 @@ export function inkFor(color) {
 }
 
 /**
- * `entries`: [{ layer, leg, result, color, bold, overnight, pending }]; `layer` is the layer group each leg goes to (the caller clears them before each draw).
+ * `entries`: [{ layer, leg, result, color, bold, overnight, hotel ('from' | 'to' | undefined), pending }]; `layer` is the layer group each leg goes to (the caller clears them before each draw).
  * `fmt(m)` formats a distance in the person's units; `pins()` returns the on-screen pin positions as latlngs.
  */
 /** The off-road gaps of a road result as drawable segments: [{ side:'origin'|'dest', m, level, a:[lat,lon], b:[lat,lon] }] (a to b is the straight displacement). */
@@ -33,6 +33,10 @@ export function gapsOf(result) {
   if (result.destGapM > 0) out.push({ side: 'dest', m: result.destGapM, level: gapLevel(result.destGapM), a: result.roadEnd, b: result.requested.to });
   return out;
 }
+
+/** The mark in front of an automatic hotel leg's label and its words: from the hotel in the morning, back to it in the evening. */
+const HOTEL_TAG = { from: '\u{1F3E8}\u2192 ', to: '\u2192\u{1F3E8} ' };
+const HOTEL_WORDS = { from: 'from hotel', to: 'to hotel' };
 
 export function createRouteRenderer({ L, map, el, fmt, pins = () => [] }) {
   const bearing = () => map._rot?.bearing?.() ?? 0;
@@ -109,7 +113,8 @@ export function createRouteRenderer({ L, map, el, fmt, pins = () => [] }) {
     const legItems = items.map((it) => {
       const pts = it.drawPts ?? it.pts, c = it.drawPts ? cumulative(pts) : it;
       const texts = labelText(it.result, fmt);
-      return { key: it.key, pts, cum: c.cum, texts: { full: texts.full, compact: texts.compact }, span: visibleSpan(pts, c.cum, onScreen), dupKey: `${it.result.key}|${texts.full}` };
+      const tag = HOTEL_TAG[it.hotel] ?? ''; // an automatic hotel leg carries a small hotel mark in front of its figures (no new colour, no extra words)
+      return { key: it.key, pts, cum: c.cum, texts: { full: tag + texts.full, compact: tag + texts.compact }, span: visibleSpan(pts, c.cum, onScreen), dupKey: `${it.result.key}|${texts.full}` };
     });
     const gapItems = items.flatMap((it) => it.gaps.map((g) => {
       const c = cumulative(g.pts), texts = gapLabelText(g.m, fmt, g.side, it.result.profile);
@@ -120,9 +125,10 @@ export function createRouteRenderer({ L, map, el, fmt, pins = () => [] }) {
       const spot = placed.get(it.key);
       if (spot && !spot.omitted) {
         const t = labelText(it.result, fmt);
-        const lab = el('span', `dist-label-text seg-label route-label ${it.result.state === 'road' ? 'road' : 'fallback'}${isWalk(it.result) ? ' walk' : ''}${it.result.snapped ? ' snapped' : ''}${it.bold ? ' bold' : ''}${it.overnight ? ' overnight' : ''}`, spot.text);
+        const lab = el('span', `dist-label-text seg-label route-label ${it.result.state === 'road' ? 'road' : 'fallback'}${isWalk(it.result) ? ' walk' : ''}${it.result.snapped ? ' snapped' : ''}${it.bold ? ' bold' : ''}${it.overnight ? ' overnight' : ''}${it.hotel ? ` hotel-leg hotel-${it.hotel}` : ''}`, spot.text);
         lab.style.borderColor = it.color;
-        lab.setAttribute('role', 'img'); lab.setAttribute('aria-label', t.aria + (it.overnight ? ', overnight leg' : ''));
+        lab.setAttribute('role', 'img'); lab.setAttribute('aria-label', t.aria + (it.hotel ? `, ${HOTEL_WORDS[it.hotel]}` : it.overnight ? ', overnight leg' : ''));
+        if (it.hotel) { lab.title = HOTEL_WORDS[it.hotel]; lab.dataset.hotel = it.hotel; }
         lab.dataset.state = it.result.state; lab.dataset.mode = spot.mode;
         if (it.result.state === 'road') lab.dataset.profile = it.result.profile;
         if (it.pending) lab.dataset.pending = '1';

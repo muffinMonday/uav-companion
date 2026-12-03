@@ -684,6 +684,12 @@ body.reordering{cursor:grabbing;-webkit-user-select:none;user-select:none}
 .flip-title{flex:1;min-width:0;text-align:center;font-weight:var(--fw-bold);font-size:var(--fs-body)}
 .flip-btn:disabled{opacity:var(--disabled-opacity);cursor:not-allowed}
 .flip-body{display:grid;gap:4px;padding:8px 10px 10px;touch-action:pan-y}
+/* the hotel a day starts from / ends at: one quiet line before the first and after the last stop; a select appears only where several stays overlap */
+.plan-hotel{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:4px 8px;color:var(--muted);font-size:var(--fs-meta)}
+.plan-hotel-label{white-space:nowrap}
+.plan-hotel-name{min-width:0;overflow-wrap:anywhere;color:var(--fg);font-size:var(--fs-small)}
+.plan-hotel-pick{flex:1 1 140px;min-width:0;max-width:100%;width:0}
+.plan-hotel-note{flex-basis:100%;margin:0}
 .flip-body .plan-km,.flip-body .plan-empty{color:var(--muted);font-size:var(--fs-meta)}
 .flip-body>.btn{justify-self:start;margin-top:6px}
 .flip-body.flip-next{animation:flip-from-right .26s ease-out}
@@ -1606,6 +1612,8 @@ button.ses-attendee{cursor:pointer}
 .route-label.bold{box-shadow:0 0 0 1px var(--surface),0 1px 4px rgba(0,0,0,.25)}
 .route-label.fallback{border-style:dashed;font-weight:var(--fw-regular,400)}
 .route-label.overnight::before{content:"\263E\00a0"} /* a crescent: the leg between two days */
+/* an automatic hotel leg (from the hotel / back to it) says so with the hotel mark in its text instead of the crescent; its band keeps the trip colour and the dashes of its travel mode */
+.route-label.hotel-leg:not(.walk)::before,.route-label.hotel-leg.walk.overnight::after{content:none}
 /* a walking route (profile foot-walking): short-dashed band, a pedestrian pictogram before the "Walking:" label; never confused with the long-dashed straight-line fallback */
 .route-band.walk{stroke-linecap:butt}
 .route-label.walk.overnight::after{content:"\00a0\263E"} /* the crescent follows the text here: the pictogram holds the ::before slot */
