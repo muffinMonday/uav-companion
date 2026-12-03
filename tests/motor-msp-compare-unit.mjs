@@ -66,6 +66,27 @@ pass('compare reports a layout difference only when expressions differ');
 assert.deepEqual([...TAGS], ['4.3.2', '4.4.3', '4.5.0', '4.5.1', '4.5.2', '4.5.3', '4.5.4', '4.5.5', '2025.12.5', '2026.6.2']);
 pass('the compared tags are the eight candidates plus the two unsupported references');
 
+// 2026.6.2 moved the scale into DEFINE_SCALE_FN helpers: the stop matcher must accept that shape, and only with the exact scale and stop expression.
+{
+  const os = await import('node:os'), path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmp-helper-'));
+  const KEYS = ['protocol', 'msp', 'bbH', 'bbDefs', 'bbC', 'settings', 'motorH', 'pwmH', 'motorTypes', 'rcModes', 'common', 'rxH', 'dshotH', 'dshotC', 'motorC', 'dpwmC'];
+  const run = async (tag, dshotC) => { for (const k of KEYS) fs.writeFileSync(path.join(dir, `${tag}__${k}.txt`), k === 'dshotC' ? dshotC : '__MISSING__ 0'); return (await collect(tag, dir)).externalMinIsMotorStop; };
+  const fn = (scale, expr) => `${scale}
+float dshotConvertFromExternal(uint16_t externalValue)
+{
+    motorValue = ${expr};
+}`;
+  const good = 'DEFINE_SCALE_FN(scaleRangeDshotFromExternal, PWM_RANGE_MIN + 1, PWM_RANGE_MAX, DSHOT_MIN_THROTTLE, DSHOT_MAX_THROTTLE)';
+  assert.equal(await run('h1', fn(good, '(externalValue == PWM_RANGE_MIN) ? DSHOT_CMD_MOTOR_STOP : scaleRangeDshotFromExternal(externalValue)')), true);
+  assert.equal(await run('h2', fn(good, '(externalValue == PWM_RANGE_MIN + 1) ? DSHOT_CMD_MOTOR_STOP : scaleRangeDshotFromExternal(externalValue)')), false, 'a different stop value');
+  assert.equal(await run('h3', fn('DEFINE_SCALE_FN(scaleRangeDshotFromExternal, PWM_RANGE_MIN, PWM_RANGE_MAX, DSHOT_MIN_THROTTLE, DSHOT_MAX_THROTTLE)', '(externalValue == PWM_RANGE_MIN) ? DSHOT_CMD_MOTOR_STOP : scaleRangeDshotFromExternal(externalValue)')), false, 'a different helper scale');
+  assert.equal(await run('h4', fn(good, '(externalValue == PWM_RANGE_MIN) ? DSHOT_CMD_MOTOR_STOP : otherScale(externalValue)')), false, 'a different helper');
+  assert.equal(await run('h5', 'float dshotConvertFromExternal(uint16_t v) { return v; }'), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+  pass('the helper-form external-stop conversion (2026.6.2) is recognised only with the exact scale, stop value and helper');
+}
+
 // ---- optional: the real sources
 const cache = process.env.MOTOR_COMPARE_CACHE;
 if (cache && fs.existsSync(cache)) {
@@ -86,6 +107,11 @@ if (cache && fs.existsSync(cache)) {
     assert.equal(r.ids.MSP_SET_MOTOR, 214);
     const dshot = (r.motorProtocol || []).filter((x) => /DSHOT(150|300|600)$/.test(x.name)).map((x) => x.value).sort();
     assert.deepEqual(dshot, [5, 6, 7], `${tag} DShot enum values`);
+    if (['2025.12.5', '2026.6.2'].includes(tag) || /^4.5./.test(tag)) {
+      for (const k of ['externalMinIsMotorStop', 'setMotorConvertsExternal', 'motorConvertDispatch', 'dshotDeviceUsesConverter', 'threeDStopIsMiddle', 'setMotorWritesMotorDisarmed']) assert.equal(r[k], true, `${tag} ${k}`);
+      assert.deepEqual(r.pwmRange, { min: 1000, max: 2000 }, `${tag} external range`);
+      assert.deepEqual(r.dshotThrottle, { min: 48, max: 2047 }, `${tag} DShot throttle range`);
+    }
   }
   pass('versions.js matches the real tagged sources: API, gyroUnfilt, mask presence, per-tag mask bits, CLI tokens, DShot enum');
 } else console.log('SKIP  real-source check (set MOTOR_COMPARE_CACHE to a cache directory)');

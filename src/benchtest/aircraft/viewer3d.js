@@ -5,16 +5,15 @@
 // Frame of the scene: x to the aircraft's right, y up, the aircraft's front toward -z. The camera orbits the origin and never follows the attitude.
 import { CAMERA_DEFAULT, CAMERA_LIMITS, METRIC_CAMERA_DEFAULT, METRIC_CAMERA_LIMITS, clampCamera, keyAction, orbit, pinchFactor, position, wheelFactor, zoom } from './camera.js';
 import { quaternionFor, smoothQuat } from './attitude.js';
-import { arcPoints, arcSignOf, spinDelta, turnOf } from './model.js';
+import { arcPoints, arcSignOf, arrowPath, spinDelta, turnOf } from './model.js';
 import { DECOR, FC_PART, FRAME_PARTS, MATERIALS, MOTOR_HARDWARE, PROP } from './quad-geometry.js';
-import { TAG, tagPlacement, tagText } from './labels.js';
 import { getPerfProbe } from './perf.js';
 import { aircraftScaleForDiagonal, altitudeConverged, formatMetres, resolveDiagonalMm, rulerStepForDistance, rulerTicks, stepAltitudeFollower, worldOffsetY } from './altitude-scale.js';
 
 const FALLBACK = { fg: '#1b1f24', muted: '#6b7280', ok: '#1a7f37', no: '#b42318', unk: '#9a6700', accent: '#2563eb', surface: '#ffffff', surface2: '#eef1f5', line: '#c8ced6' };
 const RING_COLOR = { idle: 'line', recommended: 'accent', selected: 'accent', running: 'accent', verifying: 'unk', completed: 'ok', incomplete: 'unk', attention: 'no' };
 
-export function createViewer3d(host, T, { onMotorTap = () => {}, onContextLost = () => {}, reducedMotion = false, palette = () => FALLBACK, label = '' } = {}) {
+export function createViewer3d(host, T, { onMotorTap = () => {}, onContextLost = () => {}, onCamera = () => {}, reducedMotion = false, palette = () => FALLBACK, label = '' } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'av-canvas'; canvas.tabIndex = 0; canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', label || '3D aircraft preview. Drag to orbit, scroll or pinch to zoom, Home resets the view. The motor list gives the same information in words.');
@@ -42,7 +41,6 @@ export function createViewer3d(host, T, { onMotorTap = () => {}, onContextLost =
   world.add(schematicWorld, metricWorld);
   scene.add(world, aircraft);
   const motorNodes = [null, null, null, null];
-  const labels = [null, null, null, null]; // per motor: { sprite, tex, draw(m), sig }: the compact M-tag is redrawn in place when its text changes
   const spinNodes = [null, null, null, null]; // per motor: { group, direction, rpm, rotating, lastDelta }
   let fcGroup = null, fcSig = '';
   let rulerMast = null;
@@ -175,10 +173,10 @@ export function createViewer3d(host, T, { onMotorTap = () => {}, onContextLost =
     g.userData.arcSign = sign;
     const tube = cached(`arrow:${dir}:${r}`, () => new T.TubeGeometry(new T.CatmullRomCurve3(arcPoints(dir, r).map(([x, z]) => new T.Vector3(x, 0, z))), DECOR.arrowTube[0], 0.04, DECOR.arrowTube[1], false));
     g.add(new T.Mesh(tube, basicKey('fg')));
-    const aEnd = sign * 1.5 * Math.PI;
-    const tan = new T.Vector3(-Math.sin(aEnd) * sign, 0, Math.cos(aEnd) * sign).normalize();
+    const path = arrowPath(dir, r); // the head sits at the end of the same path as the tube, pointing along its tangent
+    const tan = new T.Vector3(path.tangent[0], 0, path.tangent[1]).normalize();
     const head = new T.Mesh(geo('cone', [0.13, 0.3, 10]), basicKey('fg'));
-    head.position.set(r * Math.cos(aEnd), 0, r * Math.sin(aEnd)).addScaledVector(tan, 0.1);
+    head.position.set(path.end[0], 0, path.end[1]).addScaledVector(tan, 0.1);
     head.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), tan);
     g.add(head);
     return g;
@@ -190,27 +188,7 @@ export function createViewer3d(host, T, { onMotorTap = () => {}, onContextLost =
     for (let i = 0; i < 14; i++) { const a = (i / 14) * 2 * Math.PI; const d = new T.Mesh(dot, basicKey('muted')); d.position.set(r * Math.cos(a), 0, r * Math.sin(a)); d.rotation.y = -a + Math.PI / 2; g.add(d); }
     return g;
   }
-  // compact tag: "M1" and a status glyph in a small rounded plate, beside the motor and outside the arrow and propeller (labels.js: tagPlacement)
-  function drawTag(g, m) {
-    const w = TAG.canvasW, h = TAG.canvasH;
-    const col = css(m.focused ? 'accent' : RING_COLOR[m.status] || 'line');
-    g.clearRect(0, 0, w, h);
-    g.fillStyle = css('surface'); g.strokeStyle = col; g.lineWidth = m.status === 'idle' && !m.focused ? 4 : 8;
-    if (m.status === 'incomplete') g.setLineDash([12, 8]);
-    g.beginPath(); if (g.roundRect) g.roundRect(5, 5, w - 10, h - 10, 16); else g.rect(5, 5, w - 10, h - 10); g.fill(); g.stroke(); g.setLineDash([]);
-    g.fillStyle = css('fg'); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 38px sans-serif'; g.fillText(tagText(m), w / 2, h / 2 + 2, w - 24);
-  }
-  function tagSprite(m) {
-    const c = document.createElement('canvas'); c.width = TAG.canvasW; c.height = TAG.canvasH;
-    const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
-    const draw = (mm) => { drawTag(c.getContext('2d'), mm); tex.needsUpdate = true; };
-    draw(m);
-    const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: true, depthWrite: false, transparent: true }));
-    sp.scale.set(TAG.w, TAG.h, 1); sp.renderOrder = 2; sp.userData.motor = m.motor; sp.userData.kind = 'label';
-    const p = tagPlacement(m); sp.position.set(p.x, p.y, p.z);
-    labels[m.motor] = { draw, sprite: sp, tex, sig: '' };
-    return sp;
-  }
+  // The motor labels are HTML cards beside the stage (label-cards.js), not objects in this scene: nothing here draws text.
   function buildHardware(m, g) { // the motor, shaft and three-blade propeller; rebuilt only when the mounting side changes
     const hw = new T.Group(); hw.userData.mount = m.mount;
     const s = m.mount === 'down' ? -1 : 1;
@@ -263,14 +241,6 @@ export function createViewer3d(host, T, { onMotorTap = () => {}, onContextLost =
       if (g.userData.decor) g.remove(g.userData.decor);
       g.userData.decor = buildDecor(m); g.add(g.userData.decor); g.userData.arcSign = g.userData.decor.userData.arcSign;
     }
-    syncTag(m, g);
-  }
-  function syncTag(m, g = motorNodes[m.motor]) { // the compact tag: created once per motor, redrawn in place only when its own text or status changes
-    const L = labels[m.motor];
-    if (spec && spec.hideLabels) { if (L) { g.remove(L.sprite); L.sprite.material.dispose(); L.tex.dispose(); labels[m.motor] = null; } return; }
-    if (!L) g.add(tagSprite(m));
-    const lab = labels[m.motor]; const tsig = [tagText(m), m.status, !!m.focused, css('accent'), css('surface')].join('|');
-    if (lab.sig !== tsig) { lab.sig = tsig; lab.draw(m); }
   }
   function applySpin(m) {
     const n = spinNodes[m.motor]; if (!n) return;
@@ -281,22 +251,19 @@ export function createViewer3d(host, T, { onMotorTap = () => {}, onContextLost =
   function applySpec(next) {
     spec = next;
     // structure (per motor: hardware on a mounting change, decor on a status/direction change; the airframe never). Text (the tag redrawn in place). Spin: applied without either.
-    const sig = JSON.stringify([next.motors.map((m) => [m.status, m.mount, m.direction, m.completed, !!m.focused]), next.fc, !!next.hideLabels, css('accent'), css('ok')]);
+    const sig = JSON.stringify([next.motors.map((m) => [m.status, m.mount, m.direction, m.completed, !!m.focused]), next.fc, css('accent'), css('ok')]);
     if (sig !== specSig) {
       specSig = sig;
       for (const m of next.motors) updateMotor(m);
       const f = next.fc;
       fcGroup.rotation.set(0, -(f.yaw * Math.PI) / 180, f.upsideDown ? Math.PI : 0);
     }
-    const lsig = JSON.stringify(next.motors.map((m) => [m.label, m.glyph]));
-    if (lsig !== labelSig) { labelSig = lsig; for (const m of next.motors) if (motorNodes[m.motor]) syncTag(m); }
     const ssig = JSON.stringify(next.motors.map((m) => [!!(m.spin && m.spin.rotating), m.spin ? m.spin.turn : 0, m.spin ? Math.round(m.spin.rps * 10) : 0]));
     for (const m of next.motors) applySpin(m);
-    if (sig !== specSig0 || lsig !== labelSig0 || ssig !== spinSig) { spinSig = ssig; requestRender(); }
-    specSig0 = sig; labelSig0 = lsig;
+    if (sig !== specSig0 || ssig !== spinSig) { spinSig = ssig; requestRender(); }
+    specSig0 = sig;
   }
-  let specSig0 = '', labelSig0 = '', spinSig = '';
-  let labelSig = '';
+  let specSig0 = '', spinSig = '';
 
   // ---- scale mode, altitude, attitude and camera
   function setScaleMode(nextMode, opts = {}) {
@@ -345,7 +312,9 @@ export function createViewer3d(host, T, { onMotorTap = () => {}, onContextLost =
   }
   let yawZeroDeg = 0;
   function applyOrientation(q) { aircraft.quaternion.set(q[0], q[1], q[2], q[3]); }
+  let camSig = '';
   function applyCamera() {
+    const cs = `${cam.azimuth}|${cam.polar}|${cam.distance}|${scaleMode}`; if (cs !== camSig) { camSig = cs; onCamera(); }
     const fit = Math.max(1, 1.45 / camera.aspect);
     const p = position(cam);
     camera.position.set(p[0] * fit, p[1] * fit, p[2] * fit);
@@ -416,8 +385,7 @@ export function createViewer3d(host, T, { onMotorTap = () => {}, onContextLost =
     ray.setFromCamera(ndc, camera);
     camera.updateMatrixWorld();
     const hits = ray.intersectObjects(aircraft.children.filter((c) => c.children && c.children.length && !c.userData.skipHit), true).filter((h) => h.object.userData && Number.isInteger(h.object.userData.motor));
-    const label = hits.find((h) => h.object.userData.kind === 'label'); // the label is drawn on top of everything, so it wins where it overlaps
-    const hit = label || hits[0];
+    const hit = hits[0];
     return hit ? { motor: hit.object.userData.motor, kind: hit.object.userData.kind || 'geometry', all: hits.map((h) => [h.object.userData.motor, h.object.userData.kind || 'geometry']) } : null;
   }
   function pick(cx, cy) { const h = hitTest(cx, cy); if (h) onMotorTap(h.motor); }
@@ -449,10 +417,11 @@ export function createViewer3d(host, T, { onMotorTap = () => {}, onContextLost =
     // where motor i is on the screen right now (client pixels), for tests and accessibility helpers; null when it is off screen
     projectMotor(i) { const n = motorNodes[i]; if (!n) return null; camera.updateMatrixWorld(); const v = n.getWorldPosition(new T.Vector3()).project(camera); const r = canvas.getBoundingClientRect(); return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height }; },
     hitTest, // what a tap at these client pixels would choose, for tests
-    projectLabel(i) { const l = labels[i]; if (!l) return null; aircraft.updateMatrixWorld(true); camera.updateMatrixWorld(); const v = l.sprite.getWorldPosition(new T.Vector3()).project(camera); const r = canvas.getBoundingClientRect(); return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height, onScreen: Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 }; },
+    // where motor i sits in the FIXED model frame (no aircraft attitude), in client pixels: the cards are assigned to quadrants from this, so a turning aircraft never swaps them
+    projectLocal(i) { const n = motorNodes[i]; if (!n) return null; camera.updateMatrixWorld(); const v = new T.Vector3(n.position.x * aircraft.scale.x, 0, n.position.z * aircraft.scale.z).project(camera); const r = canvas.getBoundingClientRect(); return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height }; },
     // what the propellers and arrows are doing right now, for tests: the sign of the last rotation applied about +y and the arrow's arc sign
     spinInfo: () => spinNodes.map((n, i) => (n ? { rpm: n.rpm, reduced: reducedMotion, visible: n.visible, rotating: n.rotating, direction: n.direction, lastDelta: n.lastDelta, turn: Math.sign(n.lastDelta), expectedTurn: turnOf(n.direction), arcSign: motorNodes[i] ? motorNodes[i].userData.arcSign : null, angle: n.group.rotation.y } : null)),
-    refreshPalette(p) { pal = p || FALLBACK; recolor(); specSig = ''; specSig0 = ''; labelSig0 = ''; lastRulerSig = ''; for (const L of labels) if (L) L.sig = ''; if (spec) applySpec(spec); if (scaleMode === 'metric') updateRuler(); },
+    refreshPalette(p) { pal = p || FALLBACK; recolor(); specSig = ''; specSig0 = ''; lastRulerSig = ''; if (spec) applySpec(spec); if (scaleMode === 'metric') updateRuler(); },
     stats: () => ({ frames, rafPending: raf !== 0, disposed, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, sharedGeometries: geoCache.size }),
     // the displayed and the latest measured orientation as quaternions [x, y, z, w], for tests
     orientationState: () => ({ display: displayQ ? [...displayQ] : null, target: targetQ ? [...targetQ] : null }),

@@ -99,6 +99,7 @@ try {
   ok(/Board alignment/.test(more) && /0°, 0°, 0°/.test(more) && /quad X/.test(more) && /Motor direction reversed\s*no/i.test(more) && /Derived aircraft id\s*[0-9a-f]{12}/.test(more), 'details show board alignment, mixer mode, direction flag and a derived (not raw) aircraft id');
   ok(!/11111111|22222222|33333333/.test(await p.evaluate(() => document.body.innerText)), 'the flight controller serial number is nowhere on the page');
   await p.click('#bt-aircraft-more > summary');
+  await p.waitForFunction(() => document.querySelector('#bt-viz').dataset.attitude === 'live', null, { timeout: 15000 }).catch(() => {});
   ok((await att(p)) === 'live' && /Attitude: live/.test(await text(p, '#bt-viz-att')), 'attitude is shown as live');
   ok(await p.evaluate(() => getComputedStyle(document.getElementById('bt-aircraft')).position === 'static' && getComputedStyle(document.getElementById('bt-viz')).position === 'static'), 'the panel and the preview are not sticky');
 

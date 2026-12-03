@@ -2,7 +2,7 @@
 // the tests check it directly (positions, mounting, directions, labels, propeller spin), so no renderer is needed to verify the content.
 import { MOTORS, normalizeFc, normalizeMounts, seenFromShaft, turnOf, visualRps } from './model.js';
 import { STATUS_WORDS } from './guided.js';
-import { dshotPercent, labelFor } from './labels.js';
+import { cardFor, dshotPercent, labelFor } from './labels.js';
 
 import { ARM } from './model-constants.js';
 export { ARM };
@@ -12,7 +12,8 @@ export const motorWord = (m) => `Motor ${m.number}`;
 // motors: guided plan motors ([{ motor, status, completed, attention }]); spin: resolveSpin result;
 // telemetry: { rpm: number[], dshot: number[] (hundredths of a percent), fresh: boolean } or null (fresh = the reading is recent enough to call live)
 // analysis: the bench result (result.motors[i] carries each motor's observations) or null; phase: the running sweep's phase or null
-export function buildSceneSpec({ motors, mounts, spin, fc, telemetry = null, analysis = null, phase = null }) {
+// commanded: the controller's commanded external values per motor (an array) or null; shown only for a motor that is running or stopping
+export function buildSceneSpec({ motors, mounts, spin, fc, telemetry = null, analysis = null, phase = null, commanded = null }) {
   const mt = normalizeMounts(mounts);
   const board = normalizeFc(fc);
   const list = MOTORS.map((g) => {
@@ -27,6 +28,8 @@ export function buildSceneSpec({ motors, mounts, spin, fc, telemetry = null, ana
     const base = { number: g.number, position: g.position, direction, source: spin ? spin.source : 'unknown', mount: mt[g.motor], statusWord: word, status: st.status };
     const live = { rpm: rpmNow, dshot, phase: st.status === 'running' || st.status === 'verifying' ? phase : null, stale: !fresh };
     const label = labelFor(base, live, result);
+    const cmdNow = Array.isArray(commanded) && Number.isFinite(commanded[g.motor]) ? commanded[g.motor] : null;
+    const card = cardFor(base, live, result, st.status === 'running' || st.status === 'verifying' ? cmdNow : null);
     const rotating = rpmNow !== null && rpmNow > 0; // the propeller turns only for a motor that is reported rotating right now
     return {
       motor: g.motor, number: g.number, position: g.position, x: g.x * ARM / Math.SQRT2, z: g.z * ARM / Math.SQRT2,
@@ -35,7 +38,7 @@ export function buildSceneSpec({ motors, mounts, spin, fc, telemetry = null, ana
       rpm: rpmShown, liveRpm: rpmNow, dshotPct: dshot,
       // propeller animation: sign from the SAME mapping as the arrow (turnOf); zero speed unless the motor is reported rotating; an unknown direction is not animated
       spin: { rotating, turn: rotating ? turnOf(direction) : 0, rpm: rotating ? rpmNow : 0, rps: rotating ? visualRps(rpmNow) : 0, directionKnown: direction === 'CW' || direction === 'CCW' },
-      label: `M${g.number}`, lines: label.lines, labelKind: label.kind,
+      label: `M${g.number}`, lines: label.lines, labelKind: label.kind, card,
       sub: label.lines.slice(1).join(' · '),
       arrow: direction ? `${direction}` : '?',
       result: result && result.status ? result.status : null,

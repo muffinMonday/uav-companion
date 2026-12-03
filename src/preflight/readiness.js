@@ -34,7 +34,7 @@ export function evaluateReadiness({ snapshot, attestations = {}, transportKind =
   } else if (row.status === STATUS.CANDIDATE) {
     gates.push(gate('firmware', 'Firmware', 'warn', `BTFL ${fv.text} (API ${api.text})`, 'a version in the diagnostic table', 'This version is a candidate in the diagnostic table; no hardware check has promoted it to supported. Whether it may be motor-tested is decided separately by the reviewed approved-firmware list.', 'No action. A listed version still has to pass every check for this aircraft in the session.', { hardwareUnverified: true }));
   } else {
-    gates.push(gate('firmware', 'Firmware', 'fail', `BTFL ${fv.text} (API ${api.text})`, 'a version in the diagnostic table (candidates: 4.5.0 to 4.5.5, 2025.12.5, 2026.6.2; the exact pair is required)', row.note, 'Update firmware in the Betaflight App yourself if you want this aircraft checked. UAV Companion never changes firmware.'));
+    gates.push(gate('firmware', 'Firmware', 'fail', `BTFL ${fv.text} (API ${api.text})`, 'a version in the diagnostic table (candidates: 4.5.0 to 4.5.5, 2025.12.5, 2026.6.2 with API 1.48; the exact pair is required)', row.note, 'Update firmware in the Betaflight App yourself if you want this aircraft checked. UAV Companion never changes firmware.'));
   }
 
   // 3 motor count

@@ -1,6 +1,6 @@
 // Aircraft diagnostics Phase 3 (Receiver Diagnostics):
 //  - Source-verified MSP decoders & Phase 0 section 9 exact fixture bytes (F-RC-1..4, F-MAP-1, F-RXC-1/2, F-SER-1..3, F-BI-1..3, F-ST-1)
-//  - Firmware/API compatibility gates (4.5.0-4.5.5/1.46, 2025.12.5/1.47; unverified fail-closed)
+//  - Firmware/API compatibility gates (4.5.0-4.5.5/1.46, 2025.12.5/1.47, 2026.6.2/1.48; unverified fail-closed)
 //  - Version-specific serial port identifier formatting & receiver provider mappings
 //  - Compiled receiver option parsing (SBUS vs CRSF mismatch, MAVLink API 1.47 gate, custom/incomplete builds, unknown stays Unknown)
 //  - Stage A automatic configuration inspection findings & confidence levels (Confirmed mismatch, Possible cause, Unknown)
@@ -257,8 +257,12 @@ const idOf = (firmware, minor, variant = 'BTFL') => ({
   assert.equal(evaluateReceiverCompatibility(idOf('4.5.5', 47)).verified, false);
   assert.equal(evaluateReceiverCompatibility(idOf('2025.12.5', 46)).verified, false);
   assert.equal(evaluateReceiverCompatibility(idOf('4.4.3', 45)).verified, false);
-  assert.equal(evaluateReceiverCompatibility(idOf('2026.6.2', 48)).verified, false);
+  assert.equal(evaluateReceiverCompatibility(idOf('2026.6.2', 48)).verified, true, 'BTFL 2026.6.2 / 1.48 verified');
+  for (const [fw, minor] of [['2026.6.2', 47], ['2026.6.2', 46], ['2026.6.2', 49], ['2026.6.1', 48], ['2026.6.3', 48], ['2026.6.0', 48], ['2025.12.5', 48], ['4.5.5', 48]]) {
+    assert.equal(evaluateReceiverCompatibility(idOf(fw, minor)).verified, false, `${fw}/1.${minor} stays unverified`);
+  }
   assert.equal(evaluateReceiverCompatibility(idOf('2025.12.5', 47, 'INAV')).verified, false);
+  assert.equal(evaluateReceiverCompatibility(idOf('2026.6.2', 48, 'INAV')).verified, false);
   pass('Receiver firmware/API compatibility gate verifies only exact source-verified pairs and fails closed');
 }
 

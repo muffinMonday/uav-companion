@@ -89,12 +89,28 @@ export const normalizeMounts = (m) => (Array.isArray(m) && m.length === 4 && m.e
 export const turnOf = (direction) => (direction === 'CCW' ? 1 : direction === 'CW' ? -1 : 0);
 export const arcSignOf = (direction) => -turnOf(direction);
 
-// The arrow's points as [x, z] pairs, 270 degrees, starting at angle 0.
-export function arcPoints(direction, r, n = 36) {
+// The spin arrow: ONE 270 degree open arc whose gap is centred on the aircraft's front (-z, the top of the 2D drawing). The CW arrow is the canonical
+// path; the CCW arrow is its exact mirror image across the aircraft's front-rear axis (x -> -x), so the arrowheads sit on opposite sides of the gap and the
+// two glyphs can never be mistaken for each other. Both renderers (3D tube and cone, 2D SVG) take their geometry from here and nowhere else.
+export const ARROW_SWEEP = 1.5 * Math.PI;
+export const ARROW_CW_START = -Math.PI / 4; // angle in the (x, z) plane; z points toward the viewer when seen from above, so increasing angle is clockwise
+// -> { sign, a0, a1, start:[x,z], end:[x,z], tangent:[x,z] } with the unit tangent at the END (the way the arrowhead points), or null for an unknown direction
+export function arrowPath(direction, r = 1) {
   const sign = arcSignOf(direction);
-  if (sign === 0) return [];
+  if (sign === 0) return null;
+  const cwEnd = ARROW_CW_START + ARROW_SWEEP;
+  const a0 = sign > 0 ? ARROW_CW_START : Math.PI - ARROW_CW_START; // the mirror: angle -> PI - angle
+  const a1 = sign > 0 ? cwEnd : Math.PI - cwEnd;
+  const pt = (a) => [r * Math.cos(a), r * Math.sin(a)];
+  return { sign, a0, a1, start: pt(a0), end: pt(a1), tangent: [-Math.sin(a1) * sign, Math.cos(a1) * sign] };
+}
+
+// The arrow's points as [x, z] pairs along arrowPath, from its start to its head.
+export function arcPoints(direction, r, n = 36) {
+  const path = arrowPath(direction, r);
+  if (!path) return [];
   const pts = [];
-  for (let i = 0; i <= n; i++) { const a = sign * (i / n) * 1.5 * Math.PI; pts.push([r * Math.cos(a), r * Math.sin(a)]); }
+  for (let i = 0; i <= n; i++) { const a = path.a0 + (i / n) * (path.a1 - path.a0); pts.push([r * Math.cos(a), r * Math.sin(a)]); }
   return pts;
 }
 

@@ -22,5 +22,5 @@ const fakeSerial = (canned) => `(() => {
   Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => port, getPorts: async () => [], addEventListener() {} } });
 })();`;
 export const FAKE_SERIAL = fakeSerial(cannedFor(fc));
-// a firmware that is NOT on the approved list (2026.6.2 / API 1.48 is a diagnostic-table candidate only)
-export const FAKE_SERIAL_UNLISTED = fakeSerial(cannedFor({ ...fc, firmware: '2026.6.2', api: '1.48' }));
+// a firmware that is NOT on the approved list (2026.6.3 / API 1.49 is in neither the diagnostic table nor the allowlist)
+export const FAKE_SERIAL_UNLISTED = fakeSerial(cannedFor({ ...fc, firmware: '2026.6.3', api: '1.49' }));

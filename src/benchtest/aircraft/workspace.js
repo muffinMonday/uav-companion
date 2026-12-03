@@ -233,7 +233,7 @@ export function createAircraftWorkspace({ controller, onMotorRequest = () => {},
     const tel = v.telemetry && Array.isArray(v.telemetry.motors) ? { rpm: v.telemetry.motors.map((x) => x.rpm), dshot: v.telemetry.motors.map((x) => x.invalidPct_centi), fresh: v.telemetryAgeMs !== null && v.telemetryAgeMs <= 500 } : null;
     const sel = v.caps.selectedMotor === undefined ? null : v.caps.selectedMotor;
     if (sel !== lastSel) { lastSel = sel; if (sel !== null) focused = sel; } // a new controller selection becomes the inspected motor; focusing or tapping another one afterwards changes only the inspection
-    const spec = buildSceneSpec({ motors: plan.motors, mounts: prefs.mounts, spin, fc: prefs.fc, telemetry: tel, analysis, phase: v.sweep ? v.sweep.phase : null });
+    const spec = buildSceneSpec({ motors: plan.motors, mounts: prefs.mounts, spin, fc: prefs.fc, telemetry: tel, analysis, phase: v.sweep ? v.sweep.phase : null, commanded: v.commanded });
     for (const m of spec.motors) m.focused = focused === m.motor;
     lastSpec = spec;
     const connected = !!v.caps.transportAvailable && v.caps.state !== STATE.DISCONNECTED;

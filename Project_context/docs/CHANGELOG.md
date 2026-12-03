@@ -1,3 +1,6 @@
+## 2026-12-03 - Betaflight 2026.6.2, hub alignment, spin arrows, motor cards
+- Betaflight 2026.6.2 / API 1.48 is an approved exact pair after source verification (eight pairs). The Diagnostics hub button follows the shared content grid. CW and CCW spin arrows are true mirrors in 3D and 2D. Motor labels are HTML cards (id, state, live RPM, command, result) that cannot overlap the aircraft.
+
 ## 2026-12-03 - Automatic hotel departure and return legs
 - Trips day pages and the map show "From hotel" and "To hotel" legs from the stay's check-in/checkout dates, with a compact per-night selector only where stays overlap (`trip.hotelPicks`). Frontend only: no migration, no Edge Function. See `CURRENT_STATUS.md`.
 

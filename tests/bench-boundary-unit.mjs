@@ -129,7 +129,7 @@ const mkBoundary = (authorize = permissive, tOpts = {}) => {
 
 // ---------- approved firmware (the board is collected, not matched)
 {
-  assert.equal(APPROVED_FIRMWARE.length, 7, 'exactly the seven approved firmware and API pairs');
+  assert.equal(APPROVED_FIRMWARE.length, 8, 'exactly the eight approved firmware and API pairs');
   for (const e of APPROVED_FIRMWARE) assert.equal(validateEntry(e), null, `${e.firmware} is a valid entry`);
   assert.ok(Object.isFrozen(APPROVED_FIRMWARE) && Object.isFrozen(SYNTHETIC_ALLOWLIST));
   const id = { variant: 'BTFL', firmware: '2025.12.5', api: '1.47', targetName: 'SYNTH', boardId: 'SYN1', escFamily: 'Bluejay', escModel: 'synthetic', motorProtocol: 'DSHOT600' };

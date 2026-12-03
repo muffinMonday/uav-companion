@@ -2,19 +2,18 @@
 // It carries the same facts as the 3D view: motor numbers and positions, status words, configured/declared direction, mounting, the FC board with
 // its forward arrow, TOP/BOTTOM, and the attitude as numbers. Built with createElementNS/textContent only. It never issues a motor command: a tap
 // only calls onMotorTap, and the caller decides (the controller's own rules apply).
-import { arcSignOf } from './model.js';
+import { arrowPath } from './model.js';
 import { aircraftScaleForDiagonal, formatMetres, resolveDiagonalMm, rulerTicks } from './altitude-scale.js';
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs = {}, text) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); if (text !== undefined) e.textContent = text; return e; };
 const S = 40; // pixels per scene unit in the 2D drawing
 
 function arc(dir, r) { // an open arc of 270 degrees with the arrow head, seen from above (screen right = +x, screen down = +z)
-  const sign = arcSignOf(dir); // the same mapping as the 3D arrows and the animated propellers
-  const a0 = 0, a1 = sign * 1.5 * Math.PI;
-  const pt = (a) => [r * Math.cos(a), r * Math.sin(a)];
-  const [x0, y0] = pt(a0), [x1, y1] = pt(a1);
+  const path = arrowPath(dir, r); // the same path as the 3D arrows (model.js), so the two renderers cannot disagree
+  const sign = path.sign;
+  const [x0, y0] = path.start, [x1, y1] = path.end;
   const d = `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${r} ${r} 0 1 ${sign > 0 ? 1 : 0} ${x1.toFixed(1)} ${y1.toFixed(1)}`;
-  const tan = [-Math.sin(a1) * sign, Math.cos(a1) * sign];
+  const tan = path.tangent;
   const n = [-tan[1], tan[0]];
   const h = 6;
   const head = `M ${(x1 + tan[0] * h).toFixed(1)} ${(y1 + tan[1] * h).toFixed(1)} L ${(x1 + n[0] * h * 0.6).toFixed(1)} ${(y1 + n[1] * h * 0.6).toFixed(1)} L ${(x1 - n[0] * h * 0.6).toFixed(1)} ${(y1 - n[1] * h * 0.6).toFixed(1)} Z`;
@@ -75,8 +74,6 @@ export function createViewer2d(host, { onMotorTap = () => {} } = {}) {
       if (m.status === 'recommended') gm.append(svg('circle', { r: 22, class: 'av2-ring2' }));
       if (m.direction) { const a = arc(m.direction, 26); gm.append(svg('path', { d: a.d, class: 'av2-arrow' }), svg('path', { d: a.head, class: 'av2-head' })); } else gm.append(svg('circle', { r: 26, class: 'av2-unknown' }));
       gm.append(svg('text', { y: 5, class: 'av2-num', 'text-anchor': 'middle' }, m.label + (m.glyph ? ' ' + m.glyph : '')));
-      const lines = (m.lines || []).slice(1);
-      lines.forEach((ln, k) => gm.append(svg('text', { y: (z < 0 ? -44 + k * 11 : 44 + k * 11), class: 'av2-sub', 'text-anchor': 'middle' }, ln)));
       const tap = () => onMotorTap(m.motor);
       gm.addEventListener('click', tap);
       gm.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tap(); } });

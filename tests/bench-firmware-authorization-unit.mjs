@@ -11,11 +11,11 @@ import { makeHarness } from './bench-helpers.mjs';
 const pass = (t) => console.log('PASS  ' + t);
 const nonzero = (h) => h.fc.received.filter((v) => v.some((x) => x !== 1000));
 
-const PAIRS = [['4.5.0', '1.46'], ['4.5.1', '1.46'], ['4.5.2', '1.46'], ['4.5.3', '1.46'], ['4.5.4', '1.46'], ['4.5.5', '1.46'], ['2025.12.5', '1.47']];
+const PAIRS = [['4.5.0', '1.46'], ['4.5.1', '1.46'], ['4.5.2', '1.46'], ['4.5.3', '1.46'], ['4.5.4', '1.46'], ['4.5.5', '1.46'], ['2025.12.5', '1.47'], ['2026.6.2', '1.48']];
 const BOARDS = [['STM32F7X2', 'F722'], ['AT32F435G', 'A435'], ['STM32H743', 'H743'], ['MATEKF405', 'M405'], ['ZZ', 'Q9Z9']];
 const identity = (firmware, api, targetName = 'T', boardId = 'B000', motorProtocol = 'DSHOT600') => ({ variant: 'BTFL', firmware, api, targetName, boardId, motorProtocol });
 
-// ---------- the table is exactly the seven requested pairs, and nothing else
+// ---------- the table is exactly the eight reviewed pairs, and nothing else
 {
   assert.deepEqual(APPROVED_FIRMWARE.map((e) => [e.firmware, e.api]), PAIRS);
   for (const e of APPROVED_FIRMWARE) {
@@ -26,12 +26,15 @@ const identity = (firmware, api, targetName = 'T', boardId = 'B000', motorProtoc
     assert.notEqual(row.status, 'unsupported');
     assert.ok(row.maskBits, 'field-mask bits are recorded for every approved pair');
   }
-  assert.ok(!APPROVED_FIRMWARE.some((e) => e.firmware === '2026.6.2' || e.api === '1.48'), '2026.6.2 is not approved');
-  assert.ok(VERSION_TABLE.some((r) => r.firmware === '2026.6.2'), 'it stays a diagnostic-table candidate only');
+  assert.equal(APPROVED_FIRMWARE.filter((e) => e.firmware === '2026.6.2' || e.api === '1.48').length, 1, '2026.6.2 / 1.48 is approved exactly once');
+  const e2026 = APPROVED_FIRMWARE.find((e) => e.firmware === '2026.6.2');
+  assert.deepEqual([e2026.variant, e2026.api, e2026.sourceTag, e2026.sourceVerifiedOn], ['BTFL', '1.48', '2026.6.2', '2026-12-03']);
+  assert.deepEqual({ ...lookupVersion('2026.6.2', '1.48').maskBits }, { ...lookupVersion('2025.12.5', '1.47').maskBits }, '2026.6.2 mask bits equal 2025.12.5 (source-compared)');
+  assert.ok(VERSION_TABLE.some((r) => r.firmware === '2026.6.2'));
   assert.equal(HARDWARE_EVIDENCE.length, 2);
   assert.ok(HARDWARE_EVIDENCE.every((e) => e.poweredStopValidated === true && e.externalStopValue === MOTOR.stopValue && /^[0-9a-f]{64}$/.test(e.stopValidationTraceSha256)));
   assert.ok(Object.isFrozen(APPROVED_FIRMWARE) && Object.isFrozen(HARDWARE_EVIDENCE) && APPROVED_FIRMWARE.every(Object.isFrozen));
-  pass('APPROVED_FIRMWARE is exactly 4.5.0 to 4.5.5 (API 1.46) and 2025.12.5 (API 1.47); no board key; hardware records are history only; 2026.6.2 is not approved');
+  pass('APPROVED_FIRMWARE is exactly 4.5.0 to 4.5.5 (API 1.46), 2025.12.5 (API 1.47) and 2026.6.2 (API 1.48); no board key; hardware records are history only');
 }
 
 // ---------- every pair authorizes a real transport on arbitrary boards; the board never matters
@@ -48,20 +51,20 @@ const identity = (firmware, api, targetName = 'T', boardId = 'B000', motorProtoc
   const base = matchAllowlist(identity('4.5.2', '1.46', 'AT32F435G', 'A435'), 'web-serial');
   const moved = matchAllowlist(identity('4.5.2', '1.46', 'STM32H743', 'H743'), 'web-serial');
   assert.ok(base.entry && moved.entry && base.entry === moved.entry);
-  pass('all seven exact pairs authorize a real transport on different targets and boards; changing only the board changes nothing; a real entry never authorizes the mock');
+  pass('all eight exact pairs authorize a real transport on different targets and boards; changing only the board changes nothing; a real entry never authorizes the mock');
 }
 
 // ---------- blocked: wrong API, unknown, prerelease, older, newer, wildcard, modified, missing identity
 {
   const blocked = (id, why) => assert.equal(matchAllowlist(id, 'web-serial').entry, null, why);
-  for (const [fw, api] of PAIRS) for (const wrong of ['1.44', '1.45', '1.47', '1.46', '1.48', '1.45.0', '']) {
+  for (const [fw, api] of PAIRS) for (const wrong of ['1.44', '1.45', '1.47', '1.46', '1.48', '1.49', '1.45.0', '']) {
     if (wrong === api) continue;
     blocked(identity(fw, wrong), `${fw} with API ${wrong || '(none)'}`);
   }
-  for (const fw of ['4.3.2', '4.4.3', '4.4.0', '4.5.6', '4.5.10', '4.6.0', '5.0.0', '2025.12.4', '2025.12.6', '2026.6.2', '2026.6.0', '2026.1.0', 'master'])
-    for (const api of ['1.44', '1.45', '1.46', '1.47', '1.48']) blocked(identity(fw, api), `${fw}/${api} is not approved`);
-  for (const fw of ['4.5.5-rc1', '4.5.5-RC1', '4.5.0-dev', '2025.12.5-rc1', '2025.12.5-beta', '4.5.5+dirty', '4.5.5 ', ' 4.5.5', '4.5', '4.5.x', '4.5.*', '4.x', '>=4.5.0', '^4.5.0', '*', 'v4.5.5', '4.5.5.1', '04.5.5', '4.05.5', '4.5.5\n'])
-    for (const api of ['1.46', '1.47']) blocked(identity(fw, api), `"${fw}" is not an exact approved release`);
+  for (const fw of ['4.3.2', '4.4.3', '4.4.0', '4.5.6', '4.5.10', '4.6.0', '5.0.0', '2025.12.4', '2025.12.6', '2026.6.1', '2026.6.3', '2026.6.0', '2026.7.0', '2026.12.0', '2026.1.0', '2026.6', 'master'])
+    for (const api of ['1.44', '1.45', '1.46', '1.47', '1.48', '1.49']) blocked(identity(fw, api), `${fw}/${api} is not approved`);
+  for (const fw of ['4.5.5-rc1', '4.5.5-RC1', '4.5.0-dev', '2025.12.5-rc1', '2025.12.5-beta', '2026.6.2-rc1', '2026.6.2-RC1', '2026.6.2-dev', '2026.6.2-beta', '2026.6.2+dirty', '2026.6.2 ', '2026.06.2', '2026.6.02', 'v2026.6.2', '2026.6.2.1', '2026.6.x', '2026.*', '>=2026.6.2', '^2026.6.2', '4.5.5+dirty', '4.5.5 ', ' 4.5.5', '4.5', '4.5.x', '4.5.*', '4.x', '>=4.5.0', '^4.5.0', '*', 'v4.5.5', '4.5.5.1', '04.5.5', '4.05.5', '4.5.5\n'])
+    for (const api of ['1.46', '1.47', '1.48']) blocked(identity(fw, api), `"${fw}" is not an exact approved release`);
   blocked(identity('4.5.5', '1.46', 'T', 'B000', 'PWM'), 'PWM');
   blocked(identity('4.5.5', '1.46', 'T', 'B000', 'ONESHOT125'), 'OneShot');
   blocked(identity('4.5.5', '1.46', 'T', 'B000', 'DSHOT1200'), 'a protocol outside DShot150/300/600');
@@ -77,7 +80,7 @@ const identity = (firmware, api, targetName = 'T', boardId = 'B000', motorProtoc
   // malformed or incomplete list entries never authorize
   for (const bad of [null, {}, 'x', { ...APPROVED_FIRMWARE[0], layoutsVerified: false }, { ...APPROVED_FIRMWARE[0], reviewedBy: '' }, { ...APPROVED_FIRMWARE[0], firmware: '4.5.x', sourceTag: '4.5.x' }])
     assert.equal(matchAllowlist(identity('4.5.0', '1.46'), 'web-serial', [bad]).entry, null);
-  pass('wrong API, unknown, older, newer, 2026.6.2, prerelease, wildcard and modified versions, other protocols, other variants and any missing identity field stay blocked; malformed entries never authorize');
+  pass('wrong API, unknown, older, newer, 2026.6.2 with another API or a prerelease or modified string, prerelease, wildcard and modified versions, other protocols, other variants and any missing identity field stay blocked; malformed entries never authorize');
 }
 
 // ---------- the two worlds stay apart, end to end
@@ -116,13 +119,13 @@ const identity = (firmware, api, targetName = 'T', boardId = 'B000', motorProtoc
     assert.deepEqual([id.gitRevision, id.buildDate, id.buildTime], ['a1b2c3d', 'Nov 30 2026', '08:15:00'], 'build metadata and Git revision are collected');
     assert.equal(nonzero(h).length, 0);
   }
-  for (const fc of [{ firmware: '2026.6.2', api: '1.48' }, { firmware: '4.5.6', api: '1.46' }, { firmware: '4.4.3', api: '1.45' }, { firmware: '4.5.2', api: '1.47' }, { firmware: '2025.12.5', api: '1.46' }]) {
+  for (const fc of [{ firmware: '2026.6.2', api: '1.47' }, { firmware: '2026.6.2', api: '1.49' }, { firmware: '2026.6.1', api: '1.48' }, { firmware: '4.5.6', api: '1.46' }, { firmware: '4.4.3', api: '1.45' }, { firmware: '4.5.2', api: '1.47' }, { firmware: '2025.12.5', api: '1.46' }]) {
     const h = await makeHarness({ fc: { ...fc, target: 'STM32F7X2', boardId: 'F722' } }); h.t.kind = 'web-serial'; await h.toReadiness(); h.c.unlock(UNLOCK_PHRASE, true);
     assert.equal(h.caps().policy.nonzeroOk, false, `${fc.firmware}/${fc.api} stays blocked even on a board with hardware history`);
     assert.equal(h.c.proceed().ok, false);
     assert.equal(h.fc.received.length, 0);
   }
-  pass('through the controller: the seven pairs authorize on other boards after the unlock with identity and build metadata recorded; other pairs stay blocked');
+  pass('through the controller: the eight pairs authorize on other boards after the unlock with identity and build metadata recorded; other pairs stay blocked');
 }
 
 // ---------- the exported result keeps the board and the build metadata

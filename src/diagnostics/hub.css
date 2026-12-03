@@ -25,7 +25,8 @@
   .hub .hub-card>.hub-card-text{grid-column:2}
   .hub .hub-card>.btn,.hub .hub-card>.hub-card-note{grid-column:1 / -1;margin-top:var(--sp-1)}
 }
-.hub-bar{max-width:760px;margin:0 auto;padding:var(--sp-2) var(--sp-4) 0;display:flex;flex-wrap:wrap;gap:var(--sp-2);align-items:center}
+/* same column as .dg-app: width and side padding come from the shared --dg-max / --dg-pad tokens (ui-parts.css) */
+.hub-bar{max-width:var(--dg-max,760px);margin:0 auto;padding:var(--sp-2) var(--dg-pad,var(--sp-4)) 0;display:flex;flex-wrap:wrap;gap:var(--sp-2);align-items:center}
 .hub-bar .btn{min-height:44px}
 /* the saved-results view is a plain .dg-app with no header of its own: keep it off the way-back bar, with or without records */
 #hub-history>.dg-app{padding-top:var(--sp-3)}

@@ -157,6 +157,30 @@ try {
     await ctx.close();
   }
 
+  // ---------- the "Diagnostics hub" way-back button shares the workspace's content column (left edge and width) at every size
+  for (const [w, h] of [[320, 640], [375, 700], [720, 900], [820, 1100], [1024, 768], [1280, 800], [1600, 900], [800, 360]]) {
+    for (const view of ['sensors', 'receiver']) {
+      const shell = view === 'sensors' ? '#fs-shell' : '#rx-shell';
+      const { ctx, p } = await open(BASE + '?synthetic=1&view=' + view, { width: w, height: h });
+      await p.waitForSelector(shell, { state: 'visible' }); await p.waitForSelector('#hub-return', { state: 'visible' });
+      const g = await p.evaluate((sel) => {
+        const content = (e) => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return { left: r.left + parseFloat(cs.paddingLeft), right: r.right - parseFloat(cs.paddingRight) }; };
+        const btn = document.querySelector('#hub-return').getBoundingClientRect();
+        return { col: content(document.querySelector(sel)), bar: content(document.querySelector('#hub-bar')), btnLeft: btn.left, btnW: btn.width, btnH: btn.height };
+      }, shell);
+      const near = (a, c) => Math.abs(a - c) <= 1;
+      ok(near(g.btnLeft, g.col.left) && near(g.bar.left, g.col.left) && near(g.bar.right, g.col.right), `${w}x${h} ${view}: the Diagnostics hub button and its bar sit on the workspace column (button ${Math.round(g.btnLeft)}, column ${Math.round(g.col.left)}-${Math.round(g.col.right)})`);
+      ok(g.btnH >= 44 && g.btnW >= 44 && await noHScroll(p), `${w}x${h} ${view}: the touch target is at least 44 px and nothing scrolls sideways`);
+      if (w === 1280) {
+        await p.locator('#hub-return').focus();
+        ok(await p.evaluate(() => document.activeElement && document.activeElement.id === 'hub-return'), 'the button is still keyboard-focusable');
+        await p.click('#hub-return'); await p.waitForSelector('#hub-shell', { state: 'visible' });
+        ok(await p.locator('#hub-bar').isHidden(), 'it still leads back to the hub');
+      }
+      await ctx.close();
+    }
+  }
+
   // ---------- layouts
   for (const [w, h] of [[320, 640], [375, 700], [720, 900], [820, 1100], [1280, 800], [800, 360]]) {
     const { ctx, p } = await open(BASE + '?synthetic=1', { width: w, height: h });

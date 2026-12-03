@@ -35,7 +35,50 @@
 .dg-viz-config[aria-expanded="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .dg-viz-att{display:inline-flex;align-items:center;gap:var(--sp-1);margin-left:0;text-transform:none;letter-spacing:0;font-size:var(--fs-meta);padding:2px 9px}
 .av-host{position:relative;margin:var(--sp-2) 0;height:clamp(210px,38vh,340px);border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-2);overflow:hidden}
-.av-stage{position:absolute;inset:0}
+/* the preview is a grid: the stage (3D canvas or 2D drawing) is one cell and the four motor cards (label-cards.js) own the others, so a card can never
+   cover the aircraft, a spin arrow, another card or the preview's edge. data-layout / data-size are set from the preview's width. */
+.av-host[data-card-layout="stack"]{height:clamp(300px,56vh,430px)}
+.av-layout{position:absolute;inset:0;display:grid;gap:var(--sp-2);padding:var(--sp-2);grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.av-stage{position:relative;min-width:0;min-height:0;grid-column:1 / -1;grid-row:1 / -1}
+.av-cards{display:contents}
+.av-cards[hidden]{display:none}
+.av-layout[data-layout="sides"]{--av-card-w:11rem;grid-template-columns:var(--av-card-w) minmax(0,1fr) var(--av-card-w);grid-template-rows:minmax(0,1fr) auto auto}
+.av-layout[data-layout="sides"][data-size="compact"]{--av-card-w:8.75rem}
+.av-layout[data-layout="sides"] .av-stage{grid-column:2;grid-row:1 / -1}
+.av-layout[data-layout="sides"] .av-card[data-slot="tl"]{grid-column:1;grid-row:2}
+.av-layout[data-layout="sides"] .av-card[data-slot="bl"]{grid-column:1;grid-row:3}
+.av-layout[data-layout="sides"] .av-card[data-slot="tr"]{grid-column:3;grid-row:2}
+.av-layout[data-layout="sides"] .av-card[data-slot="br"]{grid-column:3;grid-row:3}
+.av-layout[data-layout="stack"]{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr) auto auto;gap:var(--sp-1) var(--sp-2)}
+.av-layout[data-layout="stack"] .av-stage{grid-column:1 / -1;grid-row:1}
+.av-layout[data-layout="stack"] .av-card[data-slot="tl"]{grid-column:1;grid-row:2}
+.av-layout[data-layout="stack"] .av-card[data-slot="tr"]{grid-column:2;grid-row:2}
+.av-layout[data-layout="stack"] .av-card[data-slot="bl"]{grid-column:1;grid-row:3}
+.av-layout[data-layout="stack"] .av-card[data-slot="br"]{grid-column:2;grid-row:3}
+.av-card{--av-card-edge:var(--line);display:grid;gap:2px;align-content:start;min-width:0;margin:0;padding:var(--sp-1) var(--sp-2);text-align:left;font:inherit;color:var(--fg);background:var(--surface);border:2px solid var(--av-card-edge);border-radius:var(--radius-sm);cursor:pointer;overflow:hidden}
+.av-card[data-slot]{visibility:visible}
+.av-card:not([data-slot]){visibility:hidden}
+.av-card[data-focused="true"]{--av-card-edge:var(--accent)}
+.av-card[data-tone="live"],.av-card[data-status="running"],.av-card[data-status="selected"],.av-card[data-status="recommended"]{--av-card-edge:var(--accent)}
+.av-card[data-tone="done"],.av-card[data-status="completed"]{--av-card-edge:var(--ok)}
+.av-card[data-tone="attention"],.av-card[data-status="attention"]{--av-card-edge:var(--no)}
+.av-card[data-tone="stale"],.av-card[data-tone="verify"],.av-card[data-tone="incomplete"],.av-card[data-status="verifying"]{--av-card-edge:var(--unk)}
+.av-card[data-status="incomplete"]{border-style:dashed}
+.av-card-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--sp-1);min-width:0}
+.av-card-id{font-size:1.0625rem;font-weight:var(--fw-bold,700);letter-spacing:.01em}
+.av-card-place,.av-card-state{font-size:.75rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.av-card-state{margin-left:auto;font-weight:var(--fw-semibold,600);color:var(--fg)}
+.av-card-headline{font-size:1.25rem;line-height:1.3;font-weight:var(--fw-bold,700);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.av-card[data-tone="stale"] .av-card-headline{color:var(--muted);font-size:1rem}
+.av-card-detail{font-size:.8125rem;line-height:1.25;color:var(--muted);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.av-card-detail[hidden]{display:none}
+/* compact: no position, the headline a little smaller, one detail line (two stacked per side must leave the top of the preview free for the battery indicator) */
+.av-layout[data-size="compact"] .av-card{padding:var(--sp-1)}
+.av-layout[data-size="compact"] .av-card-id{font-size:1rem}
+.av-layout[data-size="compact"] .av-card-place{display:none}
+.av-layout[data-size="compact"] .av-card-headline{font-size:1.0625rem}
+.av-layout[data-size="compact"] .av-card-detail:nth-of-type(n+2){display:none}
+.av-layout[data-layout="stack"] .av-card-detail{display:none}
 .av-wrap{position:relative}
 .av-battery{position:absolute;top:var(--sp-2);right:var(--sp-2);z-index:2;max-width:min(60%,230px);padding:var(--sp-1) var(--sp-2);border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg);font-size:var(--fs-meta);line-height:1.3;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .av-battery-title{display:flex;align-items:center;gap:var(--sp-1);font-weight:var(--fw-semibold);font-variant-numeric:tabular-nums}
@@ -125,7 +168,10 @@
 /* a short viewport (a phone on its side): nothing large stays pinned to the top, and the preview shrinks so the next action and Stop & zero stay reachable */
 @media (max-height:520px){
   #bt-header{position:static}
-  .av-host{height:clamp(150px,52vh,230px)}
+  .av-host{height:clamp(200px,70vh,230px)}
+  .av-layout[data-layout="sides"] .av-card-detail{display:none}
+  .av-layout[data-layout="sides"] .av-card{padding:2px var(--sp-1);gap:0}
+  .av-layout[data-layout="sides"]{gap:var(--sp-1) var(--sp-2)}
 }
 @media (prefers-reduced-motion:reduce){.av-canvas{cursor:default}}
 

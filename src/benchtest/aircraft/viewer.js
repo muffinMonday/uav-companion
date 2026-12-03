@@ -3,6 +3,7 @@
 // is reported through onMotorTap and the workspace decides what the controller's own rules allow.
 import { createViewer2d } from './viewer2d.js';
 import { createViewer3d } from './viewer3d.js';
+import { createLabelCards } from './label-cards.js';
 import { wrap180 } from './attitude.js';
 import { CAMERA_DEFAULT, METRIC_CAMERA_DEFAULT } from './camera.js';
 
@@ -20,7 +21,20 @@ export function readPalette(host) {
 
 export function createAircraftViewer(host, { onMotorTap = () => {}, loadThree = () => import('./three-subset.js'), reducedMotion = false, onMode = () => {} } = {}) {
   host.replaceChildren();
-  const stage = document.createElement('div'); stage.className = 'av-stage'; host.append(stage);
+  // the grid: the stage (3D canvas or 2D drawing) is one cell, the four motor cards own the others (label-cards.js), so a card never overlaps the aircraft
+  const layout = document.createElement('div'); layout.className = 'av-layout'; host.append(layout);
+  const stage = document.createElement('div'); stage.className = 'av-stage'; layout.append(stage);
+  const cards = createLabelCards(layout, { onMotorTap });
+  let relayoutQueued = false;
+  function relayout() {
+    if (destroyed) return;
+    const r = host.getBoundingClientRect();
+    const m = cards.mode(r.width, r.height, window.innerHeight);
+    if (host.dataset.cardLayout !== m.layout) host.dataset.cardLayout = m.layout; // a narrow preview stacks the cards below the stage and is taller
+    cards.place(impl && impl.projectLocal ? [0, 1, 2, 3].map((i) => impl.projectLocal(i)) : null);
+  }
+  const queueRelayout = () => { if (relayoutQueued || destroyed) return; relayoutQueued = true; requestAnimationFrame(() => { relayoutQueued = false; relayout(); }); };
+  const hostObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(queueRelayout) : null; if (hostObserver) hostObserver.observe(host);
   let impl = null, destroyed = false, mode = 'loading';
   let spec = null, attitude = null, yawZero = null, lastSent = '';
   let scaleMode = 'schematic', scaleOpts = {}, lastAltM = null;
@@ -40,6 +54,7 @@ export function createAircraftViewer(host, { onMotorTap = () => {}, loadThree = 
     impl = createViewer2d(stage, { onMotorTap });
     setMode('2d'); host.dataset.why = why || '';
     if (spec) impl.update(spec);
+    relayout();
     syncScaleAndAlt();
     pushAttitude(true);
   }
@@ -48,12 +63,13 @@ export function createAircraftViewer(host, { onMotorTap = () => {}, loadThree = 
       const T = await loadThree();
       if (destroyed) return;
       const v = createViewer3d(stage, T, {
-        onMotorTap, reducedMotion, palette: () => readPalette(host),
+        onMotorTap, reducedMotion, palette: () => readPalette(host), onCamera: queueRelayout,
         onContextLost: () => start2d('context-lost'),
       });
       if (destroyed) { v.destroy(); return; }
       impl = v; setMode('3d');
       if (spec) impl.update(spec);
+      relayout();
       syncScaleAndAlt();
       pushAttitude(true);
     } catch (e) { start2d(e && e.message ? String(e.message).slice(0, 80) : 'webgl-unavailable'); }
@@ -77,8 +93,10 @@ export function createAircraftViewer(host, { onMotorTap = () => {}, loadThree = 
       if (attitude && yawZero === null) yawZero = attitude.headingDeg; // relative yaw: the first reading is "straight ahead"
       const th = document.documentElement.dataset.theme || '';
       if (impl && th !== themeKey) { themeKey = th; if (impl.refreshPalette) impl.refreshPalette(readPalette(host)); }
+      cards.update(spec);
       if (impl) impl.update(spec);
       pushAttitude(false);
+      queueRelayout();
     },
     // the fast path: a new valid attitude reading, without a scene update
     liveAttitude(att) { if (destroyed || !att) return; attitude = att; if (yawZero === null) yawZero = att.headingDeg; pushAttitude(false); },
@@ -101,11 +119,15 @@ export function createAircraftViewer(host, { onMotorTap = () => {}, loadThree = 
     setCamera(c) { if (impl && impl.setCamera) impl.setCamera(c); },
     relativeYaw: () => (attitude && yawZero !== null ? wrap180(attitude.headingDeg - yawZero) : null),
     projectMotor: (i) => (impl && impl.projectMotor ? impl.projectMotor(i) : null),
-    projectLabel: (i) => (impl && impl.projectLabel ? impl.projectLabel(i) : null),
+    // the motor card's centre in client pixels (the card is an HTML button that selects the motor), null while the cards are hidden
+    projectLabel: (i) => cards.centre(i),
+    motorAnchors: () => [0, 1, 2, 3].map((i) => (impl && impl.projectLocal ? impl.projectLocal(i) : null)),
+    cardRects: () => [0, 1, 2, 3].map((i) => cards.centre(i)),
+    cardsLayout: () => ({ layout: layout.dataset.layout || null, size: layout.dataset.size || null, slots: cards.cards().map((c) => c.dataset.slot || null) }),
     hitTest: (x, y) => (impl && impl.hitTest ? impl.hitTest(x, y) : null),
     spinInfo: () => (impl && impl.spinInfo ? impl.spinInfo() : null),
     mode: () => mode,
     stats: () => (impl && impl.stats ? impl.stats() : { frames: 0, rafPending: false, disposed: destroyed }),
-    destroy() { destroyed = true; if (impl) { try { impl.destroy(); } catch { /* ignore */ } impl = null; } stage.remove(); setMode('destroyed'); },
+    destroy() { destroyed = true; if (hostObserver) hostObserver.disconnect(); cards.destroy(); if (impl) { try { impl.destroy(); } catch { /* ignore */ } impl = null; } stage.remove(); setMode('destroyed'); },
   };
 }

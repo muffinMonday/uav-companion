@@ -171,12 +171,18 @@ pass('Phase 2 read-only MSP ids (102, 106, 107, 109) encode as payload-free v1 r
     assert.equal(evaluateSensorCompatibility(id('BTFL', fw, 46)).verified, true, `BTFL ${fw} / 1.46`);
   }
   assert.equal(evaluateSensorCompatibility(id('BTFL', '2025.12.5', 47)).verified, true, 'BTFL 2025.12.5 / 1.47');
+  assert.equal(evaluateSensorCompatibility(id('BTFL', '2026.6.2', 48)).verified, true, 'BTFL 2026.6.2 / 1.48');
   // Unverified pairs fail closed
   for (const bad of [
     id('BTFL', '4.4.3', 45),
     id('BTFL', '4.5.6', 46),
     id('BTFL', '4.5.5', 47),
-    id('BTFL', '2026.6.2', 48),
+    id('BTFL', '2026.6.2', 47),
+    id('BTFL', '2026.6.2', 49),
+    id('BTFL', '2026.6.1', 48),
+    id('BTFL', '2026.6.3', 48),
+    id('BTFL', '2025.12.5', 48),
+    id('INAV', '2026.6.2', 48),
     id('INAV', '4.5.5', 46),
     id('BTFL', '2025.12.5', 46),
     null,
@@ -184,9 +190,9 @@ pass('Phase 2 read-only MSP ids (102, 106, 107, 109) encode as payload-free v1 r
   ]) {
     assert.equal(evaluateSensorCompatibility(bad).verified, false);
   }
-  // Confirm motor authorization list was not widened
-  assert.deepEqual(APPROVED_FIRMWARE.map((e) => `${e.firmware}/${e.api}`), ['4.5.0/1.46', '4.5.1/1.46', '4.5.2/1.46', '4.5.3/1.46', '4.5.4/1.46', '4.5.5/1.46', '2025.12.5/1.47']);
-  pass('read-only firmware/API compatibility gate verifies only 4.5.0-4.5.5/1.46 and 2025.12.5/1.47 and leaves motor authorization untouched');
+  // Confirm motor authorization list holds exactly the reviewed pairs
+  assert.deepEqual(APPROVED_FIRMWARE.map((e) => `${e.firmware}/${e.api}`), ['4.5.0/1.46', '4.5.1/1.46', '4.5.2/1.46', '4.5.3/1.46', '4.5.4/1.46', '4.5.5/1.46', '2025.12.5/1.47', '2026.6.2/1.48']);
+  pass('read-only firmware/API compatibility gate verifies only 4.5.0-4.5.5/1.46, 2025.12.5/1.47 and 2026.6.2/1.48; the motor list matches the same reviewed pairs');
 }
 
 // ---------- 8. Realistic Betaflight 2025.12.5 / API 1.47 CalVer & malformed identity payloads

@@ -302,3 +302,24 @@ Configured spin (Quad X, `yaw_motors_reversed` off, the Betaflight default): mot
 Heading: without a calibrated magnetometer it is a gyro-integrated relative yaw. The preview always draws yaw relative to the first reading and never calls the heading absolute or verified.
 
 The allowlist grows by these three ids only (`tests/preflight-codec-unit.mjs`, `tests/aircraft-msp-unit.mjs`); no write, CLI, 4-way or reboot id changes. Configuration reads are made only for `BTFL`.
+
+## 10. Betaflight 2026.6.2 / MSP API 1.48 (approved 2026-12-03)
+
+`scripts/motor-msp-compare.mjs` was run against the official tags 4.3.2 to 2026.6.2 and the `msp.c` case blocks, `runtime_config.h`, `serial.h`, `rx.h`, build-info files, `gps.h`, `imu.c` and `drivers/dshot.c` of **2026.6.2** were diffed against **2025.12.5**. Result for the pair **2026.6.2 / MSP API 1.48 / variant BTFL**:
+
+| Item | 2026.6.2 / 1.48 |
+|---|---|
+| API and firmware | `MSP_API_VERSION` 1.48; `MSP_FC_VERSION` 2026.6.2 (the version string is omitted only on the VTX port) |
+| Motor write conversion | the motor-write handler stores `motorConvertFromExternal`; the conversion is now a `DEFINE_SCALE_FN` helper (`PWM_RANGE_MIN + 1` .. `PWM_RANGE_MAX` onto `DSHOT_MIN_THROTTLE` .. `DSHOT_MAX_THROTTLE`) |
+| Stop | non-3D: external **1000 = `DSHOT_CMD_MOTOR_STOP`**; 1001 to 2000 map to 48 to 2047. The comparison script accepts the inline and the helper form only; any other shape is a mismatch |
+| DShot | protocol ids 5/6/7 unchanged; 10 (DRONECAN) is new and is named, never accepted for a test |
+| Telemetry | `MSP_MOTOR_TELEMETRY` and the RPM layouts equal 2025.12.5 |
+| `MSP_STATUS_EX` | **two trailing bytes added**; the consumed prefix is unchanged. The sensor mask is unchanged |
+| Arming flags | `ARM_SWITCH` moved to bit **29**, `AUTOPILOT` is bit 28. The app reads only the bits it already read (1, 2, 4), which are unchanged |
+| Blackbox mask bits | equal 2025.12.5 (`versions.js`, GYRO 7, MOTOR 11, RPM 13, GYROUNFILT 14) |
+| Serial | UART11 to UART15 are identifiers 61 to 65 (previously to 60); decoded by `formatSerialPortName` |
+| Build options | ids 16427 to 16429 are new and are decoded as names only |
+
+The pair was added to `APPROVED_FIRMWARE` (`src/benchtest/allowlist.js`, now eight pairs), `SENSOR_VERIFIED_PAIRS`, and the API-1.48 decoder range. Matching stays exact: no wildcard, no prerelease (`2026.6.2-RC1` is refused), no modified build, no "and newer" (2026.6.3 / 1.49 stays unlisted). No gate was weakened: the 1100 ceiling, powered-zero verification, stop proof, armed/3D/protocol checks, the propeller checklist, telemetry requirements, the watchdog and recovery are unchanged. Tests: `tests/betaflight-2026-6-2-unit.mjs` (new) and the updated authorization, compare, safety, receiver and sensor suites.
+
+**Not validated on hardware.** This is source-verified compatibility only. A supervised bench run with propellers removed on a real 2026.6.2 flight controller is owner-run and has not happened. It is not a statement of safety or certification for any aircraft.

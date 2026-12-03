@@ -117,7 +117,7 @@ export function payloadFor(name, fc) {
     case 'MSP_STATUS_EX': {
       const i = fc.boxIds.indexOf(0);
       const flags = fc.armed && i >= 0 ? (1 << i) >>> 0 : 0;
-      return [...le16(fc.cycleTimeUs ?? 250), ...le16(0), ...le16(fc.sensors ?? 0x21), ...le32(flags), 0, ...le16(10), 3, 0, 0, 32, ...le32(fc.armingDisableFlags), 0];
+      return [...le16(fc.cycleTimeUs ?? 250), ...le16(0), ...le16(fc.sensors ?? 0x21), ...le32(flags), 0, ...le16(10), 3, 0, 0, 32, ...le32(fc.armingDisableFlags), 0, ...(amaj === 1 && amin >= 48 ? [1, 0] : [])]; // API 1.48 appends the battery profile count and index
     }
     case 'MSP_MOTOR': return fc.motors.flatMap(le16);
     case 'MSP_MOTOR_TELEMETRY': return [fc.telemetry.length, ...fc.telemetry.flatMap((t) => [...le32(t.rpm), ...le16(t.invalidPct), t.temp, ...le16(t.volt), ...le16(t.cur), ...le16(t.cons)])];

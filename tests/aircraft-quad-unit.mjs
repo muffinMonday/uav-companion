@@ -1,10 +1,9 @@
-// The 5-inch freestyle quad scene, label tags and attitude smoothing. No browser and no WebGL: the real viewer3d.js and three.js run against a stub renderer
-// and a minimal DOM, so the scene graph, geometry budget, tag placement, disposal and idle behaviour are checked directly. Synthetic data only.
+// The 5-inch freestyle quad scene and attitude smoothing (the motor labels are HTML cards: label-cards-unit.mjs). No browser and no WebGL: the real viewer3d.js and three.js run against a stub renderer
+// and a minimal DOM, so the scene graph, geometry budget, disposal and idle behaviour are checked directly. Synthetic data only.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { DECOR, FRAME_PARTS, MOTOR_HARDWARE, PROP, TRIANGLE_BUDGET, decorTriangles, frameTriangles, motorTriangles, totalTriangles } from '../src/benchtest/aircraft/quad-geometry.js';
 import { ARM_XZ } from '../src/benchtest/aircraft/model-constants.js';
-import { TAG, tagClearance, tagPlacement, tagText } from '../src/benchtest/aircraft/labels.js';
 import { buildSceneSpec } from '../src/benchtest/aircraft/scene-spec.js';
 import { resolveSpin, turnOf } from '../src/benchtest/aircraft/model.js';
 import { SNAP_DEG, qangleDeg, qslerp, quaternionFor, smoothQuat } from '../src/benchtest/aircraft/attitude.js';
@@ -25,18 +24,13 @@ assert.ok(camPart.pos[2] < 0 && antPart.pos[2] > 0, 'camera at the front (-z), a
 assert.ok(FRAME_PARTS.find((p) => p.id === 'top-plate').pos[1] > FRAME_PARTS.find((p) => p.id === 'bottom-plate').pos[1] && FRAME_PARTS.find((p) => p.id === 'battery').pos[1] < 0, 'top plate above, battery below');
 pass(`geometry budget: frame ${frameTriangles()}, motor+prop ${motorTriangles()} each, scene ${totalTriangles()} typical / ${totalTriangles(true)} worst (budget ${TRIANGLE_BUDGET.total})`);
 
-// ---------- tag placement: outside the arrow and the propeller on every motor, whatever the position
+// ---------- motor positions and numbering are the unchanged quad-X ones
 const spec0 = buildSceneSpec({ motors: [], spin: resolveSpin({ mixerMode: 3, yawMotorsReversed: false }) });
 for (const m of spec0.motors) {
-  const p = tagPlacement(m);
-  assert.ok(Math.sign(p.x) === Math.sign(m.x) && Math.sign(p.z) === Math.sign(m.z), `M${m.number}: the tag is on the motor's outward side`);
-  assert.ok(tagClearance(p, { arrowR: DECOR.arrowR, propR: PROP.radius }) > 0.1, `M${m.number}: the tag clears the spin arrow (${DECOR.arrowR}) and the propeller (${PROP.radius})`);
   assert.ok(Math.abs(m.x) === Math.abs(ARM_XZ) || Math.abs(Math.abs(m.x) - ARM_XZ) < 1e-9, 'motor positions are the unchanged quad-X positions');
 }
 assert.deepEqual(spec0.motors.map((m) => [m.position, Math.sign(m.x), Math.sign(m.z)]), [['rear right', 1, 1], ['front right', 1, -1], ['rear left', -1, 1], ['front left', -1, -1]], 'motor numbering and positions unchanged');
-assert.equal(tagText({ number: 3, glyph: '✓' }), 'M3 ✓'); assert.equal(tagText({ number: 1, glyph: '' }), 'M1');
-assert.ok(TAG.w < 0.7 && TAG.h < 0.4, 'the tag is compact (no information card)');
-pass('tags: compact M1-M4, outside the arrow and propeller on all four motors');
+pass('motor numbering and quad-X positions unchanged');
 
 // ---------- attitude smoothing
 const q0 = quaternionFor({ rollDeg: 0, pitchDeg: 0, headingDeg: 0 });
@@ -122,10 +116,9 @@ const geoMid = v.stats().sharedGeometries;
 v.update(mk([{ status: 'selected' }, {}, {}, {}])); v.update(mk([{ status: 'idle' }, {}, {}, {}])); v.update(mk([{ status: 'selected' }, {}, {}, {}]));
 assert.ok(v.stats().sharedGeometries - geoMid <= 3, 'status changes reuse the geometry registry');
 assert.ok(geoMid - geoBefore <= 3, 'ticks did not grow the registry');
-// tags: depth tested (never drawn over the arrows), compact, one per motor
-const tags = []; aircraft.traverse((o) => { if (o.isSprite && o.userData.kind === 'label') tags.push(o); });
-assert.equal(tags.length, 4);
-for (const t of tags) { assert.equal(t.material.depthTest, true, 'a tag does not ignore depth (it cannot cover an arrow)'); assert.ok(t.scale.x <= 0.7 && t.scale.y <= 0.4); assert.ok(t.renderOrder <= 2); }
+// labels: the motor cards are HTML beside the stage, so the scene holds no label sprite at all (nothing in it can cover an arrow)
+const tags = []; aircraft.traverse((o) => { if (o.isSprite) tags.push(o); });
+assert.equal(tags.length, 0, 'no label sprite in the 3D scene');
 // direction: a known direction has an arc + head, an unknown one only dots
 const arrowsOf = (g) => { const out = []; g.userData.decor.children.forEach((c) => { if (c.isGroup) out.push(c); }); return out; };
 const knownGroup = motorGroups.find((g) => g.userData.motor === 0);

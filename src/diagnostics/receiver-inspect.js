@@ -70,7 +70,7 @@ const SERIAL_FUNCTION_LABELS = Object.freeze([
   [SERIAL_FUNCTION_BITS.LIDAR_TF, 'LiDAR'],
 ]);
 
-// MSP_STATUS_EX armingDisableFlags bits (identical in Betaflight 4.5.0..4.5.5 API 1.46 and 2025.12.5 API 1.47)
+// MSP_STATUS_EX armingDisableFlags bits (bits 1, 2 and 4 are identical in 4.5.0..4.5.5 API 1.46, 2025.12.5 API 1.47 and 2026.6.2 API 1.48; 2026.6.2 inserts AUTOPILOT at bit 28 and moves ARM_SWITCH to bit 29, so no higher bit is read here)
 export const ARMING_DISABLE_BITS = Object.freeze({
   FAILSAFE: 1 << 1,
   RX_FAILSAFE: 1 << 2,
@@ -82,7 +82,7 @@ const INTERNAL_MAP_LETTERS = Object.freeze(['A', 'E', 'R', 'T', '1', '2', '3', '
 const INTERNAL_AXIS_KEYS = Object.freeze(['roll', 'pitch', 'yaw', 'throttle', 'aux1', 'aux2', 'aux3', 'aux4']);
 
 // Formats a Betaflight serial port identifier strictly according to the firmware's own MSP API version.
-// Identifiers are NEVER translated between API 1.46 (UART1 = 0) and API 1.47 (UART1 = 51).
+// Identifiers are NEVER translated between API 1.46 (UART1 = 0) and API 1.47/1.48 (UART1 = 51; 1.48 adds UART11..UART15 as 61..65).
 export function formatSerialPortName(identifier, apiMinor) {
   if (!Number.isInteger(identifier) || identifier < 0) return 'Unknown port';
   if (identifier === USB_VCP_PORT_ID) return 'USB VCP';
@@ -93,9 +93,9 @@ export function formatSerialPortName(identifier, apiMinor) {
     if (identifier >= 0 && identifier <= 9) return `UART${identifier + 1}`;
     return `Port ${identifier} (id ${identifier})`;
   }
-  if (apiMinor === 47) {
+  if (apiMinor === 47 || apiMinor === 48) {
     if (identifier === 50) return 'UART0';
-    if (identifier >= 51 && identifier <= 60) return `UART${identifier - 50}`;
+    if (identifier >= 51 && identifier <= (apiMinor === 48 ? 65 : 60)) return `UART${identifier - 50}`;
     if (identifier >= 70 && identifier <= 79) return `PIO UART ${identifier - 70}`;
     return `Port ${identifier} (id ${identifier})`;
   }

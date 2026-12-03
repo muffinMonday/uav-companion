@@ -61,12 +61,14 @@ const entry = (firmware, api, sourceVerifiedOn, note) => Object.freeze({
   note,
 });
 
-// The approved firmware. Exactly these seven pairs (comparison run 2026-11-30). 2026.6.2 and every other version are NOT in the
-// list: 2026.6.2 is in the diagnostic version table as a candidate for readiness display only and is never authorized.
+// The approved firmware. Exactly these eight pairs: 4.5.0 to 4.5.5 and 2025.12.5 (comparison run 2026-11-30) and 2026.6.2 (comparison
+// run plus manual review of the tagged source, 2026-12-03, docs/MOTOR_DIAGNOSTICS_MSP_COMPARISON.md section 10). Every other version
+// is NOT in the list.
 export const APPROVED_FIRMWARE = Object.freeze([
   ...['4.5.0', '4.5.1', '4.5.2', '4.5.3', '4.5.4', '4.5.5'].map((fw) => entry(fw, '1.46', '2026-11-30',
     'msp.c, msp_protocol.h, blackbox files, dshot.c and the DShot registration are byte-identical or fact-identical across 4.5.0 to 4.5.5; motor.c differs only in the shutdown delay and a bitbang reboot condition.')),
   entry('2025.12.5', '1.47', '2026-11-30', 'Layouts and mask bits differ from 4.5.x (versions.js keeps its own row); the external-stop conversion is unchanged.'),
+  entry('2026.6.2', '1.48', '2026-12-03', 'API 1.48. The DShot scaling moved into DEFINE_SCALE_FN helpers; read by hand: external 1000 is still DSHOT_CMD_MOTOR_STOP outside 3D mode and 1001..2000 scale to 48..2047. The motor-write handler still stores motorConvertFromExternal(u16) per motor (it now also rejects a short payload). The consumed layouts and mask bits equal 2025.12.5; MSP_STATUS_EX gains two trailing bytes and ARM_SWITCH moves to arming-disable bit 29 (neither is used by the motor path).'),
 ]);
 
 // Historical hardware-validation evidence. ENGINEERING EVIDENCE ONLY: it is never matched, never required, and it does not widen

@@ -43,22 +43,22 @@ const RX_FEATURES = Object.freeze([['PPM', 0], ['Serial', 3], ['Parallel PWM', 1
 // (Phase 0 research section 4.2), decoded by decodeCompiledBuildOptions() below.
 export const COMPILED_RECEIVER_TABLES = Object.freeze([]);
 
-// Verified Betaflight MSP_BUILD_INFO uint16 option IDs (Phase 0 research section 4.2, msp_build_info.h for 4.5.0..4.5.5 API 1.46 and 2025.12.5 API 1.47).
+// Verified Betaflight MSP_BUILD_INFO uint16 option IDs (Phase 0 research section 4.2, msp_build_info.h for 4.5.0..4.5.5 API 1.46, 2025.12.5 API 1.47 and 2026.6.2 API 1.48: ids 4097..4109 and 16412/16415 are unchanged; 2026.6.2 adds 16427..16429 which stay unknown).
 // Does NOT cover SPI receivers, MSP receiver, parallel PWM, or target-custom serial provider (code 11): those stay Unknown.
 export const BUILD_OPTION_RECEIVER_MAP = Object.freeze({
-  4097: Object.freeze({ id: 4097, option: 'SERIALRX_CRSF', label: 'CRSF', kind: 'serial', providers: Object.freeze([9]), apiMin: 1046, apiMax: 1047 }),
-  4098: Object.freeze({ id: 4098, option: 'SERIALRX_FPORT', label: 'FPORT', kind: 'serial', providers: Object.freeze([12]), apiMin: 1046, apiMax: 1047 }),
-  4099: Object.freeze({ id: 4099, option: 'SERIALRX_GHST', label: 'GHST', kind: 'serial', providers: Object.freeze([14]), apiMin: 1046, apiMax: 1047 }),
-  4100: Object.freeze({ id: 4100, option: 'SERIALRX_IBUS', label: 'IBUS', kind: 'serial', providers: Object.freeze([7]), apiMin: 1046, apiMax: 1047 }),
-  4101: Object.freeze({ id: 4101, option: 'SERIALRX_JETIEXBUS', label: 'JETI EX Bus', kind: 'serial', providers: Object.freeze([8]), apiMin: 1046, apiMax: 1047 }),
-  4102: Object.freeze({ id: 4102, option: 'RX_PPM', label: 'PPM', kind: 'ppm', providers: Object.freeze([]), apiMin: 1046, apiMax: 1047 }),
-  4103: Object.freeze({ id: 4103, option: 'SERIALRX_SBUS', label: 'SBUS', kind: 'serial', providers: Object.freeze([2]), apiMin: 1046, apiMax: 1047 }),
-  4104: Object.freeze({ id: 4104, option: 'SERIALRX_SPEKTRUM', label: 'Spektrum', kind: 'serial', providers: Object.freeze([1, 15, 10]), apiMin: 1046, apiMax: 1047 }),
-  4105: Object.freeze({ id: 4105, option: 'SERIALRX_SRXL2', label: 'SRXL2', kind: 'serial', providers: Object.freeze([13]), apiMin: 1046, apiMax: 1047 }),
-  4106: Object.freeze({ id: 4106, option: 'SERIALRX_SUMD', label: 'SUMD', kind: 'serial', providers: Object.freeze([3]), apiMin: 1046, apiMax: 1047 }),
-  4107: Object.freeze({ id: 4107, option: 'SERIALRX_SUMH', label: 'SUMH', kind: 'serial', providers: Object.freeze([4]), apiMin: 1046, apiMax: 1047 }),
-  4108: Object.freeze({ id: 4108, option: 'SERIALRX_XBUS', label: 'XBUS', kind: 'serial', providers: Object.freeze([5, 6]), apiMin: 1046, apiMax: 1047 }),
-  4109: Object.freeze({ id: 4109, option: 'SERIALRX_MAVLINK', label: 'MAVLink', kind: 'serial', providers: Object.freeze([16]), apiMin: 1047, apiMax: 1047 }),
+  4097: Object.freeze({ id: 4097, option: 'SERIALRX_CRSF', label: 'CRSF', kind: 'serial', providers: Object.freeze([9]), apiMin: 1046, apiMax: 1048 }),
+  4098: Object.freeze({ id: 4098, option: 'SERIALRX_FPORT', label: 'FPORT', kind: 'serial', providers: Object.freeze([12]), apiMin: 1046, apiMax: 1048 }),
+  4099: Object.freeze({ id: 4099, option: 'SERIALRX_GHST', label: 'GHST', kind: 'serial', providers: Object.freeze([14]), apiMin: 1046, apiMax: 1048 }),
+  4100: Object.freeze({ id: 4100, option: 'SERIALRX_IBUS', label: 'IBUS', kind: 'serial', providers: Object.freeze([7]), apiMin: 1046, apiMax: 1048 }),
+  4101: Object.freeze({ id: 4101, option: 'SERIALRX_JETIEXBUS', label: 'JETI EX Bus', kind: 'serial', providers: Object.freeze([8]), apiMin: 1046, apiMax: 1048 }),
+  4102: Object.freeze({ id: 4102, option: 'RX_PPM', label: 'PPM', kind: 'ppm', providers: Object.freeze([]), apiMin: 1046, apiMax: 1048 }),
+  4103: Object.freeze({ id: 4103, option: 'SERIALRX_SBUS', label: 'SBUS', kind: 'serial', providers: Object.freeze([2]), apiMin: 1046, apiMax: 1048 }),
+  4104: Object.freeze({ id: 4104, option: 'SERIALRX_SPEKTRUM', label: 'Spektrum', kind: 'serial', providers: Object.freeze([1, 15, 10]), apiMin: 1046, apiMax: 1048 }),
+  4105: Object.freeze({ id: 4105, option: 'SERIALRX_SRXL2', label: 'SRXL2', kind: 'serial', providers: Object.freeze([13]), apiMin: 1046, apiMax: 1048 }),
+  4106: Object.freeze({ id: 4106, option: 'SERIALRX_SUMD', label: 'SUMD', kind: 'serial', providers: Object.freeze([3]), apiMin: 1046, apiMax: 1048 }),
+  4107: Object.freeze({ id: 4107, option: 'SERIALRX_SUMH', label: 'SUMH', kind: 'serial', providers: Object.freeze([4]), apiMin: 1046, apiMax: 1048 }),
+  4108: Object.freeze({ id: 4108, option: 'SERIALRX_XBUS', label: 'XBUS', kind: 'serial', providers: Object.freeze([5, 6]), apiMin: 1046, apiMax: 1048 }),
+  4109: Object.freeze({ id: 4109, option: 'SERIALRX_MAVLINK', label: 'MAVLink', kind: 'serial', providers: Object.freeze([16]), apiMin: 1047, apiMax: 1048 }),
 });
 export const BUILD_OPTION_OTHER = Object.freeze({ GPS: 16412, MAG: 16415 });
 
@@ -67,7 +67,7 @@ export function decodeCompiledBuildOptions(buildInfo, api, variant = 'BTFL') {
   const notReported = (note = COMPILED_NOT_REPORTED_TEXT) => ({
     status: 'not-reported', protocols: [], optionIds: [], matchedOptions: [], unknownOptionIds: [], hasGpsOption: null, hasMagOption: null, note,
   });
-  if (!buildInfo || a === null || a < 1046 || a > 1047) return notReported();
+  if (!buildInfo || a === null || a < 1046 || a > 1048) return notReported();
   if (variant && variant !== 'BTFL') return notReported('Compiled receiver build options are verified only for Betaflight (BTFL).');
   if (buildInfo.buildOptionsStatus === 'malformed-odd-tail') return notReported('MSP_BUILD_INFO option list had an invalid odd byte length and was not interpreted.');
   if (!Array.isArray(buildInfo.buildOptions) || buildInfo.buildOptions.length === 0) return notReported();

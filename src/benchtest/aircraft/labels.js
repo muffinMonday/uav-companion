@@ -78,10 +78,43 @@ export function motorDetail(g, live = {}, result = null) {
   return rows;
 }
 
-// ---- the compact on-model tag: only "M1".."M4" (plus a status glyph) beside the motor. Everything else (RPM, status, position, direction) is in the selected-motor panel.
-// The tag sits OUTSIDE the propeller and the spin arrow, on the motor's outward diagonal, and is depth tested so it can never be drawn over an arrow.
-export const TAG = Object.freeze({ w: 0.6, h: 0.32, out: 1.32, up: 0.05, canvasW: 160, canvasH: 80 });
-export function tagPlacement(m, { out = TAG.out, up = TAG.up } = {}) { return { x: (m.x > 0 ? 1 : -1) * out, y: up, z: (m.z > 0 ? 1 : -1) * out }; }
-// distance from the motor axis to the nearest edge of the tag, against the arrow and propeller radii
-export function tagClearance(p, { arrowR, propR }) { return Math.hypot(p.x, p.z) - Math.hypot(TAG.w, TAG.h) / 2 - Math.max(arrowR, propR); }
-export const tagText = (m) => `M${m.number}${m.glyph ? ' ' + m.glyph : ''}`;
+// ---- the on-screen motor card (an HTML card beside the aircraft, label-cards.js). It carries the SAME facts as labelFor above, in a hierarchy:
+//   id + position  ->  headline (the live RPM while running, else the result or state)  ->  up to three detail lines.
+// Every value comes from the same observations as the lines above plus the controller's own commanded values; nothing is computed here.
+// Missing or stale telemetry is said so ("RPM unavailable", "no fresh reading"), never shown as a live number.
+// g: as labelFor; live: as labelFor; result: as labelFor; commanded: the external value last commanded for this motor (number) or null
+export function cardFor(g, live = {}, result = null, commanded = null) {
+  const id = `M${g.number}`;
+  const during = g.status === 'running' || g.status === 'verifying';
+  const cmd = Number.isFinite(commanded) ? `Command ${commanded}` : null;
+  const card = { id, place: g.position, state: g.statusWord || 'Not tested', tone: 'idle', headline: '', details: [] };
+  if (during) {
+    if (g.status === 'running') {
+      const rpmOk = Number.isFinite(live.rpm);
+      card.tone = rpmOk ? 'live' : 'stale';
+      card.headline = rpmOk ? `${live.rpm} RPM` : 'RPM unavailable';
+      card.details.push(live.phase ? PHASE_WORDS[live.phase] || live.phase : 'running');
+      if (!rpmOk) card.details.push('no fresh reading');
+    } else {
+      card.tone = 'verify'; card.headline = 'Stopping'; card.details.push('confirming the stop');
+    }
+    if (cmd) card.details.push(cmd);
+    card.details.push(Number.isFinite(live.dshot) ? `DShot errors ${live.dshot.toFixed(1)} %` : 'DShot errors unavailable');
+  } else if (result && ['completed', 'difference', 'inspect', 'incomplete'].includes(result.status)) {
+    const attention = result.status === 'inspect' || result.status === 'difference';
+    card.tone = attention ? 'attention' : result.status === 'completed' ? 'done' : 'incomplete';
+    card.headline = attention ? '! Needs attention' : result.status === 'completed' ? '✓ Completed' : '… Incomplete';
+    const med = result.metrics && result.metrics.plateauRpm ? result.metrics.plateauRpm.median : null;
+    card.details.push(Number.isFinite(med) ? `observed ~${Math.round(med)} RPM` : 'RPM not established');
+    const m = result.metrics;
+    card.details.push(!m ? 'stop not verified' : m.stopProofComplete === true ? 'stop verified' : m.stopProofComplete === false ? 'stop not verified' : 'stop not applicable');
+    if (result.status === 'inspect') card.details.push('inspect'); else if (result.status === 'difference') card.details.push('differs from the others');
+  } else {
+    card.headline = g.direction ? `${g.direction} ${sourceWord(g.source)}`.trim() : 'direction unknown';
+    card.details.push(`${MOUNT_WORDS[g.mount] || ''}`.trim());
+    card.details = card.details.filter(Boolean);
+  }
+  card.details = card.details.map((d) => clip(d, 34));
+  card.headline = clip(card.headline, 24);
+  return card;
+}

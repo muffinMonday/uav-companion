@@ -1,7 +1,7 @@
 // Aircraft diagnostics Phase 2: read-only firmware compatibility gate and sensor presence parsing.
 //
 // Read-only Flight Sensor diagnostics use only payload layouts verified in Betaflight tagged source
-// (4.5.0 to 4.5.5 with MSP API 1.46, and 2025.12.5 with MSP API 1.47; see AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md).
+// (4.5.0 to 4.5.5 with MSP API 1.46, 2025.12.5 with MSP API 1.47, and 2026.6.2 with MSP API 1.48; see AIRCRAFT_DIAGNOSTICS_PHASE0_RESEARCH.md).
 // This table is completely separate from powered motor-test authorization: supporting read-only sensor reads
 // never authorizes nonzero motor output.
 //
@@ -10,6 +10,7 @@
 export const SENSOR_VERIFIED_PAIRS = Object.freeze([
   ...['4.5.0', '4.5.1', '4.5.2', '4.5.3', '4.5.4', '4.5.5'].map((fw) => Object.freeze({ variant: 'BTFL', firmware: fw, api: '1.46' })),
   Object.freeze({ variant: 'BTFL', firmware: '2025.12.5', api: '1.47' }),
+  Object.freeze({ variant: 'BTFL', firmware: '2026.6.2', api: '1.48' }),
 ]);
 
 export const SENSOR_BITS = Object.freeze({
@@ -19,7 +20,7 @@ export const SENSOR_BITS = Object.freeze({
   GPS: 1 << 3,
   RANGEFINDER: 1 << 4,
   GYRO: 1 << 5,
-  OPTICALFLOW: 1 << 6, // Betaflight 2025.12.5 (API 1.47+)
+  OPTICALFLOW: 1 << 6, // Betaflight 2025.12.5 (API 1.47+), unchanged in 2026.6.2
 });
 
 const clip = (v, n = 32) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e]/g, '').trim().slice(0, n) : '');
@@ -158,7 +159,7 @@ export function evaluateSensorCompatibility(identity, { moduleName = 'Flight Sen
     variant, firmware, api, apiMinor,
     missingFields, fieldErrors,
     label: `Unverified firmware (${variant} ${firmware}, MSP API ${api})`,
-    reason: `${moduleName} MSP layouts are source-verified only for Betaflight 4.5.0–4.5.5 (API 1.46) and 2025.12.5 (API 1.47). This controller reports ${variant} ${firmware} (API ${api}), so decoding is disabled to avoid misinterpreting unverified payloads.`,
+    reason: `${moduleName} MSP layouts are source-verified only for Betaflight 4.5.0–4.5.5 (API 1.46), 2025.12.5 (API 1.47) and 2026.6.2 (API 1.48). This controller reports ${variant} ${firmware} (API ${api}), so decoding is disabled to avoid misinterpreting unverified payloads.`,
   });
 }
 

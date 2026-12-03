@@ -4,7 +4,7 @@
 //  3. the battery indicator: voltage, cell count (estimate and override), 4.20 / 4.35 / custom maximum, approximate charge, the four states, persistence
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { DEFAULT_DIRECTIONS, MOTORS, arcPoints, arcSignOf, resolveSpin, spinDelta, turnOf, visualRps, VISUAL_RPS } from '../src/benchtest/aircraft/model.js';
+import { ARROW_SWEEP, DEFAULT_DIRECTIONS, MOTORS, arcPoints, arcSignOf, arrowPath, resolveSpin, spinDelta, turnOf, visualRps, VISUAL_RPS } from '../src/benchtest/aircraft/model.js';
 import { buildSceneSpec } from '../src/benchtest/aircraft/scene-spec.js';
 import { guidedPlan } from '../src/benchtest/aircraft/guided.js';
 import { CAMERA_DEFAULT, position } from '../src/benchtest/aircraft/camera.js';
@@ -56,6 +56,48 @@ for (const [name, spin] of [['standard', std], ['reversed', rev]]) {
   });
 }
 pass('arrows and propellers share one mapping: standard and reversed Quad-X, all four motors, every camera azimuth; underneath the view is mirrored, the direction is not');
+
+// ---------- the spin arrows: CW and CCW are true mirror images (path, gap and arrowhead), for every supported rotation configuration
+{
+  const R = 1.08, near = (a, b) => Math.abs(a - b) < 1e-9;
+  const cw = arrowPath('CW', R), ccw = arrowPath('CCW', R), P = (d) => arcPoints(d, R, 36);
+  assert.equal(arrowPath(null, R), null); assert.equal(arrowPath('x', R), null); assert.deepEqual(arcPoints(null, R), []);
+  assert.deepEqual([cw.sign, ccw.sign], [1, -1]);
+  assert.ok(near(Math.abs(cw.a1 - cw.a0), ARROW_SWEEP) && near(Math.abs(ccw.a1 - ccw.a0), ARROW_SWEEP), 'both are 270 degree arcs');
+  const [a, b] = [P('CW'), P('CCW')];
+  assert.equal(a.length, b.length);
+  a.forEach(([x, z], i) => { assert.ok(near(b[i][0], -x) && near(b[i][1], z), `point ${i} of the CCW arrow is the CW point mirrored across the front-rear axis (x -> -x)`); });
+  assert.ok(near(ccw.start[0], -cw.start[0]) && near(ccw.start[1], cw.start[1]) && near(ccw.end[0], -cw.end[0]) && near(ccw.end[1], cw.end[1]), 'start and arrowhead positions are mirrored');
+  assert.ok(near(ccw.tangent[0], -cw.tangent[0]) && near(ccw.tangent[1], cw.tangent[1]), 'the arrowhead direction is mirrored too');
+  assert.ok(Math.sign(cw.end[0]) !== Math.sign(ccw.end[0]), 'the two arrowheads sit on opposite sides of the gap');
+  assert.notDeepEqual(a.map((q) => q.map((n) => +n.toFixed(6))), b.map((q) => q.map((n) => +n.toFixed(6))), 'the two paths are not duplicates');
+  // the head points the way the arc travels: the next point along the path is behind the head, along the tangent
+  for (const [d, pth] of [['CW', cw], ['CCW', ccw]]) {
+    const pts = P(d), last = pts[pts.length - 1], prev = pts[pts.length - 2];
+    const travel = [last[0] - prev[0], last[1] - prev[1]]; const len = Math.hypot(...travel);
+    assert.ok(travel[0] / len * pth.tangent[0] + travel[1] / len * pth.tangent[1] > 0.99, `${d}: the arrowhead points along the path`);
+  }
+  // every configuration the app can resolve draws each motor's arrow from ITS direction, and a changed configuration changes the drawing
+  const configs = { standard: std, reversed: rev, declaredDefault: resolveSpin(null, 'default'), declaredReversed: resolveSpin(null, 'reversed'), unmapped: resolveSpin({ mixerMode: 5, yawMotorsReversed: false }, null), unread: resolveSpin(null, null) };
+  const sig = (spin) => JSON.stringify(buildSceneSpec({ motors: [], spin }).motors.map((m) => (m.direction ? arrowPath(m.direction, R).end.map((n) => +n.toFixed(4)) : null)));
+  for (const [name, spin] of Object.entries(configs)) {
+    const spec = buildSceneSpec({ motors: [], spin });
+    spec.motors.forEach((m, i) => {
+      assert.equal(m.direction, spin.directions[i], `${name}: motor ${i + 1} takes its direction from the resolved configuration`);
+      if (m.direction) assert.deepEqual(arrowPath(m.direction, R).end, arrowPath(spin.directions[i], R).end);
+      else assert.equal(arrowPath(m.direction, R), null, `${name}: an unknown direction draws no arrow`);
+    });
+  }
+  assert.deepEqual(configs.standard.directions, ['CW', 'CCW', 'CCW', 'CW']); assert.deepEqual(configs.declaredReversed.directions, ['CCW', 'CW', 'CW', 'CCW']);
+  assert.equal(sig(configs.standard), sig(configs.declaredDefault)); assert.equal(sig(configs.reversed), sig(configs.declaredReversed));
+  assert.notEqual(sig(configs.standard), sig(configs.reversed), 'switching the rotation configuration changes every arrow');
+  // adjacent motors (same row) always carry mirrored arrows in the standard layout, and diagonal motors carry identical ones
+  const e = (m) => arrowPath(std.directions[m], R).end;
+  assert.ok(near(e(0)[0], -e(2)[0]) && near(e(0)[1], e(2)[1]), 'rear row: motor 1 (CW) and motor 3 (CCW) are mirrored');
+  assert.ok(near(e(1)[0], -e(0)[0]) && near(e(1)[1], e(0)[1]), 'right side: motor 2 (CCW) is the mirror of motor 1 (CW)');
+  assert.deepEqual(e(0), e(3)); assert.deepEqual(e(1), e(2));
+  pass('spin arrows: CW and CCW are exact mirror images (path, arrowhead position and direction); standard, reversed, declared and unknown configurations draw each motor from its own direction');
+}
 
 // unknown direction: never animated the wrong way, never guessed
 assert.equal(spinDelta(null, 5000, 16), 0); assert.equal(arcPoints(null, 1).length, 0); assert.equal(spinDelta('sideways', 5000, 16), 0);

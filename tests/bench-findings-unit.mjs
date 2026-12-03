@@ -422,7 +422,7 @@ const unavailable = [10000, 10000, 10000, 10000];
 // ======================================================================================================
 {
   const id = { variant: 'BTFL', firmware: '2025.12.5', api: '1.47', targetName: 'SYNTH', boardId: 'SYN1', escFamily: 'Bluejay', escModel: 'synthetic', motorProtocol: 'DSHOT600' };
-  assert.equal(APPROVED_FIRMWARE.length, 7, 'APPROVED_FIRMWARE holds the seven reviewed entries');
+  assert.equal(APPROVED_FIRMWARE.length, 8, 'APPROVED_FIRMWARE holds the eight reviewed entries');
   assert.ok(![...REQUIRED_FIELDS, ...VERIFIED_FACT_FIELDS].some((f) => /uid|targetName|boardId/i.test(f)), 'no raw UID and no board field in an entry');
   assert.equal(validateEntry(REAL_ENTRY), null, 'the fully formed fixture is valid');
   assert.ok(matchAllowlist(id, 'web-serial', [REAL_ENTRY]).entry, 'the fully formed fixture matches the exact firmware and API');
