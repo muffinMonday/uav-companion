@@ -33,6 +33,7 @@ import { createRouter } from './route/router.js';
 import { createSpider } from './spider.js';
 import { createRouteRenderer } from './route/render.js';
 import { fmtDuration, layoutLabels, cumulative } from './route/geometry.js';
+import { routeTotals } from './route/summary.js';
 
 const $ = (id) => document.getElementById(id);
 const HOLD_MS = 380; // press and hold this long before a pin can be moved
@@ -753,19 +754,16 @@ export function initPOI({ map, toast, checkPoint, zoneSummary, weatherButton, sh
         distanceM: r.distanceM,
         durationS: r.durationS,
         source: r.state === 'road' ? r.source : r.reason, // 'cache'|'provider', or the fallback reason - as route/result.js already states it
+        snapped: !!r.snapped, // a road that stops short of a stop: originGapM/destGapM are straight-line displacements, never part of distanceM/durationS
+        originGapM: r.state === 'road' ? r.originGapM : 0,
+        destGapM: r.state === 'road' ? r.destGapM : 0,
         pending: e.pending,
         overnight: e.overnight,
         bold: e.bold,
       };
     });
-    return {
-      legs,
-      totalM: legs.reduce((s, l) => s + l.distanceM, 0),
-      units: getDistanceSettings().units,
-      anyRoad: legs.some((l) => l.state === 'road'),
-      allRoad: legs.every((l) => l.state === 'road'),
-      anyPending: legs.some((l) => l.pending),
-    };
+    // Driving and direct distances are kept apart: a straight line (a fallback leg, or the off-road gap of a snapped road) is never added into a driving total.
+    return { legs, totalM: legs.reduce((s, l) => s + l.distanceM, 0) /* kept for older readers */, ...routeTotals(legs), units: getDistanceSettings().units };
   }
   // A relink and a map move that come in the same task (a marker hop: the window opens, the map pans) share one draw, in the next frame. The draw reads the state it
   // runs in, so a selection that changed meanwhile is what gets drawn; a draw that happens at once (a day shown, a visibility change) takes the place of this one.

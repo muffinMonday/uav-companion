@@ -118,15 +118,26 @@ export function fmtDuration(s) {
 
 /**
  * The words on a leg: { full, compact, aria }. A road shows driving distance and time; a straight-line fallback is marked with ≈ and the words "straight line"
- * (in the full label and always in the accessible text), so a displacement is never read as a driving distance.
+ * (in the full label and always in the accessible text), so a displacement is never read as a driving distance. A road that stops short of a stop (`snapped`) says
+ * "Driving:" in its full label: the off-road displacement has a label of its own (gapLabelText) and is never part of these figures.
  */
 export function labelText(result, fmtDist) {
   const d = fmtDist(result.distanceM);
   if (result.state === 'road') {
     const t = fmtDuration(result.durationS);
+    if (result.snapped) return { full: `Driving: ${d}${t ? ` · ${t}` : ''}`, compact: d, aria: `Driving route, ${d}${t ? `, about ${t}` : ''}, to the nearest reachable road point. Off-road gaps are shown separately and are not driving distance` };
     return { full: t ? `${d} · ${t}` : d, compact: d, aria: `Driving route, ${d}${t ? `, about ${t}` : ''}` };
   }
   return { full: `≈ ${d} · straight line`, compact: `≈ ${d}`, aria: `Straight-line distance, ${d}. Driving route unavailable` };
+}
+
+/** The explanation of an off-road gap (a tooltip on the label, and in the accessible text). It never calls the road end a parking place, a trailhead or a walking route. */
+export const GAP_NOTE = 'Driving route ends at the nearest reachable road point. Remaining distance is straight-line displacement, not a verified walking route.';
+/** The words on an off-road gap of `gapM` metres: { full, compact, aria, title }. `side` is 'origin' or 'dest'. */
+export function gapLabelText(gapM, fmtDist, side = 'dest') {
+  const d = fmtDist(gapM);
+  const where = side === 'origin' ? 'before the drive' : 'at the end of the drive';
+  return { full: `Off-road gap: ${d} direct`, compact: `${d} direct`, aria: `Off-road gap ${where}: ${d} in a straight line. ${GAP_NOTE}`, title: GAP_NOTE };
 }
 /** Estimated label size in px (the same for both themes; the real element is a pill with 7 px side padding and a 2 px border). */
 export const labelSize = (text) => ({ w: Math.round(text.length * 6.6 + 22), h: 24 });

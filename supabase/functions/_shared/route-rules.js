@@ -4,7 +4,10 @@
 // the profile and the schema version. Move an endpoint, change the profile or bump the version and the key changes, so a stale route can never be
 // served; a leg whose endpoints did not change keeps its key (and its cache entry).
 export const PROFILE = 'driving-car';
-export const ROUTE_SCHEMA = 1; // bump when the stored shape or the provider's meaning changes: every cached route is then ignored
+export const ROUTE_SCHEMA = 1; // bump when the stored shape or the provider's meaning changes: every cached route is then ignored.
+// Still 1 on purpose: the stored shape did not change when endpoint snapping was added. A stored route is the driving geometry, distance and duration; the gap between a
+// requested stop and the road end point is derived from the geometry and the leg when the route is read (endpointGaps), so every cached route stays valid and is
+// judged by the current snapping policy (SNAP) the moment it is read.
 const c5 = (v) => (Math.round(Number(v) * 1e5) / 1e5).toFixed(5);
 
 /** The stable key of a directed leg ({ from: {id,lat,lon}, to: {id,lat,lon} }). */
@@ -83,9 +86,48 @@ export function ineligibleReason(leg) {
   return null;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Endpoint snapping policy. ONE place for every threshold; nothing else in the app or the function holds a number of its own.
+// A stop that is not on the road network is joined to the nearest road point the provider can reach; the driving route ends there and the rest is a straight-line
+// displacement, never a walking route. Three things are kept apart:
+//   SNAP.radiusM    how far the provider is allowed to look for a road, on the one recovery request (HeiGIT's own default is about 350 to 400 m).
+//   SNAP.maxM       the largest displacement the app accepts and draws. Over it the leg stays a complete straight-line fallback.
+//   ANSWER_SANITY_M a provider answer whose end is farther than this from the stop is not a snapped route at all but a wrong answer (the old 2 km check).
+// Displacement bands (metres, between a requested stop and the end of the driving geometry):
+//   <= ignoreM  none     the marker sits on the road, as a pin always does; nothing is drawn or said
+//   <= minorM   minor    a short hop; drawn as a dotted connector like any other gap, but not counted as off-road in the summary wording
+//   <= maxM     offroad  a driving route plus a clearly labelled off-road displacement
+//   >  maxM     rejected not accepted automatically
+export const SNAP = Object.freeze({ ignoreM: 30, minorM: 100, maxM: 500, radiusM: 500 });
+export const ANSWER_SANITY_M = 2000;
+
+/** 'none' | 'minor' | 'offroad' | 'rejected' for a displacement in metres. */
+export function gapLevel(m) {
+  if (!Number.isFinite(m) || m < 0) return 'rejected';
+  return m <= SNAP.ignoreM ? 'none' : m <= SNAP.minorM ? 'minor' : m <= SNAP.maxM ? 'offroad' : 'rejected';
+}
+
+/** The straight-line displacement, in metres, between each requested end of `leg` and the matching end of the driving geometry `coords` ([[lat,lon]...]). */
+export function endpointGaps(leg, coords) {
+  const first = coords[0], last = coords[coords.length - 1];
+  return {
+    originGapM: haversineM(leg.from.lat, leg.from.lon, first[0], first[1]),
+    destGapM: haversineM(leg.to.lat, leg.to.lon, last[0], last[1]),
+  };
+}
+
 /**
- * Checks a HeiGIT/ORS GeoJSON directions answer for `leg` and returns { coords:[[lat,lon]...], distanceM, durationS }, or throws Error(code):
- * 'malformed' (not the shape we asked for), 'mismatch' (the route does not start and end at the leg's points), 'implausible' (distance or time nonsense).
+ * Did HeiGIT refuse because it found no road near a requested point? (HTTP 404 with internal code 2010, "Point was not found": the only answer that a wider
+ * search can change. 2009 "route could not be found" means the roads are not connected: a wider search cannot help, so it is not retried.)
+ */
+export const isPointNotFound = (res) => Number(res?.status) === 404 && Number(res?.json?.error?.code) === 2010;
+
+/**
+ * Checks a HeiGIT/ORS GeoJSON directions answer for `leg` and returns { coords:[[lat,lon]...], distanceM, durationS, originGapM, destGapM } (the gaps are the
+ * displacement between each requested stop and the end of the driving geometry), or throws Error(code):
+ * 'malformed' (not the shape we asked for), 'mismatch' (an end of the route is ANSWER_SANITY_M or more from its stop: a wrong answer),
+ * 'gap' (an end is farther than SNAP.maxM: a snapped route we do not accept), 'implausible' (distance or time nonsense).
+ * distanceM and durationS are the provider's driving figures: they never include the displacement to a stop.
  */
 export function readOrsGeoJson(json, leg) {
   const f = json && json.type === 'FeatureCollection' && Array.isArray(json.features) ? json.features[0] : null;
@@ -98,11 +140,13 @@ export function readOrsGeoJson(json, leg) {
   }
   const distanceM = Number(s?.distance), durationS = Number(s?.duration);
   if (!Number.isFinite(distanceM) || !Number.isFinite(durationS)) throw new Error('malformed');
-  const line = haversineM(leg.from.lat, leg.from.lon, leg.to.lat, leg.to.lon);
+  const { originGapM, destGapM } = endpointGaps(leg, coords);
+  if (originGapM >= ANSWER_SANITY_M || destGapM >= ANSWER_SANITY_M) throw new Error('mismatch');
+  if (gapLevel(originGapM) === 'rejected' || gapLevel(destGapM) === 'rejected') throw new Error('gap');
   const first = coords[0], last = coords[coords.length - 1];
-  if (haversineM(leg.from.lat, leg.from.lon, first[0], first[1]) > 2000 || haversineM(leg.to.lat, leg.to.lon, last[0], last[1]) > 2000) throw new Error('mismatch'); // ORS snaps to the nearest road
+  const line = haversineM(first[0], first[1], last[0], last[1]); // the road's own two ends: a snapped stop's displacement is not part of the drive
+  const snapped = gapLevel(originGapM) !== 'none' || gapLevel(destGapM) !== 'none';
   if (distanceM <= 0 || distanceM > MAX_ROUTE_M || durationS < 0 || durationS > 14 * 86400 || distanceM < line * 0.8 - 100) throw new Error('implausible');
-  return { coords, distanceM, durationS };
+  if (snapped && distanceM < MIN_LEG_M) throw new Error('implausible'); // both stops joined the same spot of road: nothing to drive, only two straight lines
+  return { coords, distanceM, durationS, originGapM, destGapM };
 }
-
-

@@ -4,24 +4,30 @@
 // relabeled). No routing algorithm, cache key, distance or availability is computed in this file; it only hides when there is nothing
 // to show (poi.routeSummary() is null) and shows again when there is, as the real route state changes.
 import { el } from '../cards.js';
-import { labelText } from '../route/geometry.js';
+import { labelText, gapLabelText, GAP_NOTE } from '../route/geometry.js';
+import { summaryText } from '../route/summary.js';
 import { fmtDistance } from '../distance.js';
 import { getDistanceSettings } from '../units.js';
 import { onSwipe, atTop } from '../swipe.js';
 
 const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 
-function compactText(summary, units) {
-  const n = summary.legs.length;
-  const total = fmtDistance(summary.totalM, units);
-  const kind = summary.allRoad ? 'by road' : summary.anyRoad ? 'part by road' : 'straight-line';
-  return `${n} leg${n === 1 ? '' : 's'} · ${total} ${kind}${summary.anyPending ? ' · updating…' : ''}`;
-}
+const compactText = (summary, units) => summaryText(summary, (m) => fmtDistance(m, units));
 
 function legRow(leg, units) {
-  const label = labelText(leg, (m) => fmtDistance(m, units)); // leg already has { state, distanceM, durationS } like a route/result.js result
+  const fmt = (m) => fmtDistance(m, units);
+  const label = labelText(leg, fmt); // leg already has { state, distanceM, durationS } like a route/result.js result
   const row = el('div', 'route-summary-leg');
-  row.append(el('span', '', `${leg.from} → ${leg.to}`), el('small', '', label.full + (leg.pending ? ' · updating…' : '')));
+  let text = label.full;
+  if (leg.state === 'road' && leg.snapped) {
+    const both = leg.originGapM > 0 && leg.destGapM > 0;
+    const gaps = [];
+    if (leg.originGapM > 0) gaps.push((both ? 'Start ' : '') + gapLabelText(leg.originGapM, fmt, 'origin').full.replace(/^Off/, both ? 'off' : 'Off'));
+    if (leg.destGapM > 0) gaps.push((both ? 'End ' : '') + gapLabelText(leg.destGapM, fmt, 'dest').full.replace(/^Off/, both ? 'off' : 'Off'));
+    text += ' · ' + gaps.join(' · ');
+    row.title = GAP_NOTE;
+  }
+  row.append(el('span', '', `${leg.from} → ${leg.to}`), el('small', '', text + (leg.pending ? ' · updating…' : '')));
   return row;
 }
 

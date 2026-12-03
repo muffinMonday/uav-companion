@@ -2,8 +2,11 @@
 // geometry; a straight-line fallback is a dashed band with a "straight line" label. Everything is computed in layer (pixel) space and redrawn when the view
 // changes (zoom, pan); nothing here ever asks for a route. The map's own rotation turns the layer pane, so bands and chevrons turn with the map for free and the
 // labels (markers) stay upright through the existing marker patch in maprotate.js.
-import { BAND, bandStyle, chevronMarks, chevronShape, armFor, cumulative, visibleSpan, layoutLabels, labelText, simplifyIdx } from './geometry.js';
+// A road that stops short of a stop (result.snapped: the stop is off the road network) keeps its band, chevrons and driving label; the displacement between the road end
+// point and the stop is a separate dotted connector with its own label ("Off-road gap: 340 m direct"), drawn over the stop's own pin position. It is a straight line, not a route.
+import { BAND, bandStyle, chevronMarks, chevronShape, armFor, cumulative, visibleSpan, layoutLabels, labelText, gapLabelText, simplifyIdx } from './geometry.js';
 import { assignLanes } from './overlap.js';
+import { gapLevel } from './result.js';
 
 const hex = (c) => { const m = /^#?([0-9a-f]{6})$/i.exec(String(c)); if (!m) return null; const n = parseInt(m[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 /** Chevron ink that stays readable on the trip colour: white on dark and mid colours, near-black on light ones. */
@@ -19,6 +22,15 @@ export function inkFor(color) {
  * `entries`: [{ layer, leg, result, color, bold, overnight, pending }]; `layer` is the layer group each leg goes to (the caller clears them before each draw).
  * `fmt(m)` formats a distance in the person's units; `pins()` returns the on-screen pin positions as latlngs.
  */
+/** The off-road gaps of a road result as drawable segments: [{ side:'origin'|'dest', m, level, a:[lat,lon], b:[lat,lon] }] (a to b is the straight displacement). */
+export function gapsOf(result) {
+  if (result?.state !== 'road' || !result.snapped) return [];
+  const out = [];
+  if (result.originGapM > 0) out.push({ side: 'origin', m: result.originGapM, level: gapLevel(result.originGapM), a: result.requested.from, b: result.roadStart });
+  if (result.destGapM > 0) out.push({ side: 'dest', m: result.destGapM, level: gapLevel(result.destGapM), a: result.roadEnd, b: result.requested.to });
+  return out;
+}
+
 export function createRouteRenderer({ L, map, el, fmt, pins = () => [] }) {
   const bearing = () => map._rot?.bearing?.() ?? 0;
   // layer point -> screen-aligned point: undoes the pane rotation (`rotate(-bearing)`), so label rectangles are compared as they look
@@ -78,23 +90,52 @@ export function createRouteRenderer({ L, map, el, fmt, pins = () => [] }) {
       const marks = chevronMarks(it.drawPts ?? it.pts, { inView: near, spacing: st.spacing, first: st.first });
       if (marks.length) L.polyline(marks.map((m) => chevronShape(m, 3.4, armFor(it.width)).map(toLL)), { color: ink, weight: 2.1, opacity: 0.95, className: 'route-chev', interactive: false, smoothFactor: 0, lineCap: 'round', lineJoin: 'round' }).addTo(it.layer);
     }
+    // 3b. off-road gaps of snapped roads: a dotted straight connector from the road end point to the stop (or from the stop to the road start), no chevrons, no lane
+    const gapPx = (a, b) => [a, b].map((ll) => { const q = map.latLngToLayerPoint(ll); return { x: q.x, y: q.y }; });
+    for (const it of items) it.gaps = gapsOf(it.result).map((g) => ({ ...g, pts: gapPx(g.a, g.b) }));
+    for (const it of [...items].reverse()) {
+      for (const g of it.gaps) {
+        const ll = [toLL(g.pts[0]), toLL(g.pts[1])], w = it.bold ? 3.4 : 2.8, cls = `route-gap ${g.side}${g.level === 'minor' ? ' minor' : ''}${it.bold ? ' bold' : ''}`;
+        L.polyline(ll, { color: it.color, weight: w + 3, opacity: 1, className: 'route-gap-case', interactive: false, lineCap: 'round', dashArray: '0.1 7', noClip: true }).addTo(it.layer);
+        L.polyline(ll, { color: it.color, weight: w, opacity: it.bold ? 0.95 : 0.8, className: cls, interactive: false, lineCap: 'round', dashArray: '0.1 7', noClip: true }).addTo(it.layer);
+      }
+    }
     // 4. labels, one per leg, placed without overlap (geometry.js documents the degradation order)
     const pinBoxes = pins().map((ll) => { const p = map.latLngToLayerPoint(ll), s = screen(p); return { x: s.x, y: s.y - 18, w: 32, h: 44 }; });
-    const placed = layoutLabels(items.map((it) => {
+    // the road labels come first (they take the best places); then each off-road gap, laid out by the same rules along its own short connector
+    const legItems = items.map((it) => {
       const pts = it.drawPts ?? it.pts, c = it.drawPts ? cumulative(pts) : it;
       const texts = labelText(it.result, fmt);
       return { key: it.key, pts, cum: c.cum, texts: { full: texts.full, compact: texts.compact }, span: visibleSpan(pts, c.cum, onScreen), dupKey: `${it.result.key}|${texts.full}` };
-    }), { screen, obstacles: pinBoxes });
+    });
+    const gapItems = items.flatMap((it) => it.gaps.map((g) => {
+      const c = cumulative(g.pts), texts = gapLabelText(g.m, fmt, g.side);
+      return { key: `${it.key}#${g.side}`, pts: g.pts, cum: c.cum, texts: { full: texts.full, compact: texts.compact }, span: visibleSpan(g.pts, c.cum, onScreen), dupKey: `${it.result.key}#${g.side}|${texts.full}` };
+    }));
+    const placed = layoutLabels([...legItems, ...gapItems], { screen, obstacles: pinBoxes });
     for (const it of items) {
       const spot = placed.get(it.key);
-      if (!spot || spot.omitted) continue;
-      const t = labelText(it.result, fmt);
-      const lab = el('span', `dist-label-text seg-label route-label ${it.result.state === 'road' ? 'road' : 'fallback'}${it.bold ? ' bold' : ''}${it.overnight ? ' overnight' : ''}`, spot.text);
-      lab.style.borderColor = it.color;
-      lab.setAttribute('role', 'img'); lab.setAttribute('aria-label', t.aria + (it.overnight ? ', overnight leg' : ''));
-      lab.dataset.state = it.result.state; lab.dataset.mode = spot.mode;
-      if (it.pending) lab.dataset.pending = '1';
-      L.marker(toLL({ x: spot.x, y: spot.y }), { icon: L.divIcon({ className: 'dist-label route-label-box', html: lab, iconSize: null }), interactive: false, keyboard: false }).addTo(it.layer);
+      if (spot && !spot.omitted) {
+        const t = labelText(it.result, fmt);
+        const lab = el('span', `dist-label-text seg-label route-label ${it.result.state === 'road' ? 'road' : 'fallback'}${it.result.snapped ? ' snapped' : ''}${it.bold ? ' bold' : ''}${it.overnight ? ' overnight' : ''}`, spot.text);
+        lab.style.borderColor = it.color;
+        lab.setAttribute('role', 'img'); lab.setAttribute('aria-label', t.aria + (it.overnight ? ', overnight leg' : ''));
+        lab.dataset.state = it.result.state; lab.dataset.mode = spot.mode;
+        if (it.pending) lab.dataset.pending = '1';
+        L.marker(toLL({ x: spot.x, y: spot.y }), { icon: L.divIcon({ className: 'dist-label route-label-box', html: lab, iconSize: null }), interactive: false, keyboard: false }).addTo(it.layer);
+      }
+      for (const g of it.gaps) {
+        const gs = placed.get(`${it.key}#${g.side}`);
+        if (!gs || gs.omitted) continue;
+        const gt = gapLabelText(g.m, fmt, g.side);
+        const glab = el('span', `dist-label-text seg-label route-label gap${g.level === 'minor' ? ' minor' : ''}${it.bold ? ' bold' : ''}`, gs.text);
+        glab.style.borderColor = it.color;
+        glab.title = gt.title; // desktop hover; the same words are the accessible text, and the route summary repeats them
+        glab.setAttribute('role', 'img'); glab.setAttribute('aria-label', gt.aria);
+        glab.dataset.state = 'gap'; glab.dataset.side = g.side; glab.dataset.mode = gs.mode;
+        if (it.pending) glab.dataset.pending = '1';
+        L.marker(toLL({ x: gs.x, y: gs.y }), { icon: L.divIcon({ className: 'dist-label route-label-box', html: glab, iconSize: null }), interactive: false, keyboard: false }).addTo(it.layer);
+      }
     }
   }
   return { draw };

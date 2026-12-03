@@ -1,5 +1,5 @@
 // Route drawing geometry: chevron placement and fit, label text, deterministic label placement. Pure, no browser.
-import { cumulative, pointAt, tangentAt, chevronMarks, chevronShape, armFor, visibleSpan, simplifyIdx, fmtDuration, labelText, labelSize, layoutLabels, BAND, CHEVRON_SPACING } from '../src/route/geometry.js';
+import { cumulative, pointAt, tangentAt, chevronMarks, chevronShape, armFor, visibleSpan, simplifyIdx, fmtDuration, labelText, gapLabelText, GAP_NOTE, labelSize, layoutLabels, BAND, CHEVRON_SPACING } from '../src/route/geometry.js';
 const ok = (c, m) => console.log((c ? 'PASS' : 'FAIL') + '  ' + m);
 const P = (...a) => a.map(([x, y]) => ({ x, y }));
 const near = (a, b, e = 0.01) => Math.abs(a - b) <= e;
@@ -113,4 +113,36 @@ ok(!out.get('h').omitted && !out.get('v').omitted, 'with a turned map the rectan
   const zig = Array.from({ length: 20000 }, (_, i) => ({ x: i, y: (i % 2) * 40 })); // every point is a corner: nothing may be dropped, and it must still finish
   const t1 = performance.now();
   ok(simplifyIdx(zig).length === zig.length && performance.now() - t1 < 1500, 'a path with no redundant point loses none and does not go quadratic');
+}
+
+// ---------- off-road gap wording and placement
+{
+  const km = (m) => (m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m');
+  const plain = labelText({ state: 'road', distanceM: 8200, durationS: 3900, snapped: false }, km);
+  ok(plain.full === '8.2 km · 1 h 5 min' && plain.compact === '8.2 km', 'an ordinary road label is unchanged');
+  const snappedLabel = labelText({ state: 'road', distanceM: 8200, durationS: 3900, snapped: true }, km);
+  ok(snappedLabel.full === 'Driving: 8.2 km · 1 h 5 min' && snappedLabel.compact === '8.2 km' && /to the nearest reachable road point/.test(snappedLabel.aria) && /not driving distance/.test(snappedLabel.aria), 'a snapped road says "Driving: 8.2 km"; its accessible text says the gap is separate and not driving distance');
+  const g = gapLabelText(340, km, 'dest');
+  ok(g.full === 'Off-road gap: 340 m direct' && g.compact === '340 m direct' && g.title === GAP_NOTE, 'the gap label reads "Off-road gap: 340 m direct" (compact "340 m direct") with the tooltip');
+  ok(GAP_NOTE === 'Driving route ends at the nearest reachable road point. Remaining distance is straight-line displacement, not a verified walking route.', 'the tooltip is the agreed wording');
+  ok(!/park|trailhead|walk(ing)? (time|path|route) of|safe/i.test(GAP_NOTE.replace('not a verified walking route', '')) && !/park|trailhead/i.test([g.full, g.compact, g.aria, snappedLabel.full, snappedLabel.aria].join(' ')), 'no wording implies parking, a trailhead or a walkable path; no walking time anywhere');
+  ok(/before the drive/.test(gapLabelText(120, km, 'origin').aria) && /end of the drive/.test(g.aria) && /straight line/.test(g.aria) && /not a verified walking route/.test(g.aria), 'the accessible text says which end, that it is a straight line, and that it is not a verified walking route');
+  const fb = labelText({ state: 'fallback', distanceM: 1500, durationS: null }, km);
+  ok(fb.full === '≈ 1.5 km · straight line', 'a complete fallback still reads "straight line"');
+  // a gap label is laid out by the same collision rules as the road labels, along its own short connector
+  const road = P([0, 0], [400, 0]), rc = cumulative(road);
+  const conn = P([400, 0], [400, 90]), cc = cumulative(conn);
+  const lay = layoutLabels([
+    { key: 'road', pts: road, cum: rc.cum, texts: { full: 'Driving: 8.2 km · 1 h 5 min', compact: '8.2 km' }, span: [0, 400] },
+    { key: 'gap', pts: conn, cum: cc.cum, texts: { full: gapLabelText(340, km).full, compact: gapLabelText(340, km).compact }, span: [0, 90] },
+  ]);
+  const a = lay.get('road'), b = lay.get('gap');
+  const sz = (t) => labelSize(t);
+  const rectOf = (p, t) => ({ x: p.x, y: p.y, w: sz(t).w, h: sz(t).h });
+  const A = rectOf(a, a.text), B = rectOf(b, b.text);
+  ok(!a.omitted && !b.omitted && (Math.abs(A.x - B.x) * 2 >= A.w + B.w || Math.abs(A.y - B.y) * 2 >= A.h + B.h), 'the road label and the gap label are both placed and do not overlap');
+  const tiny = layoutLabels([{ key: 'gap', pts: P([0, 0], [0, 25]), cum: [0, 25], texts: { full: 'Off-road gap: 340 m direct', compact: '340 m direct' }, span: [0, 25] }]);
+  ok(tiny.get('gap').omitted, 'a connector too short to carry a label (under 40 px) is drawn without one rather than crowding the pin');
+  const pinned = layoutLabels([{ key: 'gap', pts: conn, cum: cc.cum, texts: { full: gapLabelText(340, km).full, compact: gapLabelText(340, km).compact }, span: [0, 90] }], { obstacles: [{ x: 400, y: 90, w: 32, h: 44 }, { x: 400, y: 45, w: 400, h: 140 }] });
+  ok(pinned.get('gap').omitted === false && pinned.get('gap').mode !== 'full', 'with the pin and another label in the way the gap label degrades to compact instead of covering them');
 }

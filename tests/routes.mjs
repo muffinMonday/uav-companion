@@ -285,5 +285,106 @@ const asked2 = await p.evaluate(() => window.__routeCalls.map((c) => c.from.id +
 ok(!asked2.some((k) => /h/.test(k)), 'and nothing was requested for it');
 await ctx.close();
 
+
+// ================= a stop that is off the road network: the driving route ends at the nearest reachable road point, the rest is a dotted straight gap
+{
+  const DEG = 1 / 111_320, NOTE = 'Driving route ends at the nearest reachable road point. Remaining distance is straight-line displacement, not a verified walking route.';
+  const snapRow = (a, b, o, d, dist = 4200, dur = 600) => ({ key: routeKey(leg(a, b)), geometry: encodePolyline([[a.lat + o * DEG, a.lon], [a.lat + (b.lat - a.lat) * 0.5, a.lon + (b.lon - a.lon) * 0.9], [b.lat - d * DEG, b.lon]]), distanceM: dist, durationS: dur, t: Date.now() });
+  // Alpha > Bravo ends 300 m short of Bravo; Bravo > Charlie starts 200 m from Bravo (both gaps are at Bravo, the most crowded place); Charlie > Hotel is left unrouted
+  const gapCache = JSON.stringify({ v: 1, items: [snapRow(I.a, I.b, 0, 300), snapRow(I.b, I.c, 200, 0)] });
+  const pinPoint = (p, la, lo) => p.evaluate(([a, o]) => { const q = window.__map.latLngToContainerPoint([a, o]), r = document.getElementById('map').getBoundingClientRect(); return { x: q.x + r.left, y: q.y + r.top }; }, [la, lo]);
+  ({ ctx, p } = await open({ cache: gapCache, spy: true }));
+  await open1(p, 'Bravo');
+  ok(await count(p, 'path.route-band.road') === 2 && await count(p, 'path.route-band.route-fallback') === 0, 'two roads that stop short of their stops are still two road bands (the driving geometry is drawn as before)');
+  ok(await count(p, 'path.route-gap') === 2 && await count(p, 'path.route-gap.dest') === 1 && await count(p, 'path.route-gap.origin') === 1, 'each off-road gap is its own dotted connector: one at the end of Alpha > Bravo, one at the start of Bravo > Charlie');
+  const gp = await p.$$eval('path.route-gap', (e) => e.map((x) => ({ side: x.classList.contains('dest') ? 'dest' : 'origin', dash: x.getAttribute('stroke-dasharray'), cap: x.getAttribute('stroke-linecap'), w: Number(x.getAttribute('stroke-width')), color: x.getAttribute('stroke'), bold: x.classList.contains('bold'), pe: getComputedStyle(x).pointerEvents })));
+  ok(gp.every((g) => g.dash === '0.1 7' && g.cap === 'round' && g.w === 3.4 && g.bold && g.pe === 'none'), 'the connectors are dotted (round dots), emphasised with the selection, and let every click through: ' + JSON.stringify(gp[0]));
+  ok(gp.every((g) => g.color.toLowerCase() === '#e91e63'), 'they take the trip colour');
+  const bandDash = await p.getAttribute('path.route-band.road', 'stroke-dasharray');
+  ok(bandDash === null, 'the road bands stay solid: a dotted line is only ever the part that is not driven');
+  ok(await count(p, 'path.route-case') === 2 && await count(p, 'path.route-gap-case') === 2, 'the existing casings are untouched; the connectors have their own light casing');
+  let labs2 = await labelRects(p);
+  const gapLabs = labs2.filter((l) => l.state === 'gap'), roadLabs = labs2.filter((l) => l.state === 'road');
+  ok(roadLabs.length === 2 && roadLabs.every((l) => /^Driving: /.test(l.text) && /· \d+ min/.test(l.text)), 'the driving labels read "Driving: <distance> · <time>": ' + roadLabs.map((l) => l.text).join(' | '));
+  ok(gapLabs.length === 2 && gapLabs.some((l) => /^(Off-road gap: )?(29\d|30\d) m direct$/.test(l.text)) && gapLabs.some((l) => /^(Off-road gap: )?(19\d|20\d) m direct$/.test(l.text)), 'each gap is labelled with its direct distance: ' + gapLabs.map((l) => l.text).join(' | '));
+  ok(noOverlap(labs2), 'the four labels around the crowded stop do not overlap');
+  const gl = await p.$$eval('.route-label.gap', (e) => e.map((x) => ({ title: x.title, aria: x.getAttribute('aria-label'), role: x.getAttribute('role'), style: getComputedStyle(x).borderTopStyle, pe: getComputedStyle(x).pointerEvents })));
+  ok(gl.every((g) => g.title === NOTE && /straight line/.test(g.aria) && /not a verified walking route/.test(g.aria) && g.role === 'img' && g.style === 'dotted' && g.pe === 'auto'), 'every gap label has the tooltip, the accessible text, and a dotted border that tells it from a road label');
+  ok(!labs2.some((l) => /park|trailhead|walk(ing)? time/i.test(l.text + ' ' + (l.aria || '').replace('not a verified walking route', ''))), 'nothing on the map calls the road end a parking place or trailhead, and no walking time is shown');
+  // the stop's own marker stays where the person put it; the dotted line joins the road end to that exact spot
+  const pb = await pinPoint(p, I.b.lat, I.b.lon);
+  const tipBox = await p.$eval('path.route-gap.dest', (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, cx: (r.left + r.right) / 2 }; });
+  ok(Math.abs(tipBox.top + 1.7 + 3.4 / 2 - pb.y) < 6 && Math.abs(tipBox.cx - pb.x) < 6 && tipBox.bottom - tipBox.top > 40, 'the destination connector runs from the road end up to the destination\'s own coordinates (' + Math.round(tipBox.top) + ' vs ' + Math.round(pb.y) + ' px)');
+  ok(await pin(p, 'Bravo').count() === 1, 'the Bravo marker is drawn at its own coordinates, not moved to the road');
+  // turning the map: connectors turn with it, labels stay upright and apart
+  await p.evaluate(() => document.querySelector('.leaflet-container')._rot.set(40, 'compass')); await p.waitForTimeout(700);
+  ok(await count(p, 'path.route-gap') === 2 && await p.$$eval('.route-label-box', (e) => e.length >= 4 && e.every((x) => getComputedStyle(x).rotate === '40deg')), 'turned by 40 degrees: both connectors are still there and every label is counter-rotated');
+  labs2 = await labelRects(p);
+  ok(noOverlap(labs2) && labs2.filter((l) => l.state === 'gap').length >= 1, 'turned: the labels still do not overlap');
+  await ctx.close();
+
+  // selection highlighting: select Alpha: only its leg is bold, the thin leg's connector is thinner
+  ({ ctx, p } = await open({ cache: gapCache }));
+  await open1(p, 'Alpha');
+  const gw = await p.$$eval('path.route-gap', (e) => e.map((x) => ({ side: x.classList.contains('dest') ? 'dest' : 'origin', w: Number(x.getAttribute('stroke-width')), bold: x.classList.contains('bold') })));
+  ok(gw.find((g) => g.side === 'dest')?.w === 3.4 && gw.find((g) => g.side === 'origin')?.w === 2.8 && !gw.find((g) => g.side === 'origin').bold, 'only the selected stop\'s own leg has the emphasised connector (3.4 px); the other leg\'s is 2.8 px');
+  await ctx.close();
+
+  // dark theme and a phone
+  ({ ctx, p } = await open({ cache: gapCache, theme: 'dark' }));
+  await open1(p, 'Bravo');
+  ok(/rgb\(24, 34, 44\)/.test(await p.$eval('path.route-gap-case', (e) => getComputedStyle(e).stroke)) && await p.$eval('.route-label.gap', (e) => getComputedStyle(e).backgroundColor) === 'rgb(24, 34, 44)', 'dark theme: the connector casing and the gap label use the dark surface');
+  await ctx.close();
+  ({ ctx, p } = await open({ cache: gapCache, vp: { width: 390, height: 800 }, zoom: 15 }));
+  await open1(p, 'Bravo');
+  labs2 = await labelRects(p);
+  ok(await count(p, 'path.route-gap') === 2 && labs2.length >= 2 && noOverlap(labs2) && labs2.every((l) => l.l >= -2 && l.r <= 392), 'on a phone the connectors are drawn and the labels stay on screen and apart (' + labs2.length + ' labels)');
+  await ctx.close();
+
+  // a minor gap (under 100 m) is still drawn honestly; a gap within 30 m is the ordinary pin-beside-the-road case and draws nothing
+  const minorCache = JSON.stringify({ v: 1, items: [snapRow(I.a, I.b, 0, 70), snapRow(I.b, I.c, 0, 20)] });
+  ({ ctx, p } = await open({ cache: minorCache }));
+  await open1(p, 'Bravo');
+  ok(await count(p, 'path.route-gap') === 1 && await count(p, 'path.route-gap.minor') === 1 && await count(p, 'path.route-band.road') === 2, 'a 70 m gap is drawn as a minor connector; a 20 m end is within the ordinary tolerance and has no connector');
+  labs2 = await labelRects(p);
+  ok(labs2.filter((l) => l.state === 'road').every((l) => /^(Driving: )?[\d.]+ (km|m)/.test(l.text)) && labs2.filter((l) => l.state === 'road').length === 2, 'the ordinary road keeps its plain label; only the snapped one says "Driving:"');
+  await ctx.close();
+
+  // mixed: a road with a gap and a complete straight-line fallback in one day
+  ({ ctx, p } = await open({ cache: JSON.stringify({ v: 1, items: [snapRow(I.a, I.b, 0, 300)] }) }));
+  await open1(p, 'Bravo');
+  labs2 = await labelRects(p);
+  ok(await count(p, 'path.route-band.road') === 1 && await count(p, 'path.route-band.route-fallback') === 1 && await count(p, 'path.route-gap') === 1, 'a mixed day: a road with an off-road gap, a complete straight line, three different drawings');
+  ok(labs2.some((l) => l.state === 'road' && /^Driving:/.test(l.text)) && labs2.some((l) => l.state === 'fallback' && /straight line/.test(l.text)) && labs2.some((l) => l.state === 'gap' && /^Off-road gap/.test(l.text)), 'and three different label wordings: Driving, straight line, Off-road gap');
+  ok(await p.getAttribute('path.route-gap', 'stroke-dasharray') !== await p.getAttribute('path.route-band.route-fallback', 'stroke-dasharray'), 'the gap connector and the fallback band are not drawn alike');
+  await ctx.close();
+
+  // the recovered route comes from the route function once; it is cached; pan, zoom and turn ask for nothing; a reload asks for nothing
+  const keepA = table['a>b'];
+  table['a>b'] = { source: 'provider', route: { key: routeKey(leg(I.a, I.b)), from: 'a', to: 'b', geometry: encodePolyline([[I.a.lat, I.a.lon], [I.a.lat + (I.b.lat - I.a.lat) * 0.5, I.a.lon + (I.b.lon - I.a.lon) * 0.9], [I.b.lat - 350 * DEG, I.b.lon]]), points: 3, distance_m: 4200, duration_s: 600 } };
+  ({ ctx, p } = await open({ cache: false, backend: true }));
+  await open1(p, 'Bravo'); await p.waitForTimeout(1500);
+  ok(await count(p, 'path.route-gap.dest') === 1 && await count(p, '.route-label.gap') >= 1, 'a snapped answer from the route function is drawn with its gap');
+  const callsG = await p.evaluate(() => window.__routeCalls.length);
+  await p.evaluate(() => document.querySelector('.leaflet-container')._rot.set(25, 'compass')); await p.waitForTimeout(400);
+  await p.mouse.move(600, 400); await p.mouse.wheel(0, -300); await p.waitForTimeout(800);
+  await p.mouse.move(600, 400); await p.mouse.down(); await p.mouse.move(540, 380, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(600);
+  ok(callsG === 2 && (await p.evaluate(() => window.__routeCalls.length)) === 2, 'two legs, two requests; turning, zooming and panning ask for nothing more (the recovery is a server-side detail of one request)');
+  const keepG = await p.evaluate((k) => localStorage.getItem(k), STORE_KEY);
+  ok(!JSON.stringify(JSON.parse(keepG)).includes('Bravo') && JSON.parse(keepG).items.length === 2, 'the snapped road is kept on the device like any road (no names, no extra fields)');
+  await ctx.close();
+  table['a>b'] = keepA;
+  ({ ctx, p } = await open({ cache: keepG, backend: true }));
+  await open1(p, 'Bravo'); await p.waitForTimeout(600);
+  ok(await count(p, 'path.route-gap.dest') === 1 && (await p.evaluate(() => window.__routeCalls.length)) === 0, 'after a reload the snapped road and its gap are drawn from the device cache with no request');
+  await ctx.close();
+
+  // a cached road beyond the 500 m policy is not drawn: that leg is the straight line
+  ({ ctx, p } = await open({ cache: JSON.stringify({ v: 1, items: [snapRow(I.a, I.b, 0, 800)] }) }));
+  await open1(p, 'Bravo');
+  ok(await count(p, 'path.route-band.road') === 0 && await count(p, 'path.route-gap') === 0 && await count(p, 'path.route-band.route-fallback') === 2, 'a stored road that ends 800 m from its stop is beyond the policy: both legs are straight lines, no connector');
+  await ctx.close();
+}
+
 await b.close();
 console.log('errors: ' + (errs.length ? errs.join(' | ') : 'none'));

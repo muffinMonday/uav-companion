@@ -5,9 +5,13 @@
 //   3. asks the database (route_begin, service role, caller passed explicitly) which checks membership and that both end points are markers of the trip,
 //      returns a cached route if there is one, and otherwise counts the call against the per-user, daily and per-minute budgets,
 //   4. only then calls HeiGIT (coordinates only: no names, notes, user or trip ids), validates the answer and stores it (route_store) for a shared trip.
-// `deps`: getUser(authorization) -> { id } | null; begin(args) / store(args) run the SQL functions and throw their error; ors(leg) -> { status, json } or throws
+// Endpoint snapping (see SNAP in route-rules.js): the first request is the ordinary one. Only when HeiGIT says it found no road near a point (404, internal code 2010)
+// is there ONE recovery request with a wider search radius (`radiuses`), counted against the budgets like any other provider call (route_begin again, which also
+// re-checks the cache). Never after any other answer: not after an authentication failure, an outage, a 429, a full budget or "route could not be found" (2009:
+// the roads are not connected, a wider search cannot help). The recovery answer is validated like any other, so a stop farther than SNAP.maxM from the road is refused.
+// `deps`: getUser(authorization) -> { id } | null; begin(args) / store(args) run the SQL functions and throw their error; ors(leg, { radiuses }?) -> { status, json } or throws
 // (a network error or timeout); env: { userDay, allDay, allMinute }; logOut. The answer never carries the provider's or the database's text: a fixed code.
-import { routeKey, ineligibleReason, readOrsGeoJson, PROFILE, ROUTE_SCHEMA, validCoord } from '../_shared/route-rules.js';
+import { routeKey, ineligibleReason, readOrsGeoJson, isPointNotFound, PROFILE, ROUTE_SCHEMA, SNAP, validCoord } from '../_shared/route-rules.js';
 import { logEvent, classify, requestId } from '../_shared/log.js';
 import { encodePolyline, fitPoints } from '../_shared/route-polyline.js';
 
@@ -44,20 +48,31 @@ export async function handle(req, deps) {
 
   const lim = deps.env ?? {};
   const ids = { user: user.id, trip, key, from, to };
-  let begun;
-  try { begun = await deps.begin({ ...ids, userDay: lim.userDay ?? 150, allDay: lim.allDay ?? 1500, allMinute: lim.allMinute ?? 30 }); }
-  catch (e) {
+  const begin = () => deps.begin({ ...ids, userDay: lim.userDay ?? 150, allDay: lim.allDay ?? 1500, allMinute: lim.allMinute ?? 30 });
+  const beginFailed = (e) => {
     const msg = String(e?.message ?? '');
     if (/budget/.test(msg) || e?.code === 'P0429') { log('warn', 'budget_full', 'budget'); return reply(429, { error: 'busy', code: 'budget' }); }
     if (/trip not found|not in this trip|not signed in/.test(msg)) return reply(404, { error: 'not found', code: 'not_found' }); // no detail: nothing to tell a stranger
     log('error', 'begin_failed', classify(e));
     return reply(500, { error: 'try again later', code: 'server' });
-  }
+  };
+  let begun;
+  try { begun = await begin(); } catch (e) { return beginFailed(e); }
   if (begun?.hit && begun.route) return reply(200, { source: 'cache', route: begun.route });
 
-  let res;
-  try { res = await deps.ors(leg); }
-  catch (e) { log('warn', 'provider_unreachable', classify(e)); return reply(502, { error: 'routing unavailable', code: 'provider_unavailable' }); }
+  const ask = async (opts) => { try { return { res: await deps.ors(leg, opts) }; } catch (e) { return { err: e }; } };
+  let got = await ask();
+  if (got.res && isPointNotFound(got.res)) {
+    // One bounded recovery: HeiGIT found no road near a point within its default search. Count the call (and look at the cache again: another request may have stored it).
+    let again;
+    try { again = await begin(); } catch (e) { return beginFailed(e); }
+    if (again?.hit && again.route) return reply(200, { source: 'cache', route: again.route });
+    log('info', 'snap_recovery', 'attempt');
+    got = await ask({ radiuses: [SNAP.radiusM, SNAP.radiusM] });
+    if (got.res && isPointNotFound(got.res)) log('info', 'snap_recovery', 'none_found');
+  }
+  if (got.err) { log('warn', 'provider_unreachable', classify(got.err)); return reply(502, { error: 'routing unavailable', code: 'provider_unavailable' }); }
+  const res = got.res;
   const status = Number(res?.status);
   if (status === 401 || status === 403) { log('error', 'provider_auth', 'provider_auth'); return reply(502, { error: 'routing unavailable', code: 'provider_config' }); }
   if (status === 429) { log('warn', 'provider_limit', 'provider_429'); return reply(429, { error: 'busy', code: 'provider_limit' }); }
@@ -66,7 +81,11 @@ export async function handle(req, deps) {
   if (status !== 200) { log('warn', 'provider_other', 'provider_other'); return reply(502, { error: 'routing unavailable', code: 'provider_unavailable' }); }
   let parsed;
   try { parsed = readOrsGeoJson(res.json, leg); }
-  catch (e) { log('warn', 'provider_bad_answer', String(e?.message) === 'malformed' ? 'bad_shape' : 'bad_values'); return reply(502, { error: 'routing unavailable', code: 'provider_bad_answer' }); }
+  catch (e) {
+    // a road that ends farther than the snapping limit from a stop is a refusal of the policy (a straight line, remembered like any "no route"), not a provider fault
+    if (String(e?.message) === 'gap') { log('info', 'snap_rejected', 'gap'); return reply(422, { error: 'no route', code: 'no_route' }); }
+    log('warn', 'provider_bad_answer', String(e?.message) === 'malformed' ? 'bad_shape' : 'bad_values'); return reply(502, { error: 'routing unavailable', code: 'provider_bad_answer' });
+  }
   const pts = fitPoints(parsed.coords, 1500);
   const route = { key, from: from.id, to: to.id, geometry: encodePolyline(pts), points: pts.length, distance_m: Math.round(parsed.distanceM), duration_s: Math.round(parsed.durationS) };
   if (trip) {

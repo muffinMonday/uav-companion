@@ -5,10 +5,12 @@
 // ensure(legs) asks for the roads that are missing, with bounded concurrency, in-flight de-duplication and back-off; it is driven by what is on show, never by
 // panning, zooming or turning the map (the renderer calls resolve for that). A persistent refusal (no route, not eligible) is not asked again on every draw.
 import { routeKey } from './identity.js';
-import { ineligibleReason, fallbackFor, roadFrom } from './result.js';
+import { ineligibleReason, fallbackFor, roadFrom, withinSnapPolicy } from './result.js';
 import { decodePolyline } from './polyline.js';
 
-export const STORE_KEY = 'uavzones.routes.v1'; // device cache of road routes: { v: 1, items: [{ key, geometry, distanceM, durationS, t }] }; no names, no trip ids
+export const STORE_KEY = 'uavzones.routes.v1'; // device cache of road routes: { v: 1, items: [{ key, geometry, distanceM, durationS, t }], refused?: [{ key, until }] }; no names, no trip ids
+// `refused` (optional, added with endpoint snapping): legs the provider answered "no route" for, so that a leg with no road within the snapping limit is not asked again
+// (one request, plus the one bounded recovery request) on every page load, only once its refusal has expired. A reader that does not know the field ignores it.
 export const MAX_LOCAL = 150;
 const MIN = 60_000;
 // how long a refusal is remembered (ms) by the code the function answers with; the others back off 1 min, 2, 4 ... up to 30 min
@@ -23,6 +25,7 @@ export function roadFromRow(row, leg, source) {
   const coords = decodePolyline(row.geometry);
   const d = row.distance_m ?? row.distanceM, t = row.duration_s ?? row.durationS;
   if (coords.length < 2 || !finite(d) || d <= 0 || !finite(t) || t < 0) return null;
+  if (!withinSnapPolicy(leg, coords)) return null; // a road that ends too far from a stop (a stricter policy than when it was cached, say) is not used
   return roadFrom(leg, { coords, distanceM: d, durationS: t }, source);
 }
 
@@ -49,13 +52,18 @@ export function createRouter({ storage = safeStorage(), now = () => Date.now(), 
         if (decodePolyline(r.geometry).length < 2) continue;
         roads.set(r.key, { key: r.key, geometry: r.geometry, distanceM: r.distanceM, durationS: r.durationS, t: r.t });
       }
+      for (const r of Array.isArray(doc.refused) ? doc.refused.slice(0, MAX_LOCAL) : []) {
+        if (typeof r?.key !== 'string' || r.key.length > 300 || !finite(r.until) || r.until <= now() || r.until > now() + MEMO.no_route) continue;
+        memo.set(r.key, { until: r.until, reason: 'no_route', n: 1 });
+      }
     } catch { /* an unreadable cache is an empty cache */ }
   }
   function saveLocal() {
     try {
       const items = [...roads.values()].sort((a, b) => b.t - a.t).slice(0, MAX_LOCAL);
       for (const k of [...roads.keys()]) if (!items.some((i) => i.key === k)) { roads.delete(k); built.delete(k); }
-      storage?.setItem(STORE_KEY, JSON.stringify({ v: 1, items }));
+      const refused = [...memo].filter(([, m]) => m.reason === 'no_route' && m.until > now()).sort((a, b) => b[1].until - a[1].until).slice(0, MAX_LOCAL).map(([key, m]) => ({ key, until: m.until }));
+      storage?.setItem(STORE_KEY, JSON.stringify({ v: 1, items, ...(refused.length ? { refused } : {}) }));
     } catch { /* storage full or blocked: the route still shows this session */ }
   }
   loadLocal();
@@ -88,6 +96,7 @@ export function createRouter({ storage = safeStorage(), now = () => Date.now(), 
     const n = (memo.get(key)?.n ?? 0) + 1;
     const until = now() + (MEMO[code] ?? Math.min(30 * MIN, MIN * 2 ** (n - 1)));
     memo.set(key, { until, reason: code, n });
+    if (code === 'no_route') saveLocal(); // remembered across page loads too (the cost of finding out again is up to two provider requests)
     if (PAUSE[code]) { pausedUntil = now() + PAUSE[code]; pauseReason = code; }
   }
 
@@ -153,7 +162,7 @@ export function createRouter({ storage = safeStorage(), now = () => Date.now(), 
     setBackend(b) { backend = b; onChange(); },
     /** Forgets everything remembered about refusals (not the roads): after signing in, say. */
     resetFailures() { memo.clear(); pausedUntil = 0; pauseReason = null; sharedLoads.clear(); },
-    clearLocal() { roads.clear(); sources.clear(); built.clear(); try { storage?.removeItem(STORE_KEY); } catch { /* ignore */ } },
+    clearLocal() { roads.clear(); sources.clear(); built.clear(); for (const [k, m] of memo) if (m.reason === 'no_route') memo.delete(k); try { storage?.removeItem(STORE_KEY); } catch { /* ignore */ } },
     stats: () => ({ roads: roads.size, queued: queue.length, running, pausedUntil }),
   };
 }

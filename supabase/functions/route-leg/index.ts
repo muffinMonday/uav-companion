@@ -16,9 +16,10 @@ Deno.serve((req: Request) => {
     getUser: async (authorization: string) => { const { data, error } = await createClient(url, anon, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false } }).auth.getUser(); return error ? null : data.user; },
     begin: (a: any) => rpc('route_begin', { p_user: a.user, p_trip: a.trip, p_key: a.key, p_from_id: a.from.id, p_from_lat: a.from.lat, p_from_lon: a.from.lon, p_to_id: a.to.id, p_to_lat: a.to.lat, p_to_lon: a.to.lon, p_user_day: a.userDay, p_all_day: a.allDay, p_all_minute: a.allMinute }),
     store: (a: any) => rpc('route_store', { p_user: a.user, p_trip: a.trip, p_key: a.key, p_from_id: a.from.id, p_from_lat: a.from.lat, p_from_lon: a.from.lon, p_to_id: a.to.id, p_to_lat: a.to.lat, p_to_lon: a.to.lon, p_profile: a.profile, p_schema: a.schema, p_geometry: a.route.geometry, p_points: a.route.points, p_distance: a.route.distance_m, p_duration: a.route.duration_s }),
-    ors: async (leg: any) => {
-      // The key goes in the Authorization header, server side only. Only the two coordinate pairs (longitude, latitude) are sent.
-      const r = await fetch(ORS, { method: 'POST', signal: AbortSignal.timeout(8000), headers: { Authorization: Deno.env.get('HEIGIT_API_KEY') ?? '', 'Content-Type': 'application/json', Accept: 'application/geo+json' }, body: JSON.stringify({ coordinates: [[leg.from.lon, leg.from.lat], [leg.to.lon, leg.to.lat]], instructions: false }) });
+    ors: async (leg: any, opts?: { radiuses?: number[] }) => {
+      // The key goes in the Authorization header, server side only. Only the two coordinate pairs (longitude, latitude) are sent, and on the one recovery request the
+      // search radius for each (`radiuses`, metres: the handler passes SNAP.radiusM). The first request has none, so HeiGIT's own default applies.
+      const r = await fetch(ORS, { method: 'POST', signal: AbortSignal.timeout(8000), headers: { Authorization: Deno.env.get('HEIGIT_API_KEY') ?? '', 'Content-Type': 'application/json', Accept: 'application/geo+json' }, body: JSON.stringify({ coordinates: [[leg.from.lon, leg.from.lat], [leg.to.lon, leg.to.lat]], instructions: false, ...(Array.isArray(opts?.radiuses) && opts.radiuses.length === 2 ? { radiuses: opts.radiuses } : {}) }) });
       let json = null; try { json = await r.json(); } catch { json = null; }
       return { status: r.status, json };
     },

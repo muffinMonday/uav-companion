@@ -3,7 +3,8 @@ import { chainOf, stopDates, selectionLegs } from '../src/route/legs.js';
 import { routeKey, matchesLeg, PROFILE, ROUTE_SCHEMA } from '../src/route/identity.js';
 import { countryOf, sameCountry } from '../src/route/country.js';
 import { encodePolyline, decodePolyline, simplify, fitPoints } from '../src/route/polyline.js';
-import { ineligibleReason, fallbackFor, readOrsGeoJson, roadFrom, MAX_ROUTE_M } from '../src/route/result.js';
+import { ineligibleReason, fallbackFor, readOrsGeoJson, roadFrom, MAX_ROUTE_M, SNAP, ANSWER_SANITY_M, gapLevel, endpointGaps, isPointNotFound, routeKind, withinSnapPolicy } from '../src/route/result.js';
+import { routeTotals, summaryText } from '../src/route/summary.js';
 const ok = (c, m) => console.log((c ? 'PASS' : 'FAIL') + '  ' + m);
 const T = 't1';
 let n = 0;
@@ -158,3 +159,60 @@ ok(road.state === 'road' && road.key === routeKey(L2) && road.durationS === 1300
 const fb = fallbackFor(L2, 'offline');
 ok(fb.state === 'fallback' && fb.durationS === null && fb.coords.length === 2 && fb.reason === 'offline' && fb.distanceM > 14000 && fb.distanceM < 15500, 'a fallback is a straight line with the displacement and no duration');
 ok(fb.state !== road.state && fb.distanceM !== road.distanceM, 'road and fallback are different states with different distances: never mislabelled');
+
+// ---------- endpoint snapping policy: one central definition, and the three notions kept apart
+ok(SNAP.ignoreM === 30 && SNAP.minorM === 100 && SNAP.maxM === 500 && SNAP.radiusM === 500 && Object.isFrozen(SNAP), 'the thresholds live in one frozen object: ignore 30 m, minor to 100 m, accept to 500 m, search radius 500 m');
+ok(ANSWER_SANITY_M === 2000 && ANSWER_SANITY_M > SNAP.maxM, 'the old 2 km check is a separate sanity limit for wrong answers, not the snapping radius or an accepted off-road distance');
+ok([0, 30].every((m) => gapLevel(m) === 'none') && [30.1, 100].every((m) => gapLevel(m) === 'minor') && [100.1, 340, 500].every((m) => gapLevel(m) === 'offroad') && [500.1, 2000, Infinity, NaN, -1].every((m) => gapLevel(m) === 'rejected'), 'a displacement is none up to 30 m, minor up to 100 m, off-road up to 500 m, rejected beyond it (and for nonsense)');
+const DEG = 1 / 111_320;
+const snappedAnswer = (o, d, dist = 15500, dur = 1300) => ({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[114.3, 30.6 + o * DEG], [114.35, 30.65], [114.4, 30.7 - d * DEG]] }, properties: { summary: { distance: dist, duration: dur } } }] });
+const gaps0 = endpointGaps(L2, [[30.6 + 80 * DEG, 114.3], [30.65, 114.35], [30.7 - 250 * DEG, 114.4]]);
+ok(Math.abs(gaps0.originGapM - 80) < 1 && Math.abs(gaps0.destGapM - 250) < 1, 'endpoint gaps are the straight-line distances between each stop and the matching end of the driving geometry');
+for (const [what, o, d, lo, ld] of [['destination 80 m away', 0, 80, 'none', 'minor'], ['destination 340 m away', 0, 340, 'none', 'offroad'], ['origin 150 m away', 150, 0, 'offroad', 'none'], ['both ends off', 60, 420, 'minor', 'offroad'], ['500 m exactly-ish', 0, 499, 'none', 'offroad']]) {
+  const a = readOrsGeoJson(snappedAnswer(o, d), L2);
+  ok(Math.abs(a.originGapM - o) < 1 && Math.abs(a.destGapM - d) < 1 && gapLevel(a.originGapM) === lo && gapLevel(a.destGapM) === ld && a.distanceM === 15500 && a.durationS === 1300, `${what}: accepted; gaps measured; the provider's driving distance and time are untouched`);
+}
+const bad2 = (mut, leg = L2) => { try { readOrsGeoJson(mut, leg); return 'accepted'; } catch (e) { return e.message; } };
+ok(bad2(snappedAnswer(0, 501)) === 'gap' && bad2(snappedAnswer(900, 0)) === 'gap' && bad2(snappedAnswer(40, 1999)) === 'gap', 'an end more than 500 m from its stop (up to the sanity limit) is refused by the snapping policy: "gap"');
+ok(bad2(snappedAnswer(0, 2100)) === 'mismatch' && bad2(snappedAnswer(5000, 0)) === 'mismatch', 'an end 2 km or more away is a wrong answer: "mismatch"');
+ok(bad2(snappedAnswer(0, 300, 20)) === 'implausible' && bad2(snappedAnswer(100, 0, 10)) === 'implausible', 'a snapped route with almost no driving is implausible (two straight lines joined by a few metres of road)');
+// the plausibility check measures the road's own two ends, not the requested line: 600 m stops with 500 m off the road at one end
+const shortLeg = L([30.600, 114.300], [30.6055, 114.300]);
+const shortAns = { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[114.3, 30.600], [114.3, 30.6011]] }, properties: { summary: { distance: 150, duration: 30 } } }] };
+ok(bad2(shortAns, shortLeg) === 'accepted', 'a 150 m drive that leaves 500 m to a stop 610 m away is plausible: the check uses the road ends, so a legitimate snapped route is not rejected');
+ok(isPointNotFound({ status: 404, json: { error: { code: 2010, message: 'x' } } }) && isPointNotFound({ status: 404, json: { error: { code: '2010' } } }), 'HTTP 404 with provider code 2010 ("point was not found") is the one answer a wider search can change');
+ok(![{ status: 404, json: { error: { code: 2009 } } }, { status: 404, json: null }, { status: 404, json: {} }, { status: 400, json: { error: { code: 2010 } } }, { status: 401, json: { error: { code: 2010 } } }, { status: 429, json: null }, { status: 500, json: { error: { code: 2010 } } }, { status: 200, json: { error: { code: 2010 } } }, null, undefined].some(isPointNotFound), 'no other answer is "no road near a point": route not found (2009), a bare 404, parameter errors, auth, rate limit, outage and success are never retried');
+
+// ---------- the road result: requested stops kept, road end points, driving figures, gaps, kind
+const ra = readOrsGeoJson(snappedAnswer(0, 340), L2);
+const rs = roadFrom(L2, ra, 'provider');
+ok(rs.state === 'road' && rs.snapped === true && rs.originGapM === 0 && Math.abs(rs.destGapM - 340) <= 1 && rs.distanceM === 15500 && rs.durationS === 1300 && routeKind(rs) === 'road-gap', 'a snapped road: state road, snapped, the destination gap in metres, kind road-gap');
+ok(rs.requested.from[0] === 30.6 && rs.requested.to[0] === 30.7 && rs.requested.to[1] === 114.4 && rs.roadEnd === ra.coords[2] && rs.roadStart === ra.coords[0] && rs.roadEnd[0] < 30.7, 'it keeps the requested coordinates and the actual road start and end');
+ok(rs.coords === ra.coords && rs.distanceM === ra.distanceM && rs.distanceM !== haversineLine(L2) + 340, 'the driving distance and time exclude the displacement (they are the provider\'s figures)');
+function haversineLine(l) { return Math.hypot((l.to.lat - l.from.lat) * 111320, (l.to.lon - l.from.lon) * 111320 * Math.cos(30.65 * Math.PI / 180)); }
+const rn = roadFrom(L2, readOrsGeoJson(snappedAnswer(5, 12), L2), 'cache');
+ok(rn.snapped === false && rn.originGapM === 0 && rn.destGapM === 0 && routeKind(rn) === 'road', 'ends within 30 m are an ordinary road: not snapped, no gap, kind road');
+const rb = roadFrom(L2, readOrsGeoJson(snappedAnswer(120, 450), L2), 'provider');
+ok(rb.snapped && Math.abs(rb.originGapM - 120) <= 1 && Math.abs(rb.destGapM - 450) <= 1 && Number.isInteger(rb.destGapM) && routeKind(rb) === 'road-gap', 'both ends off the road: both gaps recorded');
+ok(routeKind(fallbackFor(L2, 'no_route')) === 'fallback' && fallbackFor(L2).snapped === false && routeKind(null) === 'fallback', 'a complete straight-line fallback is a third kind, never snapped');
+ok(withinSnapPolicy(L2, ra.coords) && !withinSnapPolicy({ from: L2.from, to: { ...L2.to, lat: 30.7 + 800 * DEG } }, ra.coords), 'a stored road is judged against the policy for the leg as it is now (a stop moved 800 m away from its road end is refused)');
+// a leg whose stop moved: the key changes, so the old road is never matched; the same key always has the same stops, so its gaps are the same
+ok(routeKey({ from: L2.from, to: { ...L2.to, lat: 30.7 + 300 * DEG } }) !== routeKey(L2), 'moving the off-road destination by 300 m is a different route key');
+
+// ---------- mixed itineraries: driving and direct distances are never added together
+const legsMixed = [
+  { state: 'road', distanceM: 8200, snapped: true, originGapM: 0, destGapM: 340 },
+  { state: 'road', distanceM: 3000, snapped: false, originGapM: 0, destGapM: 0 },
+  { state: 'fallback', distanceM: 1500 },
+];
+const tm = routeTotals(legsMixed);
+ok(tm.drivingM === 11200 && tm.directM === 1840 && tm.anyRoad && !tm.allRoad && tm.anyGap, 'driving 8.2 + 3 km; direct = the 340 m gap + the 1.5 km fallback line; the 1.5 km is not driving');
+const km = (m) => (m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m');
+ok(summaryText({ legs: legsMixed, ...tm }, km) === '3 legs · 11.2 km driving + 1.8 km direct', 'the mixed summary reads "11.2 km driving + 1.8 km direct", with no single total: ' + summaryText({ legs: legsMixed, ...tm }, km));
+const t1 = routeTotals([{ state: 'road', distanceM: 8200, snapped: true, originGapM: 0, destGapM: 340 }]);
+ok(summaryText({ legs: [1], ...t1 }, km) === '1 leg · 8.2 km driving + 340 m off-road direct', 'a snapped road alone: driving plus the off-road gap: ' + summaryText({ legs: [1], ...t1 }, km));
+const t2 = routeTotals([{ state: 'road', distanceM: 8200 }, { state: 'road', distanceM: 1000 }]);
+ok(summaryText({ legs: [1, 2], ...t2 }, km) === '2 legs · 9.2 km by road', 'ordinary roads keep the wording "by road"');
+const t3 = routeTotals([{ state: 'fallback', distanceM: 1500, pending: true }]);
+ok(summaryText({ legs: [1], ...t3 }, km) === '1 leg · 1.5 km straight-line · updating…', 'all straight lines keep the wording "straight-line"');
+ok(summaryText({ legs: [1, 2], totalM: 12000, allRoad: true, anyRoad: true, anyPending: false }, km) === '2 legs · 12.0 km by road', 'a summary from an older reader (no split) keeps its old wording');

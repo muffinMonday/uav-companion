@@ -231,3 +231,77 @@ ok(s.router.peek(leg('a', 'b', { la: 30.6005 })) === null, 'peek never returns a
   const ov = createRouter({ storage: mem(), now: () => 1 }).resolve(over).result;
   ok(ov.state === 'fallback' && ov.coords.length === 2 && ov.distanceM > 0, 'an overnight leg falls back to a straight line like any other');
 }
+
+// ---------- endpoint snapping on the client: gaps derived from the stored geometry, the policy enforced on read, refusals remembered across loads
+{
+  const DEG = 1 / 111_320;
+  const snapRow = (l, o, d, dist = 8200) => ({ key: routeKey(l), from: l.from.id, to: l.to.id, geometry: encodePolyline([[l.from.lat + o * DEG, l.from.lon], [(l.from.lat + l.to.lat) / 2, 114.36], [l.to.lat - d * DEG, l.to.lon]]), points: 3, distance_m: dist, duration_s: 900 });
+  const S1 = leg('s1', 's2');
+  let s = setup({ behaviour: (l) => ({ source: 'provider', route: snapRow(l, 0, 300) }) });
+  s.router.ensure([S1]); await settle();
+  let r = s.router.resolve(S1).result;
+  ok(s.calls.invoke.length === 1 && r.state === 'road' && r.snapped && Math.abs(r.destGapM - 300) <= 1 && r.originGapM === 0 && r.distanceM === 8200 && r.durationS === 900, 'a snapped answer: one request, a road with a 300 m destination gap; driving distance and time are the provider\'s, the gap is not in them');
+  ok(r.requested.to[0] === S1.to.lat && r.roadEnd[0] < S1.to.lat && r.roadStart[0] === S1.from.lat, 'the result keeps the stop as requested and the road end where the road really ends');
+  // a new session: the cached snapped road comes back with its gap, no request
+  const s2 = setup({ storage: s.storage });
+  r = s2.router.resolve(S1).result;
+  s2.router.ensure([S1]); await settle();
+  ok(r.state === 'road' && r.snapped && Math.abs(r.destGapM - 300) <= 1 && s2.calls.invoke.length === 0, 'a cached snapped route is a hit in a later session: same gap (derived from the geometry), zero requests');
+  const stored = JSON.parse(s.storage.getItem(STORE_KEY));
+  ok(Object.keys(stored.items[0]).sort().join() === 'distanceM,durationS,geometry,key,t' && stored.v === 1, 'the device cache holds the same fields as before (no schema change, version still 1): old caches stay valid');
+  // origin and both ends
+  s = setup({ behaviour: (l) => ({ source: 'provider', route: snapRow(l, 140, 420) }) });
+  s.router.ensure([S1]); await settle();
+  r = s.router.resolve(S1).result;
+  ok(r.snapped && Math.abs(r.originGapM - 140) <= 1 && Math.abs(r.destGapM - 420) <= 1, 'origin and destination gaps are both kept');
+  // a stored road that was within a looser policy but ends beyond the limit now is not used, whatever cached it
+  const far = snapRow(S1, 0, 800);
+  const farStore = mem(); farStore.setItem(STORE_KEY, JSON.stringify({ v: 1, items: [{ key: far.key, geometry: far.geometry, distanceM: far.distance_m, durationS: far.duration_s, t: Date.now() }] }));
+  s = setup({ storage: farStore, behaviour: () => err('no_route', 422) });
+  r = s.router.resolve(S1);
+  ok(r.result.state === 'fallback' && r.pending, 'a cached road that ends 800 m from a stop is beyond the 500 m policy: it is not drawn');
+  s.router.ensure([S1]); await settle();
+  ok(s.router.resolve(S1).result.state === 'fallback' && s.router.resolve(S1).result.reason === 'no_route', 'and the leg falls back to the straight line');
+  s = setup({ isShared: () => true, sharedRows: [far], behaviour: () => err('no_route', 422) });
+  s.router.ensure([S1]); await settle();
+  ok(s.router.resolve(S1).result.state === 'fallback', 'the same for a row of the shared-trip cache');
+  s = setup({ behaviour: (l) => ({ source: 'provider', route: snapRow(l, 0, 800) }) });
+  s.router.ensure([S1]); await settle();
+  ok(s.router.resolve(S1).result.state === 'fallback' && s.router.resolve(S1).result.reason === 'provider_bad_answer', 'a function answer beyond the policy is refused by the client as well');
+
+  // refusals: remembered for the session and across page loads, so a stop with no road nearby does not cost new requests on every load
+  s = setup({ behaviour: () => err('no_route', 422) });
+  s.router.ensure([S1]); await settle();
+  const doc = JSON.parse(s.storage.getItem(STORE_KEY));
+  ok(doc.v === 1 && doc.refused?.length === 1 && Object.keys(doc.refused[0]).sort().join() === 'key,until' && doc.refused[0].key === routeKey(S1) && !JSON.stringify(doc).includes('s1>s2') && !JSON.stringify(doc).includes('t1'), 'a "no route" refusal is written as key and expiry only: no names, no trip id');
+  for (let i = 0; i < 5; i++) { s.router.ensure([S1]); s.router.resolve(S1); } await settle();
+  ok(s.calls.invoke.length === 1, 'ten redraws (pan, zoom, turn) after the refusal ask for nothing');
+  const reload = setup({ storage: s.storage, behaviour: () => ({ source: 'provider', route: snapRow(S1, 0, 100) }) });
+  reload.clock.adv(60_000);
+  r = reload.router.resolve(S1);
+  reload.router.ensure([S1]); await settle();
+  ok(r.result.state === 'fallback' && r.result.reason === 'no_route' && !r.pending && reload.calls.invoke.length === 0, 'after a page load the refusal is still remembered: straight line, no request');
+  const later = setup({ storage: s.storage, behaviour: () => ({ source: 'provider', route: snapRow(S1, 0, 100) }) });
+  later.clock.adv(7 * 3600_000); later.router.ensure([S1]); await settle();
+  ok(later.calls.invoke.length === 1 && later.router.resolve(S1).result.state === 'road', 'once the six hours have passed it is asked again');
+  // switching between days: the legs of day 1 and day 2 are asked once each, however often the person switches
+  const day1 = [leg('p1', 'p2', { la: 30.6, lb: 30.65 })], day2 = [leg('q1', 'q2', { la: 30.8, lb: 30.85 })];
+  s = setup({ behaviour: () => err('no_route', 422) });
+  for (let i = 0; i < 4; i++) { s.router.ensure(day1); await settle(); s.router.ensure(day2); await settle(); }
+  ok(s.calls.invoke.length === 2, 'switching between two days with refused legs makes 2 requests in total, not 8');
+  // other failures are NOT written to the device
+  for (const code of ['provider_unavailable', 'budget', 'provider_limit', 'provider_config', 'not_signed_in']) {
+    const sx = setup({ behaviour: () => err(code, 502) });
+    sx.router.ensure([S1]); await settle();
+    ok(!JSON.parse(sx.storage.getItem(STORE_KEY) || '{}').refused, `a ${code} answer is backed off in memory only, never persisted as a refusal`);
+  }
+  // hostile or stale stored refusals
+  const hostile = mem(); hostile.setItem(STORE_KEY, JSON.stringify({ v: 1, items: [], refused: [{ key: routeKey(S1), until: 1 }, { key: 5, until: 9e15 }, null, { key: 'x'.repeat(400), until: 9e15 }, { key: routeKey(S1), until: 'soon' }, { key: routeKey(S1), until: 9e15 }] }));
+  const h = setup({ storage: hostile });
+  ok(h.router.resolve(S1).pending, 'expired, malformed, over-long or implausibly distant refusals are ignored on load (the leg is asked for normally)');
+  // clearing the device cache (Privacy) forgets refusals too
+  s = setup({ behaviour: () => err('no_route', 422) });
+  s.router.ensure([S1]); await settle();
+  s.router.clearLocal();
+  ok(s.storage.getItem(STORE_KEY) === null && s.router.resolve(S1).pending, 'forgetting the routes on this device also forgets the refusals');
+}

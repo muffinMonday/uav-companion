@@ -1606,6 +1606,11 @@ button.ses-attendee{cursor:pointer}
 .route-label.bold{box-shadow:0 0 0 1px var(--surface),0 1px 4px rgba(0,0,0,.25)}
 .route-label.fallback{border-style:dashed;font-weight:var(--fw-regular,400)}
 .route-label.overnight::before{content:"\263E\00a0"} /* a crescent: the leg between two days */
+/* off-road gap of a snapped route: a dotted straight connector from the road end point to the stop, labelled with its direct distance (route/render.js); never a route */
+.route-gap,.route-gap-case{pointer-events:none;fill:none}
+.route-gap-case{stroke:var(--surface);stroke-opacity:.72}
+.route-gap.minor{stroke-opacity:.6}
+.route-label.gap{border-style:dotted;font-weight:var(--fw-regular,400);pointer-events:auto} /* pointer-events: the explanation is the title (tooltip) */
 
 /* ---- coincident markers fanned out by a click (src/spider.js): the stems and the hub are map layers; a fanned pin is only raised ---- */
 .spider-stem,.spider-hub{pointer-events:none}
