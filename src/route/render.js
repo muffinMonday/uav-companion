@@ -7,7 +7,7 @@
 // Three kinds of leg, told apart by more than colour: a driving road (solid band, distance and time), a walking route (short-dashed band following the walking geometry, the
 // label starts "Walking:" and carries a pedestrian pictogram) and a straight-line fallback (long-dashed band, "≈ ... straight line"). A walking route that stops short of a stop gets the same dotted
 // connector as a driving one. Which a leg is comes from result.profile / result.state, never from its distances.
-import { BAND, bandStyle, chevronMarks, chevronShape, armFor, cumulative, visibleSpan, layoutLabels, labelText, gapLabelText, simplifyIdx } from './geometry.js';
+import { BAND, bandStyle, chevronMarks, chevronShape, armFor, cumulative, clipStraight, visibleSpan, layoutLabels, labelText, gapLabelText, simplifyIdx } from './geometry.js';
 import { assignLanes } from './overlap.js';
 import { gapLevel, isWalk } from './result.js';
 
@@ -80,9 +80,17 @@ export function createRouteRenderer({ L, map, el, fmt, pins = () => [] }) {
     const size = map.getSize();
     const near = viewTest(Math.max(size.x, size.y) * 0.5), onScreen = viewTest(0);
     // 1. pixel paths, in a fixed order (selected first, then by key) so every choice below is the same on every draw
-    const items = entries.map((e) => {
-      const { pts, ll } = shape(e.result.coords);
-      return { ...e, key: e.result.key + (e.bold ? '*' : ''), pts, ll, ...cumulative(pts), width: e.bold ? BAND.bold : BAND.normal };
+    // A straight leg can be thousands of kilometres (a flight on the day's chain): only the part inside a window around the view is drawn and worked on (a leg wholly outside has
+    // nothing on screen), or lanes, chevrons and labels would cost the leg's whole length in pixels on every draw. A rotated map keeps the same circle, so a square around it holds it.
+    const c = map.containerPointToLayerPoint([size.x / 2, size.y / 2]), rad = Math.hypot(size.x, size.y) / 2 + Math.max(size.x, size.y);
+    const win = { x0: c.x - rad, y0: c.y - rad, x1: c.x + rad, y1: c.y + rad };
+    const items = entries.flatMap((e) => {
+      let { pts, ll } = shape(e.result.coords);
+      const road = e.result.state === 'road', st = bandStyle({ road, overnight: e.overnight, walking: isWalk(e.result) });
+      const cut = clipStraight(pts, win, st.spacing);
+      if (!cut) return [];
+      if (cut !== pts) { pts = cut; ll = cut.map(toLL); }
+      return [{ ...e, key: e.result.key + (e.bold ? '*' : ''), pts, ll, ...cumulative(pts), width: e.bold ? BAND.bold : BAND.normal }];
     }).sort((a, b) => (a.bold === b.bold ? (a.result.key < b.result.key ? -1 : a.result.key > b.result.key ? 1 : 0) : a.bold ? -1 : 1));
     // 2. parallel lanes where two legs run over the same road in opposite directions (the overlapping stretch only)
     assignLanes(items, { lane: (it) => it.width * 0.5 + 1.5 });

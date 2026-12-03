@@ -1,5 +1,5 @@
 // Route drawing geometry: chevron placement and fit, label text, deterministic label placement. Pure, no browser.
-import { cumulative, pointAt, tangentAt, chevronMarks, chevronShape, armFor, visibleSpan, simplifyIdx, fmtDuration, labelText, gapLabelText, GAP_NOTE, labelSize, layoutLabels, BAND, CHEVRON_SPACING } from '../src/route/geometry.js';
+import { cumulative, clipStraight, pointAt, tangentAt, chevronMarks, chevronShape, armFor, visibleSpan, simplifyIdx, fmtDuration, labelText, gapLabelText, GAP_NOTE, labelSize, layoutLabels, BAND, CHEVRON_SPACING } from '../src/route/geometry.js';
 const ok = (c, m) => console.log((c ? 'PASS' : 'FAIL') + '  ' + m);
 const P = (...a) => a.map(([x, y]) => ({ x, y }));
 const near = (a, b, e = 0.01) => Math.abs(a - b) <= e;
@@ -145,4 +145,29 @@ ok(!out.get('h').omitted && !out.get('v').omitted, 'with a turned map the rectan
   ok(tiny.get('gap').omitted, 'a connector too short to carry a label (under 40 px) is drawn without one rather than crowding the pin');
   const pinned = layoutLabels([{ key: 'gap', pts: conn, cum: cc.cum, texts: { full: gapLabelText(340, km).full, compact: gapLabelText(340, km).compact }, span: [0, 90] }], { obstacles: [{ x: 400, y: 90, w: 32, h: 44 }, { x: 400, y: 45, w: 400, h: 140 }] });
   ok(pinned.get('gap').omitted === false && pinned.get('gap').mode !== 'full', 'with the pin and another label in the way the gap label degrades to compact instead of covering them');
+}
+
+// ---------- a straight leg of thousands of kilometres (the Singapore to Wuhan flight on a day's chain) is cut to the window
+{
+  const { assignLanes } = await import('../src/route/overlap.js');
+  const win = { x0: 0, y0: 0, x1: 2000, y1: 1500 };
+  const short = P([100, 100], [900, 700]);
+  ok(clipStraight(short, win, 76) === short, 'a leg shorter than four windows is returned as it is');
+  ok(clipStraight(P([0, 0], [10, 10], [20, 20]), win, 76).length === 3, 'a path that is not two points is never cut');
+  ok(clipStraight(P([0, 0], [NaN, 5]), win, 76).length === 2, 'a non-finite point leaves the path alone');
+  const flight = P([-2.8e6, -6.0e6], [1.0e6, 0.9e6]); // ends 1,000,000 px away: nothing of it is near the window
+  ok(clipStraight(flight, win, 76) === null, 'a long leg that never reaches the window has nothing to draw');
+  const cross = P([-3.0e6, 750], [3.0e6, 760]);
+  const cut = clipStraight(cross, win, 76), len = Math.hypot(cross[1].x - cross[0].x, cross[1].y - cross[0].y);
+  ok(cut && cut[0].x >= -76 && cut[0].x <= 0 && cut[1].x >= 1999 && cut[1].x <= 2000.5, 'a long leg through the window is cut to it (start at most one period outside)');
+  const s0 = Math.hypot(cut[0].x - cross[0].x, cut[0].y - cross[0].y);
+  ok(near(s0 / 76, Math.round(s0 / 76), 1e-6), 'the cut starts a whole number of periods along the uncut line, so dashes and chevrons keep their places');
+  ok(near((cut[1].y - cut[0].y) / (cut[1].x - cut[0].x), 10 / 6.0e6, 1e-9) && len > 5.9e6, 'the cut keeps the direction of the line');
+  const shifted = clipStraight(cross, { x0: 40, y0: 0, x1: 2040, y1: 1500 }, 76);
+  ok(near((Math.hypot(shifted[0].x - cross[0].x, shifted[0].y - cross[0].y) % 76 + 76) % 76 % 76, 0, 1e-6) || near(Math.hypot(shifted[0].x - cross[0].x, shifted[0].y - cross[0].y) % 76, 76, 1e-6), 'moving the window keeps the same phase');
+  ok(clipStraight(P([-3e6, -10], [3e6, -20]), win, 76) === null && clipStraight(P([500, -3e6], [500, 3e6]), win, 76) !== null, 'a vertical line inside the window span is kept; a horizontal one above it is not');
+  // the cost: lanes are worked out on the cut leg, so the samples follow the window, not the 3,400 km
+  const t0 = performance.now();
+  const lanes = assignLanes([{ pts: clipStraight(P([-3.0e6, 750], [3.0e6, 760]), win, 76), width: 12 }, { pts: P([1000, 700], [1200, 720]), width: 12 }]);
+  ok(lanes.length === 2 && performance.now() - t0 < 200, 'lane assignment with a 6,000,000 px leg costs window-sized work (' + Math.round(performance.now() - t0) + ' ms)');
 }

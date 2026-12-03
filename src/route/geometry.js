@@ -35,6 +35,29 @@ export function simplifyIdx(pts, tol = 0.5) {
   return out;
 }
 
+/**
+ * A straight two-point path (a straight-line leg: an airport to an airport is 3,400 km, millions of pixels at street zoom) cut to the square `win` { x0, y0, x1, y1 }, so that
+ * everything drawn from it (lane samples, chevrons, label places, the SVG path itself) grows with the size of the view and not with the length of the leg. The start is
+ * moved back to a whole multiple of `period` px of path length (a band's chevron spacing is a whole number of its dash periods), so the dashes and the chevrons sit where they
+ * would on the uncut line and do not shift when the window moves. Returns the path itself when it is not two finite points or is shorter than four windows (nothing to save),
+ * the cut path as two new points, or null when no part of it lies in the window.
+ */
+export function clipStraight(pts, win, period = 1) {
+  if (pts.length !== 2 || !pts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))) return pts;
+  const [a, b] = pts, dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+  if (len <= 4 * Math.max(win.x1 - win.x0, win.y1 - win.y0)) return pts;
+  let t0 = 0, t1 = 1;
+  for (const [p, q] of [[-dx, a.x - win.x0], [dx, win.x1 - a.x], [-dy, a.y - win.y0], [dy, win.y1 - a.y]]) { // Liang-Barsky
+    if (p === 0) { if (q < 0) return null; continue; }
+    const r = q / p;
+    if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
+  }
+  const s0 = Math.floor((t0 * len) / period) * period, s1 = t1 * len;
+  if (!(s1 > s0)) return null;
+  const at = (s) => ({ x: a.x + (dx * s) / len, y: a.y + (dy * s) / len });
+  return [at(s0), at(s1)];
+}
+
 /** Cumulative path length at each point, and the total. */
 export function cumulative(pts) {
   const cum = [0];
