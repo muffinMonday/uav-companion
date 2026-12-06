@@ -47,7 +47,7 @@ for (const [what, args, re] of [
 
 const S = (over) => ({ is_owner: false, fund: { state: 'active', is_owner: false, is_manager: false, ...over } });
 ok(abilities({ fund: null, is_owner: true }).canEnable && !abilities({ fund: null, is_owner: false }).canEnable, 'only an owner can enable a fund');
-ok(abilities(S({ is_manager: true })).canManage && !abilities(S({})).canManage && abilities(S({ is_owner: true })).canAdmin && !abilities(S({})).canAdmin && !abilities(S({ state: 'closed', is_manager: true, is_owner: true })).canManage && !abilities(S({ state: 'closed' })).canRequest, 'the manager manages, the owner administers, and nobody changes a closed fund');
+ok(abilities(S({ is_manager: true })).canManage && abilities(S({ is_owner: true })).canManage && !abilities(S({})).canManage && abilities(S({ is_owner: true })).canAdmin && !abilities(S({})).canAdmin && !abilities(S({ state: 'closed', is_manager: true, is_owner: true })).canManage && !abilities(S({ state: 'closed' })).canRequest, 'both manager and owner can manage an active fund; owner administers; closed fund is read-only');
 
 // parity with the database: the same inputs give the same shares as tf_split
 const db = await makeDb();
