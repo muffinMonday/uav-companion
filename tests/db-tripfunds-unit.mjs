@@ -42,6 +42,13 @@ ok(/not supported/.test(await refusedFn(A, `public.enable_trip_fund('${TRIP}', '
 ok(/joined member/.test(await refusedFn(A, `public.enable_trip_fund('${TRIP}', 'SGD', '${M.Fay}')`)) && /joined member/.test(await refusedFn(A, `public.enable_trip_fund('${TRIP}', 'SGD', '${uuid()}')`)), 'the manager must be a joined member (an invitation or an unknown id is refused)');
 let s = await one(A, 'public.enable_trip_fund($1, $2, $3)', [TRIP, 'SGD', M.Bea]);
 ok(s.fund.state === 'active' && s.fund.currency === 'SGD' && s.fund.cash_minor === 0 && s.fund.members.length === 3 && s.fund.members.every((m) => m.net_minor === 0) && s.fund.is_owner && !s.fund.is_manager, 'the owner enables it: active, SGD, zero cash, three participants, owner is not the manager');
+// Trip owner inherits manager operations even while Bea remains the appointed fund manager.
+// Invalid inputs are deliberate: they exercise authorization without changing the ledger or audit trail.
+const ownerInvalidTarget = await refusedFn(A, `public.create_fund_request('${TRIP}', '${uuid()}', 100, null, '${uuid()}')`);
+const ownerInvalidBatch = await refusedFn(A, `public.create_fund_requests_batch('${TRIP}', 0, null, false, '${uuid()}')`);
+const ownerInvalidExpense = await refusedFn(A, `public.record_trip_fund_expense('${TRIP}', 0, 'Test', null, 'equal', '[]'::jsonb, '${uuid()}')`);
+ok(/choose a member/.test(ownerInvalidTarget) && /amount above zero/.test(ownerInvalidBatch) && /amount above zero/.test(ownerInvalidExpense), 'trip owner passes manager-only authorization without changing the appointed manager');
+ok(/only the fund manager/.test(await refusedFn(E, `public.create_fund_requests_batch('${TRIP}', 100, null, false, '${uuid()}')`)) && /only the fund manager/.test(await refusedFn(E, `public.record_trip_fund_expense('${TRIP}', 100, 'Test', null, 'equal', '[]'::jsonb, '${uuid()}')`)), 'ordinary members remain blocked from manager-only batch and expense actions');
 const asB = await sum(B);
 ok(asB.fund.is_manager && !asB.fund.is_owner && asB.fund.members.find((m) => m.is_me).name === 'Bea' && asB.fund.members.find((m) => m.is_manager).name === 'Bea', 'the manager sees themselves as manager');
 ok(!JSON.stringify(asB).match(/user_id|[0-9a-f]{8}-1111-1111/), 'no user id appears in the summary');
