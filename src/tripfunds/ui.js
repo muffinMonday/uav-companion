@@ -138,13 +138,13 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
   const rqForm = el('div', 'card tf-card'); rqForm.id = 'tf-request-form';
   const rqIntro = el('p', 'hint'); const rqTarget = el('select'); const rqAmount = input('text', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00' }); const rqNote = input('text', { maxlength: '200' });
   const rqTargetField = field('Ask this member', rqTarget, 'tf-req-member'); const rqSend = btn('Send request', 'btn primary');
-  const rqInclude = input('checkbox'); rqInclude.id = 'tf-req-include'; const rqIncludeRow = el('label', 'switch tf-include'); rqIncludeRow.append(el('span', '', 'Include me (the fund manager) in this request'), rqInclude);
+  const rqInclude = input('checkbox'); rqInclude.id = 'tf-req-include'; const rqIncludeRow = el('label', 'switch tf-include'); rqIncludeRow.append(el('span', '', 'Include my own contribution in this request'), rqInclude);
   const rqPreview = el('div', 'tf-batch-preview'); rqPreview.id = 'tf-batch-preview'; rqPreview.setAttribute('role', 'status'); rqPreview.setAttribute('aria-live', 'polite');
   const pvCount = el('div'), pvEach = el('div'), pvTotal = el('b'), pvSkip = el('div', 'hint'); pvCount.id = 'tf-batch-count'; pvEach.id = 'tf-batch-each'; pvTotal.id = 'tf-batch-total'; pvSkip.id = 'tf-batch-skipped';
   rqPreview.append(pvCount, pvEach, pvTotal, pvSkip);
   const rqErr = el('p', 'tf-field-error'); rqErr.id = 'tf-req-error'; rqErr.setAttribute('role', 'status');
   const rqAmountLabel = field('Amount', rqAmount, 'tf-req-amount'); const rqAmountText = rqAmountLabel.querySelector('label');
-  rqForm.append(rqIntro, rqTargetField, rqIncludeRow, rqAmountLabel, field('Note (optional)', rqNote, 'tf-req-note'), rqPreview, rqErr, rqSend, el('p', 'hint', 'A request changes no balance. Only the fund manager can post a contribution, after confirming the money was actually received outside this app.'));
+  rqForm.append(rqIntro, rqTargetField, rqIncludeRow, rqAmountLabel, field('Note (optional)', rqNote, 'tf-req-note'), rqPreview, rqErr, rqSend, el('p', 'hint', 'A request changes no balance. Only the fund manager or trip owner can post a contribution, after confirming the money was actually received outside this app.'));
   const rqList = el('div', 'tf-list'); rqList.id = 'tf-request-list';
   const rqHead = el('h2', 'tf-h', 'Funding requests'); rqHead.tabIndex = -1;
   let rqp = { pager: newPager(), rows: null, hasMore: false, total: null, loading: false, error: '', pendingOnly: false };
@@ -233,7 +233,7 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
         const row = el('div', 'btn-row');
         if (a.canManage) {
           row.append(btn('Confirm received', 'btn primary', async () => {
-            const self = f.members.find((m) => m.participant_id === r.member.participant_id)?.is_manager;
+            const self = f.members.find((m) => m.participant_id === r.member.participant_id)?.is_me;
             const ok = await ask(block, `Confirm that you have received ${fmt(r.amount_minor)} from ${r.member.name}${self ? ' (your own deposit: it will be marked self-confirmed)' : ''}? This adds it to the fund and to their balance. It cannot be edited, only reversed.`, 'Confirm received');
             if (!ok) return;
             const k = keys.get(r.id) ?? newKey(); keys.set(r.id, k);
@@ -261,7 +261,7 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
   const exSum = el('div', 'tf-row'); const exSumVal = el('b', 'tf-money'); exSumVal.id = 'tf-allocated'; exSum.append(el('b', '', 'Allocated'), exSumVal);
   const exErr = el('p', 'tf-field-error'); exErr.id = 'tf-exp-error'; exErr.setAttribute('role', 'status');
   const exPost = btn('Review and record', 'btn primary'); exPost.id = 'tf-exp-post';
-  const exOnly = el('p', 'hint', 'Only the fund manager records expenditure.'); exOnly.id = 'tf-exp-only';
+  const exOnly = el('p', 'hint', 'Only the fund manager or trip owner records expenditure.'); exOnly.id = 'tf-exp-only';
   const exForm = el('div', 'card tf-card'); exForm.id = 'tf-expense-form';
   exForm.append(field('Description', exDesc, 'tf-exp-desc'), field('Amount', exAmount, 'tf-exp-amount'), field('Date', exDate, 'tf-exp-date'), field('Split method', exMode, 'tf-exp-mode'),
     el('p', 'hint', 'Choose who shares it. Everyone is included by default. Shares are worked out again on the server in whole cents.'), exRows, exSum, exErr, exPost);
@@ -315,7 +315,7 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
     }
   });
   function paintExpense() {
-    const a = ab(); exForm.hidden = !a.canManage; exOnly.hidden = a.canManage; exOnly.textContent = a.active ? 'Only the fund manager records expenditure.' : 'This fund is closed.';
+    const a = ab(); exForm.hidden = !a.canManage; exOnly.hidden = a.canManage; exOnly.textContent = a.active ? 'Only the fund manager or trip owner records expenditure.' : 'This fund is closed.';
     const sig = joinedMembers().map((m) => m.participant_id + m.name).join() + '|' + exMode.value;
     if (sig !== exSig && !focused(exForm)) {
       for (const m of joinedMembers()) if (!weights.has(m.participant_id)) weights.set(m.participant_id, 0);
@@ -391,14 +391,14 @@ export function mountTripFunds({ root, api, tripId, tripName = '', poll = true, 
     if (focused(st) || st.querySelector('.tf-confirm')) return;
     const f = summary.fund, a = ab(), mgr = f.members.find((m) => m.is_manager);
     const card = el('div', 'card tf-card');
-    card.append(entryRow('Currency', 'Fixed for the life of the fund', f.currency), entryRow('Manager', 'Records expenditure and confirms contributions', mgr ? mgr.name : '—'), entryRow('Status', '', f.state === 'active' ? 'Active' : 'Closed'));
+    card.append(entryRow('Currency', 'Fixed for the life of the fund', f.currency), entryRow('Manager', 'Appointed manager (the trip owner also has management access)', mgr ? mgr.name : '—'), entryRow('Status', '', f.state === 'active' ? 'Active' : 'Closed'));
     st.replaceChildren(el('h2', 'tf-h', 'Settings'), card);
     if (!f.is_owner) { st.append(el('p', 'hint', 'Only the trip owner can change the manager or close the fund.')); return; }
     if (a.canAdmin) {
       const sel = el('select'); for (const m of members.filter((x) => x.status === 'joined')) { const o = el('option', '', m.display_name + (m.is_me ? ' (you)' : '')); o.value = m.member_id; sel.append(o); }
       const cur = members.find((m) => m.display_name === mgr?.name && m.status === 'joined'); if (cur) sel.value = cur.member_id;
       const f1 = field('Appoint manager', sel, 'tf-set-manager'); const go = btn('Appoint', 'btn', () => run(() => api.setManager(tripId, sel.value), 'Manager updated.'));
-      const box = el('div', 'card tf-card'); box.append(f1, go, el('p', 'hint', 'The manager does not need to be the owner. The new manager takes over at once; the previous one keeps their balance.'));
+      const box = el('div', 'card tf-card'); box.append(f1, go, el('p', 'hint', 'The manager does not need to be the owner. The new manager takes over at once; the previous one keeps their balance. The trip owner always retains management access.'));
       const settled = input('checkbox'); settled.id = 'tf-settled'; const sl = el('label', 'switch'); sl.append(el('span', '', 'Any money left has been settled between people outside this app'), settled);
       const close = btn('Close fund…', 'btn danger', async () => {
         const yes = await ask(danger, 'Close the fund? It becomes read-only for good. Open requests are cancelled. The ledger stays visible to everyone in the trip.', 'Close fund');
