@@ -108,7 +108,7 @@ export function abilities(summary) {
   const f = summary?.fund;
   if (!f) return { canEnable: !!summary?.is_owner, canRequest: false, canManage: false, canAdmin: false, active: false };
   const active = f.state === 'active';
-  return { canEnable: false, active, canRequest: active, canManage: active && !!f.is_manager, canAdmin: active && !!f.is_owner };
+  return { canEnable: false, active, canRequest: active, canManage: active && (!!f.is_manager || !!f.is_owner), canAdmin: active && !!f.is_owner };
 }
 
 /** A fresh idempotency key: one per attempt at an action, reused when the same attempt is retried. */
