@@ -1,0 +1,1 @@
+var e=2.1,t=e/Math.SQRT2;export{t as n,e as t};
